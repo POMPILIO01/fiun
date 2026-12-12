@@ -58,7 +58,7 @@ import {
 import { normalizeText } from '../utils/format'
 import {
   playNudgeSound,
-  playSendBeep,
+  playReceiveBeep,
   shakeScreen,
   showNudgeNotification,
   vibrateNudge,
@@ -230,6 +230,8 @@ export function AppProvider({ children, authUser = null }) {
   const nudgeSeenRef = useRef(new Set())
   const nudgeTimerRef = useRef(0)
   const nudgeBannerTimerRef = useRef(0)
+  const messageSoundRef = useRef(new Set())
+  const messageSoundTimerRef = useRef(0)
   const [realtimeKey, setRealtimeKey] = useState(0)
 
   useEffect(() => {
@@ -490,6 +492,19 @@ export function AppProvider({ children, authUser = null }) {
     }, 60_000)
   }, [nudgesEnabled])
 
+  /** Bip para mensajes de texto recibidos; nunca para los enviados. */
+  const playIncomingMessageSound = useCallback((messageId) => {
+    if (!messageId || messageSoundRef.current.has(messageId)) return
+
+    messageSoundRef.current.add(messageId)
+    playReceiveBeep()
+
+    window.clearTimeout(messageSoundTimerRef.current)
+    messageSoundTimerRef.current = window.setTimeout(() => {
+      messageSoundRef.current.clear()
+    }, 120_000)
+  }, [])
+
   const refreshRemoteChats = useCallback(
     async ({ silent = true } = {}) => {
       if (!remoteUserId) return
@@ -520,15 +535,21 @@ export function AppProvider({ children, authUser = null }) {
         })
 
         const incomingNudges = []
+        const incomingMessages = []
 
         for (const conversation of chatData.conversations) {
           for (const message of conversation.messages) {
             if (
-              !knownIds.has(message.id) &&
-              message.senderId !== remoteUserId &&
-              message.kind === 'nudge'
+              knownIds.has(message.id) ||
+              message.senderId === remoteUserId
             ) {
+              continue
+            }
+
+            if (message.kind === 'nudge') {
               incomingNudges.push(message)
+            } else {
+              incomingMessages.push(message)
             }
           }
         }
@@ -573,6 +594,9 @@ export function AppProvider({ children, authUser = null }) {
         })
 
         for (const message of incomingNudges) triggerNudge(message)
+        for (const message of incomingMessages) {
+          playIncomingMessageSound(message.id)
+        }
       } catch (error) {
         if (!silent) {
           showToast(
@@ -581,7 +605,12 @@ export function AppProvider({ children, authUser = null }) {
         }
       }
     },
-    [remoteUserId, showToast, triggerNudge],
+    [
+      playIncomingMessageSound,
+      remoteUserId,
+      showToast,
+      triggerNudge,
+    ],
   )
 
   const refreshStatuses = useCallback(async () => {
@@ -660,6 +689,7 @@ export function AppProvider({ children, authUser = null }) {
       appListener?.remove()
       window.clearTimeout(nudgeTimerRef.current)
       window.clearTimeout(nudgeBannerTimerRef.current)
+      window.clearTimeout(messageSoundTimerRef.current)
     }
   }, [refreshRemoteChats, refreshStatuses, remoteUserId])
 
@@ -714,6 +744,7 @@ export function AppProvider({ children, authUser = null }) {
           markConversationDelivered(row.conversation_id).catch(() => {})
 
           if (row.kind === 'nudge') triggerNudge(row)
+          else playIncomingMessageSound(row.id)
         }
 
         if (!remoteConversationIdsRef.current.has(row.conversation_id)) {
@@ -769,7 +800,13 @@ export function AppProvider({ children, authUser = null }) {
     })
 
     return () => unsubscribeFromMessages(channel)
-  }, [realtimeKey, reloadRemoteChats, remoteUserId, triggerNudge])
+  }, [
+    playIncomingMessageSound,
+    realtimeKey,
+    reloadRemoteChats,
+    remoteUserId,
+    triggerNudge,
+  ])
 
   const selectTab = useCallback(
     (tab) => {
@@ -1177,8 +1214,6 @@ export function AppProvider({ children, authUser = null }) {
     async (conversationId, rawText) => {
       const text = rawText.trim()
       if (!conversationId || !text) return
-
-      playSendBeep()
 
       if (remoteUserId) {
         try {

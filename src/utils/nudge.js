@@ -238,8 +238,8 @@ export async function wakeScreenForNudge() {
   }
 }
 
-/** Bip corto y claro al enviar un mensaje de texto. */
-export function playSendBeep() {
+/** Bip corto y claro cuando llega un mensaje de texto. */
+export function playReceiveBeep() {
   try {
     const context = getAudioContext()
     if (!context) return
@@ -257,16 +257,16 @@ export function playSendBeep() {
       oscillator.frequency.setValueAtTime(frequency, start + offset)
 
       gain.gain.setValueAtTime(0.0001, start + offset)
-      gain.gain.exponentialRampToValueAtTime(0.2, start + offset + 0.01)
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.075)
+      gain.gain.exponentialRampToValueAtTime(0.34, start + offset + 0.01)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.085)
 
       oscillator.connect(gain)
       gain.connect(context.destination)
       oscillator.start(start + offset)
-      oscillator.stop(start + offset + 0.09)
+      oscillator.stop(start + offset + 0.1)
     }
   } catch {
-    // El mensaje se envía igualmente.
+    // El mensaje se recibe igualmente.
   }
 }
 

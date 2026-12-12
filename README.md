@@ -34,7 +34,7 @@ En escritorio (web) el zumbido suena más fuerte y hace temblar la interfaz. Si 
 
 La pestaña **Herramientas** incluye el botón **Desactivar zumbidos** y la opción **Restringir estados del carrusel** (antes dentro de Personalizar).
 
-Al enviar un mensaje de texto se reproduce un bip corto (Web Audio en web y WebView).
+Cuando llega un mensaje de texto se reproduce un bip corto en el dispositivo que lo recibe (Web Audio en web y WebView). Al enviar no se reproduce ningún sonido.
 
 ## Estados reales
 
