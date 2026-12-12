@@ -232,6 +232,7 @@ export function AppProvider({ children, authUser = null }) {
   const nudgeSeenRef = useRef(new Set())
   const nudgeTimerRef = useRef(0)
   const nudgeBannerTimerRef = useRef(0)
+  const lastNudgeSentAtRef = useRef(0)
   const messageSoundRef = useRef(new Set())
   const messageSoundTimerRef = useRef(0)
   const [realtimeKey, setRealtimeKey] = useState(0)
@@ -1330,9 +1331,15 @@ export function AppProvider({ children, authUser = null }) {
     async (conversationId) => {
       if (!conversationId) return false
 
+      if (Date.now() - lastNudgeSentAtRef.current < 5000) {
+        showToast('Espera unos segundos antes de enviar otro zumbido.')
+        return false
+      }
+
       if (remoteUserId) {
         try {
           const row = await sendNudgeMessage(conversationId, remoteUserId)
+          lastNudgeSentAtRef.current = Date.now()
           const message = mapMessage(row)
 
           setConversations((previous) =>
@@ -1377,6 +1384,7 @@ export function AppProvider({ children, authUser = null }) {
             : conversation,
         ),
       )
+      lastNudgeSentAtRef.current = Date.now()
       showToast('Zumbido enviado.')
       return true
     },
