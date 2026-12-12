@@ -10,5 +10,11 @@ export const APP_VERSION =
 export const APP_BUILD_ID =
   typeof __FIUN_BUILD_ID__ === 'string' ? __FIUN_BUILD_ID__ : 'dev'
 
-/** Cada cuánto se consulta version.json mientras la app está abierta. */
+/** Cada cuánto se consulta version.json mientras la app web está abierta. */
 export const UPDATE_CHECK_INTERVAL_MS = 60_000
+
+/**
+ * En Android consultamos la API de GitHub. Bajamos el ritmo para no agotar el
+ * límite de peticiones sin autenticar (60 por hora).
+ */
+export const NATIVE_UPDATE_CHECK_INTERVAL_MS = 10 * 60_000

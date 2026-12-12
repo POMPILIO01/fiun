@@ -7,7 +7,6 @@ import {
   PenLine,
   Share2,
   Trash2,
-  UserX,
   Users,
 } from 'lucide-react'
 import {
@@ -27,7 +26,7 @@ import Sheet from './Sheet'
 const SHEET_COPY = {
   menu: {
     title: 'Personalizar',
-    subtitle: 'Tu firma, la interfaz y el carrusel',
+    subtitle: 'Tu firma y la interfaz',
   },
   signature: {
     title: 'Firma personal',
@@ -39,13 +38,9 @@ const SHEET_COPY = {
   },
 }
 
-export default function PersonalizationPanel({
-  onClose,
-  onOpenRestrictions,
-}) {
+export default function PersonalizationPanel({ onClose }) {
   const {
     removeSignature,
-    restrictedCarouselAuthorIds,
     saveSignature,
     selectTheme,
     shareStatusesInCarousels,
@@ -74,13 +69,6 @@ export default function PersonalizationPanel({
     : 'Sin firma'
   const activeTheme =
     THEME_PRESETS.find((theme) => theme.id === themeId) ?? THEME_PRESETS[0]
-  const restrictedCount = restrictedCarouselAuthorIds.size
-  const restrictedSummary =
-    restrictedCount === 0
-      ? 'Nadie restringido'
-      : restrictedCount === 1
-        ? '1 persona restringida'
-        : `${restrictedCount} personas restringidas`
 
   function updateEditor(patch) {
     setEditor((previous) => ({ ...previous, ...patch }))
@@ -143,25 +131,6 @@ export default function PersonalizationPanel({
                 <span className="customize-option__title">Interfaz</span>
                 <span className="customize-option__meta">
                   Color {activeTheme.label} · slider y pantalla Activos
-                </span>
-              </span>
-              <ChevronRight size={18} aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              className="customize-option"
-              onClick={onOpenRestrictions}
-            >
-              <span className="customize-option__icon">
-                <UserX size={19} aria-hidden="true" />
-              </span>
-              <span className="customize-option__body">
-                <span className="customize-option__title">
-                  Restringir estados del carrusel
-                </span>
-                <span className="customize-option__meta">
-                  {restrictedSummary}
                 </span>
               </span>
               <ChevronRight size={18} aria-hidden="true" />

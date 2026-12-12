@@ -568,7 +568,7 @@
 
 .chat-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   flex-shrink: 0;
   gap: 4px;
   padding: 8px 6px calc(9px + env(safe-area-inset-bottom, 0px));
@@ -1082,6 +1082,26 @@
   .composer__send {
     width: 46px;
     height: 46px;
+  }
+}
+
+@media (max-width: 460px) {
+  .chat-actions {
+    gap: 3px;
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+
+  .chat-action {
+    gap: 2px;
+    padding: 0 2px;
+    font-size: 8.2px;
+    letter-spacing: 0.01em;
+  }
+
+  .chat-action svg {
+    width: 14px;
+    height: 14px;
   }
 }
 

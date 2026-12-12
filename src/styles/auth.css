@@ -715,11 +715,16 @@
 
 .auth-splash__actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
   margin-top: 4px;
 }
 
 .auth-splash__actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 7px 12px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
@@ -727,6 +732,11 @@
   color: var(--brand-strong);
   font-size: 0.8rem;
   font-weight: 600;
+}
+
+.auth-splash__actions button.auth-splash__logout {
+  border-color: hsl(0, 70%, 86%);
+  color: var(--danger);
 }
 
 .auth-spin {

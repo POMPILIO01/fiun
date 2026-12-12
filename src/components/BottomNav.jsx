@@ -1,9 +1,10 @@
-import { MessageCircle, Store } from 'lucide-react'
+import { MessageCircle, Store, Wrench } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 
 const TABS = [
   { id: 'chats', label: 'Chats', icon: MessageCircle },
   { id: 'stores', label: 'Tiendas', icon: Store },
+  { id: 'tools', label: 'Herramientas', icon: Wrench },
 ]
 
 export default function BottomNav() {

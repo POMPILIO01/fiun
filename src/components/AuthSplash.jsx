@@ -1,10 +1,11 @@
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircle, LogOut } from 'lucide-react'
 import fiunLogo from '../assets/fiun-logo.png'
 
 export default function AuthSplash({
   message = 'Preparando tu sesión…',
   error = '',
   onRetry,
+  onSignOut,
 }) {
   return (
     <div className="auth-backdrop">
@@ -17,13 +18,23 @@ export default function AuthSplash({
         {error ? (
           <>
             <p>{error}</p>
-            {onRetry && (
-              <div className="auth-splash__actions">
+            <div className="auth-splash__actions">
+              {onRetry && (
                 <button type="button" onClick={onRetry}>
                   Reintentar
                 </button>
-              </div>
-            )}
+              )}
+              {onSignOut && (
+                <button
+                  type="button"
+                  className="auth-splash__logout"
+                  onClick={onSignOut}
+                >
+                  <LogOut size={15} aria-hidden="true" />
+                  Cerrar sesión
+                </button>
+              )}
+            </div>
           </>
         ) : (
           <>

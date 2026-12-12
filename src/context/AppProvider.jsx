@@ -42,6 +42,12 @@ import {
   subscribeToMessages,
   unsubscribeFromMessages,
 } from '../services/messaging'
+import {
+  ensureNativePriority,
+  isNativeApp,
+  notifyNativeNudge,
+  setNudgesEnabled as setNativeNudgesEnabled,
+} from '../services/nativeAlerts'
 import { fetchContacts } from '../services/social'
 import {
   createStatus,
@@ -50,9 +56,26 @@ import {
   unsubscribeFromStatuses,
 } from '../services/statuses'
 import { normalizeText } from '../utils/format'
-import { playNudgeSound, shakeScreen, vibrateNudge } from '../utils/nudge'
+import {
+  playNudgeSound,
+  playSendBeep,
+  shakeScreen,
+  showNudgeNotification,
+  vibrateNudge,
+  wakeScreenForNudge,
+} from '../utils/nudge'
 import { AppContext } from './AppContext'
 import { useAuth } from './auth'
+
+const NUDGE_STORAGE_KEY = 'fiun-nudges-enabled'
+
+function getInitialNudgesEnabled() {
+  try {
+    return window.localStorage.getItem(NUDGE_STORAGE_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
 
 function createId(prefix) {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -60,6 +83,21 @@ function createId(prefix) {
   }
 
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+/** Traduce errores crudos de Postgres/Supabase a algo entendible. */
+function conversationErrorMessage(error) {
+  const message = String(error?.message ?? '').trim()
+  const code = String(error?.code ?? '')
+
+  if (
+    code === '23503' ||
+    /foreign key|violates|perfil|profile|sesión/i.test(message)
+  ) {
+    return 'No se pudo abrir el chat. Vuelve a iniciar sesión para actualizar tu perfil.'
+  }
+
+  return message || 'No se pudo abrir la conversación.'
 }
 
 const BASE_NAVIGATION = {
@@ -116,7 +154,9 @@ function normalizeNavigation(snapshot = {}) {
       ? 'stores'
       : next.activeTab === 'status'
         ? 'status'
-        : 'chats'
+        : next.activeTab === 'tools'
+          ? 'tools'
+          : 'chats'
 
   return next
 }
@@ -173,12 +213,14 @@ export function AppProvider({ children, authUser = null }) {
   const [showStatusSlider, setShowStatusSlider] = useState(true)
   const [showActiveUsers, setShowActiveUsers] = useState(true)
   const [shareStatusesInCarousels, setShareStatusesInCarousels] = useState(true)
+  const [nudgesEnabled, setNudgesEnabled] = useState(getInitialNudgesEnabled)
   const [restrictedCarouselAuthorIds, setRestrictedCarouselAuthorIds] =
     useState(() => new Set())
   const [panel, setPanel] = useState(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [quickStatusId, setQuickStatusId] = useState(null)
   const [toast, setToast] = useState(null)
+  const [nudgeNotice, setNudgeNotice] = useState(null)
 
   const currentNavigationRef = useRef(BASE_NAVIGATION)
   const pendingTabRef = useRef(null)
@@ -187,6 +229,7 @@ export function AppProvider({ children, authUser = null }) {
   const storesRef = useRef([])
   const nudgeSeenRef = useRef(new Set())
   const nudgeTimerRef = useRef(0)
+  const nudgeBannerTimerRef = useRef(0)
   const [realtimeKey, setRealtimeKey] = useState(0)
 
   useEffect(() => {
@@ -332,6 +375,28 @@ export function AppProvider({ children, authUser = null }) {
     setToast(null)
   }, [])
 
+  const dismissNudgeNotice = useCallback(() => {
+    setNudgeNotice(null)
+    window.clearTimeout(nudgeBannerTimerRef.current)
+  }, [])
+
+  // En Android pedimos una vez prioridad para notificaciones y batería.
+  useEffect(() => {
+    if (!isNativeApp) return undefined
+
+    const timer = window.setTimeout(() => {
+      ensureNativePriority().catch(() => {})
+    }, 2200)
+
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  // Mantiene el plugin nativo sincronizado con el interruptor de Herramientas.
+  useEffect(() => {
+    if (!isNativeApp) return
+    setNativeNudgesEnabled(nudgesEnabled)
+  }, [nudgesEnabled])
+
   const markDeliveredForConversations = useCallback(
     (list) => {
       if (!remoteUserId) return
@@ -384,33 +449,46 @@ export function AppProvider({ children, authUser = null }) {
     }
   }, [markDeliveredForConversations, remoteUserId, showToast])
 
-  const triggerNudge = useCallback(
-    (message) => {
-      if (!message?.id) return
-      if (nudgeSeenRef.current.has(message.id)) return
+  const triggerNudge = useCallback((message) => {
+    if (!message?.id) return
+    if (nudgeSeenRef.current.has(message.id)) return
 
-      nudgeSeenRef.current.add(message.id)
+    nudgeSeenRef.current.add(message.id)
 
+    // Los zumbidos desactivados desde Herramientas no suenan ni vibran.
+    if (!nudgesEnabled) return
+
+    const senderId = message.senderId ?? message.sender_id
+    const sender = storesRef.current.find((item) => item.id === senderId)
+    const senderName = sender?.name ?? 'Alguien'
+
+    if (isNativeApp) {
+      // Notificación del sistema, vibración y sonido a máximo volumen.
+      notifyNativeNudge(senderName)
+    } else {
       vibrateNudge()
       playNudgeSound()
-      shakeScreen()
+      showNudgeNotification(senderName)
+      wakeScreenForNudge()
+    }
 
-      window.clearTimeout(nudgeTimerRef.current)
-      nudgeTimerRef.current = window.setTimeout(() => {
-        nudgeSeenRef.current.clear()
-      }, 60_000)
+    shakeScreen()
 
-      const senderId = message.senderId ?? message.sender_id
-      const sender = storesRef.current.find((item) => item.id === senderId)
+    setNudgeNotice({
+      id: createId('nudge'),
+      senderName,
+    })
 
-      showToast(
-        sender
-          ? `¡${sender.name} te envió un zumbido!`
-          : '¡Te enviaron un zumbido!',
-      )
-    },
-    [showToast],
-  )
+    window.clearTimeout(nudgeBannerTimerRef.current)
+    nudgeBannerTimerRef.current = window.setTimeout(() => {
+      setNudgeNotice(null)
+    }, 8000)
+
+    window.clearTimeout(nudgeTimerRef.current)
+    nudgeTimerRef.current = window.setTimeout(() => {
+      nudgeSeenRef.current.clear()
+    }, 60_000)
+  }, [nudgesEnabled])
 
   const refreshRemoteChats = useCallback(
     async ({ silent = true } = {}) => {
@@ -581,6 +659,7 @@ export function AppProvider({ children, authUser = null }) {
       window.removeEventListener('focus', handleVisible)
       appListener?.remove()
       window.clearTimeout(nudgeTimerRef.current)
+      window.clearTimeout(nudgeBannerTimerRef.current)
     }
   }, [refreshRemoteChats, refreshStatuses, remoteUserId])
 
@@ -695,7 +774,13 @@ export function AppProvider({ children, authUser = null }) {
   const selectTab = useCallback(
     (tab) => {
       const nextTab =
-        tab === 'stores' ? 'stores' : tab === 'status' ? 'status' : 'chats'
+        tab === 'stores'
+          ? 'stores'
+          : tab === 'status'
+            ? 'status'
+            : tab === 'tools'
+              ? 'tools'
+              : 'chats'
       const current = currentNavigationRef.current
       const isSameRoot =
         nextTab === current.activeTab &&
@@ -745,7 +830,6 @@ export function AppProvider({ children, authUser = null }) {
 
       navigateTo({
         ...current,
-        activeTab: 'chats',
         panel: panelName,
         searchOpen: false,
         quickStatusId: null,
@@ -888,6 +972,26 @@ export function AppProvider({ children, authUser = null }) {
     )
   }, [shareStatusesInCarousels, showToast])
 
+  const toggleNudges = useCallback(() => {
+    const next = !nudgesEnabled
+
+    setNudgesEnabled(next)
+
+    try {
+      window.localStorage.setItem(NUDGE_STORAGE_KEY, next ? '1' : '0')
+    } catch {
+      // El almacenamiento puede no estar disponible.
+    }
+
+    if (isNativeApp) setNativeNudgesEnabled(next)
+
+    showToast(
+      next
+        ? 'Zumbidos activados: sonarán fuerte y vibrarán'
+        : 'Zumbidos desactivados',
+    )
+  }, [nudgesEnabled, showToast])
+
   const toggleCarouselRestriction = useCallback(
     (authorId) => {
       const isRestricted = restrictedCarouselAuthorIds.has(authorId)
@@ -1003,9 +1107,7 @@ export function AppProvider({ children, authUser = null }) {
 
           openConversation(conversation.id)
         } catch (error) {
-          showToast(
-            error?.message || 'No se pudo abrir la conversación.',
-          )
+          showToast(conversationErrorMessage(error))
         }
 
         return
@@ -1075,6 +1177,8 @@ export function AppProvider({ children, authUser = null }) {
     async (conversationId, rawText) => {
       const text = rawText.trim()
       if (!conversationId || !text) return
+
+      playSendBeep()
 
       if (remoteUserId) {
         try {
@@ -1378,12 +1482,15 @@ export function AppProvider({ children, authUser = null }) {
     createContactChat,
     currentUser,
     deleteConversation,
+    dismissNudgeNotice,
     dismissToast,
     followedStoreIds,
     goBack,
     hasChattedWithStore,
     hasReviewedStore,
     markChatRead,
+    nudgeNotice,
+    nudgesEnabled,
     openChatForStore,
     openPanel,
     openQuickStatus,
@@ -1414,6 +1521,7 @@ export function AppProvider({ children, authUser = null }) {
     toggleActiveUsers,
     toggleCarouselRestriction,
     toggleFollow,
+    toggleNudges,
     toggleShareStatuses,
     toggleStatusSlider,
     updateProfile,

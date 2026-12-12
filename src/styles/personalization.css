@@ -1326,3 +1326,129 @@
     font-size: 16px;
   }
 }
+
+/* Prioridad de Fiun en Android */
+
+.customize-section.priority-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.priority-hero {
+  display: flex;
+  gap: 11px;
+  padding: 12px;
+  border: 1px solid hsl(calc(var(--ui-h, 210) - 2.6), 70%, 86%);
+  border-radius: 14px;
+  background: linear-gradient(
+    145deg,
+    hsl(calc(var(--ui-h, 210) - 4), 100%, 97%),
+    hsl(calc(var(--ui-h, 210) - 1), 100%, 92%)
+  );
+}
+
+.priority-hero__icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: linear-gradient(160deg, #ff8a5c, #d92d20);
+  color: #ffffff;
+  box-shadow: 0 8px 18px -10px rgba(146, 26, 12, 0.8);
+}
+
+.priority-hero > div {
+  min-width: 0;
+}
+
+.priority-hero h3 {
+  margin: 0 0 3px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.priority-hero p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.priority-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.priority-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.priority-row.is-enabled {
+  border-color: hsl(142, 52%, 78%);
+  background: hsl(142, 70%, 97%);
+}
+
+.priority-row__icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--brand);
+}
+
+.priority-row.is-enabled .priority-row__icon {
+  background: hsl(142, 60%, 91%);
+  color: hsl(142, 62%, 30%);
+}
+
+.priority-row__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.priority-row__body strong {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.priority-row__body span {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.priority-row__state {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  color: hsl(142, 62%, 32%);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.priority-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}

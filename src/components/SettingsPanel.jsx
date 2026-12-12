@@ -1,10 +1,16 @@
 import { useState } from 'react'
 import {
   AtSign,
+  BatteryCharging,
+  BellRing,
   Camera,
+  CheckCircle2,
   ChevronRight,
   ImagePlus,
+  Layers,
   LoaderCircle,
+  ShieldCheck,
+  Smartphone,
   UserRound,
 } from 'lucide-react'
 import {
@@ -15,6 +21,15 @@ import {
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
 import { useSavedContacts } from '../hooks/useSavedContacts'
+import {
+  getPriorityStatus,
+  isNativeApp,
+  requestBatteryOptimization,
+  requestFullScreenIntent,
+  requestNotificationPermission,
+  requestOverlayPermission,
+  setPriorityService,
+} from '../services/nativeAlerts'
 import {
   PRESENCE_OPTIONS,
   presenceDotClass,
@@ -48,6 +63,48 @@ const SHEET_COPY = {
     title: 'Tu cuenta',
     subtitle: 'Perfil real, estado y contactos',
   },
+  priority: {
+    title: 'Prioridad y zumbidos',
+    subtitle: 'Notificaciones, batería y permisos de Android',
+  },
+}
+
+function PriorityRow({
+  icon: Icon,
+  title,
+  description,
+  enabled,
+  onAction,
+  busy,
+}) {
+  return (
+    <li className={`priority-row ${enabled ? 'is-enabled' : ''}`}>
+      <span className="priority-row__icon" aria-hidden="true">
+        <Icon size={17} />
+      </span>
+
+      <span className="priority-row__body">
+        <strong>{title}</strong>
+        <span>{description}</span>
+      </span>
+
+      {enabled ? (
+        <span className="priority-row__state">
+          <CheckCircle2 size={15} aria-hidden="true" />
+          Activo
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          onClick={onAction}
+          disabled={busy}
+        >
+          Permitir
+        </button>
+      )}
+    </li>
+  )
 }
 
 export default function SettingsPanel({ onClose }) {
@@ -75,7 +132,42 @@ export default function SettingsPanel({ onClose }) {
   const [bannerBusy, setBannerBusy] = useState(false)
   const [cropSource, setCropSource] = useState(null)
   const [cropBusy, setCropBusy] = useState(false)
+  const [priorityStatus, setPriorityStatus] = useState(null)
+  const [priorityBusy, setPriorityBusy] = useState(false)
   const isBusy = Boolean(busyField)
+
+  async function refreshPriorityStatus() {
+    if (!isNativeApp) return
+
+    const status = await getPriorityStatus()
+    setPriorityStatus(status)
+  }
+
+  async function handlePriorityPermission(action) {
+    if (!isNativeApp || priorityBusy) return
+
+    setPriorityBusy(true)
+
+    try {
+      await action()
+      await refreshPriorityStatus()
+    } finally {
+      setPriorityBusy(false)
+    }
+  }
+
+  async function handlePriorityServiceToggle() {
+    if (!isNativeApp || priorityBusy) return
+
+    setPriorityBusy(true)
+
+    try {
+      await setPriorityService(!priorityStatus?.service)
+      await refreshPriorityStatus()
+    } finally {
+      setPriorityBusy(false)
+    }
+  }
 
   const accountDirty =
     accountDraft.full_name.trim() !== (profile?.full_name ?? '') ||
@@ -344,6 +436,30 @@ export default function SettingsPanel({ onClose }) {
                   <span className="customize-option__meta">
                     {currentUser.nombre}
                     {currentUser.email ? ` · ${currentUser.email}` : ''}
+                  </span>
+                </span>
+                <ChevronRight size={18} aria-hidden="true" />
+              </button>
+            )}
+
+            {isNativeApp && (
+              <button
+                type="button"
+                className="customize-option"
+                onClick={() => {
+                  setView('priority')
+                  refreshPriorityStatus()
+                }}
+              >
+                <span className="customize-option__icon">
+                  <ShieldCheck size={19} aria-hidden="true" />
+                </span>
+                <span className="customize-option__body">
+                  <span className="customize-option__title">
+                    Prioridad y zumbidos
+                  </span>
+                  <span className="customize-option__meta">
+                    Notificaciones, batería y permisos de Android
                   </span>
                 </span>
                 <ChevronRight size={18} aria-hidden="true" />
@@ -732,6 +848,98 @@ export default function SettingsPanel({ onClose }) {
                 </div>
               </form>
             </div>
+          </section>
+        )}
+
+        {view === 'priority' && isNativeApp && (
+          <section
+            className="customize-section priority-panel"
+            aria-label="Prioridad de Fiun en Android"
+          >
+            <div className="priority-hero">
+              <span className="priority-hero__icon" aria-hidden="true">
+                <Smartphone size={24} />
+              </span>
+              <div>
+                <h3>Que el zumbido no se escape</h3>
+                <p>
+                  Con estos permisos Fiun muestra el aviso encima de otras
+                  apps, suena fuerte y puede abrirse para temblar aunque estés
+                  usando otra aplicación.
+                </p>
+              </div>
+            </div>
+
+            <ul className="priority-list">
+              <PriorityRow
+                icon={BellRing}
+                title="Notificaciones"
+                description="Muestra el aviso «Te han enviado un zumbido» arriba."
+                enabled={Boolean(priorityStatus?.notifications)}
+                onAction={() =>
+                  handlePriorityPermission(requestNotificationPermission)
+                }
+                busy={priorityBusy}
+              />
+
+              <PriorityRow
+                icon={BatteryCharging}
+                title="Batería sin restricciones"
+                description="Android no suspende Fiun cuando está en segundo plano."
+                enabled={Boolean(priorityStatus?.battery)}
+                onAction={() =>
+                  handlePriorityPermission(requestBatteryOptimization)
+                }
+                busy={priorityBusy}
+              />
+
+              <PriorityRow
+                icon={Layers}
+                title="Aparecer sobre otras apps"
+                description="Permite abrir Fiun por encima de lo que estés usando."
+                enabled={Boolean(priorityStatus?.overlay)}
+                onAction={() =>
+                  handlePriorityPermission(requestOverlayPermission)
+                }
+                busy={priorityBusy}
+              />
+
+              <PriorityRow
+                icon={ShieldCheck}
+                title="Pantalla completa del zumbido"
+                description="En Android 14+ autoriza el aviso de pantalla completa."
+                enabled={Boolean(priorityStatus?.fullScreen)}
+                onAction={() =>
+                  handlePriorityPermission(requestFullScreenIntent)
+                }
+                busy={priorityBusy}
+              />
+            </ul>
+
+            <button
+              type="button"
+              className="btn btn--primary btn--wide"
+              onClick={handlePriorityServiceToggle}
+              disabled={priorityBusy}
+            >
+              {priorityStatus?.service
+                ? 'Desactivar servicio en segundo plano'
+                : 'Activar servicio en segundo plano'}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn--ghost btn--wide"
+              onClick={refreshPriorityStatus}
+              disabled={priorityBusy}
+            >
+              Volver a comprobar permisos
+            </button>
+
+            <p className="priority-note">
+              Android puede pedir confirmación en cada permiso. Vuelve a esta
+              pantalla después de concederlos para comprobar su estado.
+            </p>
           </section>
         )}
       </div>

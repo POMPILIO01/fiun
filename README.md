@@ -4,7 +4,11 @@ Aplicación de mensajería para Android (Capacitor) y escritorio, construida con
 
 ## Actualizaciones
 
-Cada compilación (`npm run build`) genera `version.json` con la versión y un `buildId` único. La app consulta ese archivo al arrancar, cada minuto y al recuperar el foco; si detecta una build distinta muestra un aviso flotante estilo Windows Live Messenger con **Actualizar ahora** y **Más tarde**, sin recargar nunca por su cuenta.
+Cada compilación (`npm run build`) genera `version.json` con la versión y un `buildId` único. La app web consulta ese archivo al arrancar, cada minuto y al recuperar el foco; si detecta una build distinta muestra un aviso flotante estilo Windows Live Messenger con **Actualizar ahora** y **Más tarde**, sin recargar nunca por su cuenta.
+
+En Android el aviso consulta la última release de GitHub y el botón **Descargar e instalar** baja el APK con `DownloadManager` y abre el instalador del sistema. Todas las builds se firman con la misma keystore (`android/app/fiun-release.keystore`), así que la actualización se instala encima sin desinstalar.
+
+El workflow **Android release** (`.github/workflows/android-release.yml`) se ejecuta en cada push a `main`: compila la web, sincroniza Capacitor, genera el APK firmado y publica una release `v1.5.<número de ejecución>`. Al abrir la app, esa release aparece como actualización disponible.
 
 ## Sesión
 
@@ -20,7 +24,17 @@ El canal de Realtime recibe el token de la sesión restaurada (`realtime.setAuth
 
 ### Zumbidos
 
-Dentro de un chat, el botón del timbre envía un mensaje `kind = 'nudge'`. En el dispositivo que lo recibe, la interfaz vibra, tiembla y reproduce un sonido rítmico sintetizado, además de mostrar el aviso con el nombre de quien lo envía.
+Dentro de un chat, el botón del timbre envía un mensaje `kind = 'nudge'`. En el dispositivo que lo recibe, la interfaz vibra, tiembla con más fuerza y reproduce un sonido agudo sintetizado; además aparece un aviso superior con el nombre de quien lo envía.
+
+En Android el zumbido usa un plugin nativo (`FiunAlerts`): sube temporalmente el volumen de alarma y multimedia al máximo, reproduce una sirena nativa de 7 segundos, vibra con un patrón largo al 100 % de amplitud, enciende la pantalla y muestra la notificación **«Te han enviado un zumbido»** incluso sobre la pantalla de bloqueo. Si el usuario concede los permisos de prioridad, abre Fiun por encima de otras apps. Desde **Herramientas → Permisos del zumbido** se activan las notificaciones, la exención de batería, el permiso para mostrarse encima y la pantalla completa.
+
+Los permisos concedidos y el servicio en segundo plano se conservan al instalar una actualización encima de Fiun (misma firma y mismo paquete). Además, el receptor `FiunBootReceiver` vuelve a arrancar el servicio después de reiniciar el teléfono o de instalar una actualización.
+
+En escritorio (web) el zumbido suena más fuerte y hace temblar la interfaz. Si la pestaña está en segundo plano, muestra una notificación del navegador (cuando se concede el permiso) y solicita un `Wake Lock` para mantener la pantalla activa. Por seguridad, ningún navegador puede encender un equipo bloqueado ni mostrar avisos por encima del bloqueo del sistema operativo.
+
+La pestaña **Herramientas** incluye el botón **Desactivar zumbidos** y la opción **Restringir estados del carrusel** (antes dentro de Personalizar).
+
+Al enviar un mensaje de texto se reproduce un bip corto (Web Audio en web y WebView).
 
 ## Estados reales
 

@@ -1,4 +1,4 @@
-import { ArrowDownToLine, RefreshCw } from 'lucide-react'
+import { ArrowDownToLine, RefreshCw, Smartphone } from 'lucide-react'
 import { useUpdate } from '../context/update'
 
 /**
@@ -6,7 +6,16 @@ import { useUpdate } from '../context/update'
  * interrumpir lo que el usuario esté haciendo.
  */
 export default function UpdateNotice() {
-  const { showNotice, version, applyUpdate, postpone } = useUpdate()
+  const {
+    applying,
+    applyUpdate,
+    downloaded,
+    error,
+    native,
+    postpone,
+    showNotice,
+    version,
+  } = useUpdate()
 
   if (!showNotice) return null
 
@@ -19,7 +28,7 @@ export default function UpdateNotice() {
     >
       <div className="update-card__head">
         <span className="update-card__mark" aria-hidden="true">
-          <RefreshCw size={16} />
+          {native ? <Smartphone size={16} /> : <RefreshCw size={16} />}
         </span>
         <div className="update-card__titles">
           <strong>Nueva versión de Fiun</strong>
@@ -33,18 +42,30 @@ export default function UpdateNotice() {
 
       <div className="update-card__body">
         <p>
-          Hay mejoras listas para ti. Actualiza cuando quieras: tu sesión se
-          mantendrá abierta.
+          {downloaded
+            ? 'Descarga completada. Acepta la instalación en Android para terminar.'
+            : native
+              ? 'Descarga el APK actualizado desde GitHub. Tu sesión se mantendrá abierta.'
+              : 'Hay mejoras listas para ti. Actualiza cuando quieras: tu sesión se mantendrá abierta.'}
         </p>
+
+        {error && <p className="update-card__error">{error}</p>}
 
         <div className="update-card__actions">
           <button
             type="button"
             className="update-card__primary"
             onClick={applyUpdate}
+            disabled={applying}
           >
             <ArrowDownToLine size={15} aria-hidden="true" />
-            Actualizar ahora
+            {applying
+              ? 'Descargando…'
+              : downloaded
+                ? 'Instalador abierto'
+                : native
+                  ? 'Descargar e instalar'
+                  : 'Actualizar ahora'}
           </button>
           <button
             type="button"

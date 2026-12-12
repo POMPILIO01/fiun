@@ -1659,6 +1659,17 @@
   line-height: 1.45;
 }
 
+.update-card__body p.update-card__error {
+  margin-top: -5px;
+  color: #a51d1d;
+  font-weight: 700;
+}
+
+.update-card__primary:disabled {
+  cursor: progress;
+  filter: saturate(0.75) brightness(0.95);
+}
+
 .update-card__actions {
   display: flex;
   align-items: center;
@@ -1850,37 +1861,169 @@
     transform: translate3d(0, 0, 0) rotate(0deg);
   }
 
-  12% {
-    transform: translate3d(-7px, 1px, 0) rotate(-0.45deg);
+  7% {
+    transform: translate3d(-26px, 7px, 0) rotate(-2.4deg) scale(1.02);
   }
 
-  25% {
-    transform: translate3d(7px, -1px, 0) rotate(0.45deg);
+  15% {
+    transform: translate3d(25px, -9px, 0) rotate(2.3deg) scale(1.014);
   }
 
-  38% {
-    transform: translate3d(-5px, 0, 0) rotate(-0.3deg);
+  24% {
+    transform: translate3d(-23px, 8px, 0) rotate(-2.1deg) scale(1.018);
   }
 
-  50% {
-    transform: translate3d(5px, 1px, 0) rotate(0.3deg);
+  33% {
+    transform: translate3d(22px, -7px, 0) rotate(2deg) scale(1.012);
   }
 
-  63% {
-    transform: translate3d(-3px, 0, 0) rotate(-0.18deg);
+  43% {
+    transform: translate3d(-18px, 6px, 0) rotate(-1.6deg) scale(1.008);
   }
 
-  76% {
-    transform: translate3d(3px, 0, 0) rotate(0.18deg);
+  53% {
+    transform: translate3d(17px, -6px, 0) rotate(1.5deg);
+  }
+
+  65% {
+    transform: translate3d(-13px, 4px, 0) rotate(-1.1deg);
+  }
+
+  77% {
+    transform: translate3d(11px, -4px, 0) rotate(0.95deg);
+  }
+
+  89% {
+    transform: translate3d(-6px, 2px, 0) rotate(-0.45deg);
+  }
+}
+
+@keyframes fiun-nudge-flash {
+  0%,
+  100% {
+    opacity: 0;
+  }
+
+  12%,
+  38%,
+  64% {
+    opacity: 1;
   }
 }
 
 html.is-nudged .app-shell {
-  animation: fiun-nudge-shake 0.62s cubic-bezier(0.36, 0.07, 0.19, 0.97) 2;
+  animation: fiun-nudge-shake 0.62s cubic-bezier(0.36, 0.07, 0.19, 0.97) 4;
+  will-change: transform;
+}
+
+html.is-nudged body::after {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(255, 96, 72, 0.22),
+    rgba(255, 22, 22, 0.42) 72%
+  );
+  content: '';
+  pointer-events: none;
+  animation: fiun-nudge-flash 0.5s ease-in-out 5;
+}
+
+.nudge-banner {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(430px, calc(100% - 20px));
+  padding: 10px 10px 10px 12px;
+  border: 1px solid rgba(255, 214, 196, 0.8);
+  border-radius: 16px;
+  background:
+    radial-gradient(
+      120% 170% at 14% -30%,
+      rgba(255, 255, 255, 0.35),
+      transparent 60%
+    ),
+    linear-gradient(135deg, #ff7a45 0%, #ef3f2f 52%, #b81f1f 100%);
+  color: #ffffff;
+  box-shadow:
+    0 18px 38px -18px rgba(126, 18, 10, 0.8),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transform: translateX(-50%);
+  animation: nudge-banner-in 220ms ease;
+}
+
+.nudge-banner__icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  animation: nudge-bell 0.42s ease-in-out infinite alternate;
+}
+
+.nudge-banner__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.nudge-banner__body strong {
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+
+.nudge-banner__body span {
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nudge-banner__close {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+@keyframes nudge-banner-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -12px) scale(0.96);
+  }
+}
+
+@keyframes nudge-bell {
+  from {
+    transform: rotate(-10deg) scale(0.96);
+  }
+
+  to {
+    transform: rotate(10deg) scale(1.06);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html.is-nudged .app-shell {
+  html.is-nudged .app-shell,
+  html.is-nudged body::after,
+  .nudge-banner,
+  .nudge-banner__icon {
     animation: none;
   }
 }

@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import AppHeader from './components/AppHeader'
 import MainDock from './components/MainDock'
+import NudgeBanner from './components/NudgeBanner'
 import SignatureBanner from './components/SignatureBanner'
 import Toast from './components/Toast'
 import UpdateNotice from './components/UpdateNotice'
@@ -10,18 +11,22 @@ import { UpdateProvider } from './context/UpdateContext'
 import ChatsPage from './pages/ChatsPage'
 import StatusPage from './pages/StatusPage'
 import StoresPage from './pages/StoresPage'
+import ToolsPage from './pages/ToolsPage'
 import './App.css'
 import './styles/chats.css'
 import './styles/status-slider.css'
 import './styles/stores.css'
 import './styles/personalization.css'
 import './styles/contacts.css'
+import './styles/tools.css'
 
 function App() {
   const {
     activeConversationId,
     activeTab,
+    dismissNudgeNotice,
     dismissToast,
+    nudgeNotice,
     panel,
     quickStatusId,
     searchOpen,
@@ -63,12 +68,19 @@ function App() {
               <ChatsPage />
             ) : activeTab === 'stores' ? (
               <StoresPage />
+            ) : activeTab === 'tools' ? (
+              <ToolsPage />
             ) : (
               <StatusPage />
             )}
           </main>
 
           {showDock && <MainDock />}
+
+          <NudgeBanner
+            notice={nudgeNotice}
+            onDismiss={dismissNudgeNotice}
+          />
 
           <Toast
             key={toast?.id ?? 'toast-empty'}

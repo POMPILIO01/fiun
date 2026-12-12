@@ -1,10 +1,11 @@
-import { MessageCircle, Radio, Store } from 'lucide-react'
+import { MessageCircle, Radio, Store, Wrench } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 
 const TABS = [
   { id: 'chats', label: 'CHAT', icon: MessageCircle },
   { id: 'status', label: 'ESTADO', icon: Radio },
   { id: 'stores', label: 'TIENDAS', icon: Store },
+  { id: 'tools', label: 'HERRAMIENTAS', icon: Wrench },
 ]
 
 export default function MainDock() {

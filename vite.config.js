@@ -10,15 +10,16 @@ const pkg = JSON.parse(
 // Identificador único de la build en ejecución. Se inyecta en el bundle y se
 // publica en version.json; comparando ambos valores la app sabe si el servidor
 // ya sirve una versión más reciente.
+const appVersion = process.env.FIUN_APP_VERSION?.trim() || pkg.version
 const buildId =
-  process.env.FIUN_BUILD_ID?.trim() || `${pkg.version}-${Date.now().toString(36)}`
+  process.env.FIUN_BUILD_ID?.trim() || `${appVersion}-${Date.now().toString(36)}`
 
 function fiunVersionPlugin() {
   let outDir = resolve(process.cwd(), 'dist')
   let isBuild = false
 
   const payload = () => ({
-    version: pkg.version,
+    version: appVersion,
     buildId,
     builtAt: new Date().toISOString(),
   })
@@ -28,7 +29,7 @@ function fiunVersionPlugin() {
     config() {
       return {
         define: {
-          __FIUN_VERSION__: JSON.stringify(pkg.version),
+          __FIUN_VERSION__: JSON.stringify(appVersion),
           __FIUN_BUILD_ID__: JSON.stringify(buildId),
         },
       }

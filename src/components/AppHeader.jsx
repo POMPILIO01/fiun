@@ -205,7 +205,6 @@ export default function AppHeader() {
     closeSearch,
     currentUser,
     openChatForStore,
-    openPanel,
     openSearch,
     panel,
     quickStatusId,
@@ -235,11 +234,6 @@ export default function AppHeader() {
   function handleOpenSettings() {
     setPersonalizationOpen(false)
     setSettingsOpen(true)
-  }
-
-  function handleOpenRestrictions() {
-    setPersonalizationOpen(false)
-    openPanel('statusRestrictions')
   }
 
   return (
@@ -274,7 +268,6 @@ export default function AppHeader() {
       {personalizationOpen && (
         <PersonalizationPanel
           onClose={() => setPersonalizationOpen(false)}
-          onOpenRestrictions={handleOpenRestrictions}
         />
       )}
 

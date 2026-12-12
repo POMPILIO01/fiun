@@ -24,6 +24,7 @@ export default function Root() {
             message="No pudimos cargar tu perfil."
             error={auth.profileError}
             onRetry={auth.refreshProfile}
+            onSignOut={auth.signOut}
           />
         )
       }
