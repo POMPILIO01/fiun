@@ -1,4 +1,7 @@
+import { Capacitor } from '@capacitor/core'
 import { createClient } from '@supabase/supabase-js'
+
+export const NATIVE_AUTH_REDIRECT_URL = 'fiun://auth-callback'
 
 const rawUrl = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim()
 const rawKey = String(
@@ -34,6 +37,8 @@ export function getAuthRedirectUrl() {
   const override = String(import.meta.env.VITE_AUTH_REDIRECT_URL ?? '').trim()
 
   if (override) return override
+
+  if (Capacitor.isNativePlatform()) return NATIVE_AUTH_REDIRECT_URL
 
   if (typeof window === 'undefined') return undefined
 

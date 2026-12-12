@@ -28,6 +28,8 @@ drop trigger if exists auto_confirm_new_users on auth.users;
 
 El instalador se publica en las releases de GitHub: https://github.com/POMPILIO01/fiun/releases
 
+El inicio de sesión con Google abre el navegador del sistema y vuelve a la app mediante el deep link `fiun://auth-callback`. La build de producción se genera con `./gradlew assembleRelease` y no activa el modo de prueba.
+
 ## Modo de desarrollo
 
 `DEV_MODE` solo está activo con `npm run dev` (`import.meta.env.DEV`). En esa build la app entra con un usuario de prueba y se puede pasar al login real desde **⋮ → Iniciar sesión** o abriendo `?auth=1`. Las builds de producción (`npm run build`) no activan el modo de prueba: muestran el login y, cuando hay sesión, el menú muestra **Cerrar sesión**.

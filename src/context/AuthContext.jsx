@@ -4,9 +4,13 @@ import {
   useMemo,
   useState,
 } from 'react'
+import { App as CapacitorApp } from '@capacitor/app'
+import { Browser } from '@capacitor/browser'
+import { Capacitor } from '@capacitor/core'
 import { DEV_MODE, DEV_USER } from '../config/devAuth'
 import {
   cleanAuthCallbackUrl,
+  NATIVE_AUTH_REDIRECT_URL,
   supabase,
   SUPABASE_CONFIGURED,
 } from '../config/supabase'
@@ -190,6 +194,52 @@ export function AuthProvider({ children }) {
     }
 
     window.location.reload()
+  }, [])
+
+  useEffect(() => {
+    if (!supabase || !Capacitor.isNativePlatform()) return undefined
+
+    let listenerHandle = null
+
+    CapacitorApp.addListener('appUrlOpen', async ({ url }) => {
+      if (!url || !url.startsWith(NATIVE_AUTH_REDIRECT_URL)) return
+
+      try {
+        const parsed = new URL(url)
+        const code = parsed.searchParams.get('code')
+        const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''))
+        const accessToken = hashParams.get('access_token')
+        const refreshToken = hashParams.get('refresh_token')
+
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code)
+          if (error) throw error
+        } else if (accessToken && refreshToken) {
+          const { error } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          })
+          if (error) throw error
+        } else {
+          throw new Error(
+            'Google no devolvió una sesión válida. Inténtalo de nuevo.',
+          )
+        }
+
+        await Browser.close().catch(() => {})
+      } catch (error) {
+        setProfileError(
+          error?.message || 'No se pudo completar el inicio de sesión.',
+        )
+        await Browser.close().catch(() => {})
+      }
+    }).then((handle) => {
+      listenerHandle = handle
+    })
+
+    return () => {
+      listenerHandle?.remove()
+    }
   }, [])
 
   const enableRealAuth = useCallback(() => {

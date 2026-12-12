@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Browser } from '@capacitor/browser'
+import { Capacitor } from '@capacitor/core'
 import {
   ArrowRight,
   AtSign,
@@ -127,6 +129,22 @@ export default function AuthScreen() {
 
   const normalizedUsername = normalizeUsername(username)
   const isSignup = mode === 'signup'
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return undefined
+
+    let listenerHandle = null
+
+    Browser.addListener('browserFinished', () => {
+      setSubmitting(false)
+    }).then((handle) => {
+      listenerHandle = handle
+    })
+
+    return () => {
+      listenerHandle?.remove()
+    }
+  }, [])
 
   const usernameState = useMemo(() => {
     if (!isSignup || !normalizedUsername) return 'idle'
@@ -260,6 +278,26 @@ export default function AuthScreen() {
     setError('')
 
     try {
+      if (Capacitor.isNativePlatform()) {
+        const { data, error: oauthError } =
+          await supabase.auth.signInWithOAuth({
+            provider: 'google',
+            options: {
+              redirectTo: getAuthRedirectUrl(),
+              skipBrowserRedirect: true,
+              queryParams: { prompt: 'select_account' },
+            },
+          })
+
+        if (oauthError) throw oauthError
+        if (!data?.url) {
+          throw new Error('No se pudo abrir el inicio de sesión con Google.')
+        }
+
+        await Browser.open({ url: data.url })
+        return
+      }
+
       const { error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {

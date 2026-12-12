@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   MessageCircle,
   Trash2,
+  UserSearch,
   X,
 } from 'lucide-react'
 import ChatThread from '../components/ChatThread'
@@ -27,6 +28,7 @@ export default function ChatsPage() {
     deleteConversation,
     openChatForStore,
     openQuickStatus,
+    openSearch,
     panel,
     quickStatusId,
     restrictedCarouselAuthorIds,
@@ -194,6 +196,18 @@ export default function ChatsPage() {
                   )
                 })}
               </ul>
+            </div>
+
+            <div className="actives-foot">
+              <button
+                type="button"
+                className="actives-search"
+                onClick={openSearch}
+                aria-label="Buscar usuarios de Fiun por @usuario"
+                title="Buscar usuarios de Fiun por @usuario"
+              >
+                <UserSearch size={17} aria-hidden="true" />
+              </button>
             </div>
             </aside>
         )}
