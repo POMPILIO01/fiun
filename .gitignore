@@ -20,6 +20,10 @@ dist-ssr
 # Artefactos de las pruebas de navegador
 .playwright-mcp/
 
+# Instaladores generados
+*.apk
+*.zip
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

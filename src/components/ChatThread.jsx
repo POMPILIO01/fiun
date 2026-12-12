@@ -6,9 +6,33 @@ import MessageBubble from './MessageBubble'
 import ProfileCover from './ProfileCover'
 
 export default function ChatThread({ conversation, store, onBack }) {
-  const { currentUser, sendMessage } = useApp()
+  const { currentUser, markChatRead, sendMessage } = useApp()
   const [draft, setDraft] = useState('')
   const bodyRef = useRef(null)
+
+  useEffect(() => {
+    function markIfVisible() {
+      if (document.visibilityState !== 'visible') return
+      if (
+        !conversation.messages.some(
+          (message) => message.senderId !== currentUser.id,
+        )
+      ) {
+        return
+      }
+
+      markChatRead(conversation.id)
+    }
+
+    markIfVisible()
+    document.addEventListener('visibilitychange', markIfVisible)
+    window.addEventListener('focus', markIfVisible)
+
+    return () => {
+      document.removeEventListener('visibilitychange', markIfVisible)
+      window.removeEventListener('focus', markIfVisible)
+    }
+  }, [conversation.id, conversation.messages, currentUser.id, markChatRead])
 
   useEffect(() => {
     const body = bodyRef.current

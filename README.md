@@ -14,6 +14,8 @@ Supabase guarda la sesión en `localStorage` (`persistSession` + `autoRefreshTok
 
 Los chats directos usan las tablas `conversations`, `conversation_participants` y `messages` de Supabase. La app crea o recupera la conversación con `start_direct_conversation` y escucha los mensajes nuevos con Supabase Realtime, así que un mensaje enviado en un dispositivo aparece en el otro sin recargar.
 
+Cada mensaje muestra su estado en tiempo real: **Enviado** en gris, **Recibido** en verde y **Leído** en azul. Los recibos se guardan en `messages.delivered_at` y `messages.read_at` y se actualizan con las funciones `mark_conversation_delivered` y `mark_conversation_read`.
+
 ## Verificación de correo
 
 Por ahora la confirmación por correo está desactivada: el trigger `public.auto_confirm_new_users` sobre `auth.users` confirma a los usuarios nuevos al registrarse y evita que se envíe el correo. Para volver a exigir la confirmación, elimina ese trigger:
@@ -21,6 +23,10 @@ Por ahora la confirmación por correo está desactivada: el trigger `public.auto
 ```sql
 drop trigger if exists auto_confirm_new_users on auth.users;
 ```
+
+## Android
+
+El instalador se publica en las releases de GitHub: https://github.com/POMPILIO01/fiun/releases
 
 ## Modo de desarrollo
 

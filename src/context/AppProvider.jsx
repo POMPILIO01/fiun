@@ -31,6 +31,8 @@ import {
   fetchDirectConversations,
   mapMessage,
   mapProfileToContact,
+  markConversationDelivered,
+  markConversationRead,
   sendTextMessage,
   startDirectConversation,
   subscribeToMessages,
@@ -306,6 +308,25 @@ export function AppProvider({ children, authUser = null }) {
     setToast(null)
   }, [])
 
+  const markDeliveredForConversations = useCallback(
+    (list) => {
+      if (!remoteUserId) return
+
+      for (const conversation of list) {
+        if (
+          !conversation.messages.some(
+            (message) => message.senderId !== remoteUserId,
+          )
+        ) {
+          continue
+        }
+
+        markConversationDelivered(conversation.id).catch(() => {})
+      }
+    },
+    [remoteUserId],
+  )
+
   const reloadRemoteChats = useCallback(async () => {
     if (!remoteUserId) return
 
@@ -331,12 +352,13 @@ export function AppProvider({ children, authUser = null }) {
 
       setStores([...contactsById.values()])
       setConversations(chatData.conversations)
+      markDeliveredForConversations(chatData.conversations)
     } catch (error) {
       showToast(
         error?.message || 'No se pudieron cargar tus conversaciones.',
       )
     }
-  }, [remoteUserId, showToast])
+  }, [markDeliveredForConversations, remoteUserId, showToast])
 
   useEffect(() => {
     if (!remoteUserId) return undefined
@@ -366,6 +388,7 @@ export function AppProvider({ children, authUser = null }) {
 
         setStores([...contactsById.values()])
         setConversations(chatData.conversations)
+        markDeliveredForConversations(chatData.conversations)
       })
       .catch((error) => {
         if (!active) return
@@ -377,36 +400,60 @@ export function AppProvider({ children, authUser = null }) {
     return () => {
       active = false
     }
-  }, [remoteUserId, showToast])
+  }, [markDeliveredForConversations, remoteUserId, showToast])
 
   useEffect(() => {
     if (!remoteUserId) return undefined
 
-    const channel = subscribeToMessages(remoteUserId, (row) => {
-      if (!remoteConversationIdsRef.current.has(row.conversation_id)) {
-        reloadRemoteChats()
-        return
-      }
+    const channel = subscribeToMessages(remoteUserId, {
+      onInsert: (row) => {
+        if (row.sender_id !== remoteUserId) {
+          markConversationDelivered(row.conversation_id).catch(() => {})
+        }
 
-      const message = mapMessage(row)
+        if (!remoteConversationIdsRef.current.has(row.conversation_id)) {
+          reloadRemoteChats()
+          return
+        }
 
-      setConversations((previous) =>
-        previous.map((conversation) => {
-          if (conversation.id !== row.conversation_id) return conversation
-          if (
-            conversation.messages.some(
-              (existingMessage) => existingMessage.id === message.id,
-            )
-          ) {
-            return conversation
-          }
+        const message = mapMessage(row)
 
-          return {
-            ...conversation,
-            messages: [...conversation.messages, message],
-          }
-        }),
-      )
+        setConversations((previous) =>
+          previous.map((conversation) => {
+            if (conversation.id !== row.conversation_id) return conversation
+            if (
+              conversation.messages.some(
+                (existingMessage) => existingMessage.id === message.id,
+              )
+            ) {
+              return conversation
+            }
+
+            return {
+              ...conversation,
+              messages: [...conversation.messages, message],
+            }
+          }),
+        )
+      },
+      onUpdate: (row) => {
+        const updatedMessage = mapMessage(row)
+
+        setConversations((previous) =>
+          previous.map((conversation) => {
+            if (conversation.id !== row.conversation_id) return conversation
+
+            return {
+              ...conversation,
+              messages: conversation.messages.map((message) =>
+                message.id === row.id
+                  ? { ...message, status: updatedMessage.status }
+                  : message,
+              ),
+            }
+          }),
+        )
+      },
     })
 
     return () => unsubscribeFromMessages(channel)
@@ -850,6 +897,14 @@ export function AppProvider({ children, authUser = null }) {
     [currentUser.id, remoteUserId, showToast],
   )
 
+  const markChatRead = useCallback(
+    (conversationId) => {
+      if (!remoteUserId || !conversationId) return
+      markConversationRead(conversationId).catch(() => {})
+    },
+    [remoteUserId],
+  )
+
   const deleteConversation = useCallback(
     async (conversationId) => {
       const conversation = conversations.find(
@@ -1017,6 +1072,7 @@ export function AppProvider({ children, authUser = null }) {
     goBack,
     hasChattedWithStore,
     hasReviewedStore,
+    markChatRead,
     openChatForStore,
     openPanel,
     openQuickStatus,

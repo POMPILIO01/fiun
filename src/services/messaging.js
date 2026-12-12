@@ -2,7 +2,7 @@ import { supabase } from '../config/supabase'
 import { presenceLabel } from './social'
 
 export const MESSAGE_COLUMNS =
-  'id, conversation_id, sender_id, body, kind, created_at, deleted_at'
+  'id, conversation_id, sender_id, body, kind, created_at, edited_at, deleted_at, delivered_at, read_at'
 
 export const CONVERSATION_COLUMNS = `
   id,
@@ -25,6 +25,13 @@ function requireSupabase() {
   return supabase
 }
 
+/** Estado visual de un mensaje a partir de sus recibos. */
+export function messageStatus(row) {
+  if (row.read_at) return 'read'
+  if (row.delivered_at) return 'delivered'
+  return 'sent'
+}
+
 /** Convierte una fila de `messages` al formato que usa la interfaz. */
 export function mapMessage(row) {
   return {
@@ -32,7 +39,7 @@ export function mapMessage(row) {
     senderId: row.sender_id,
     text: row.body,
     sentAt: row.created_at,
-    status: 'sent',
+    status: messageStatus(row),
   }
 }
 
@@ -161,6 +168,26 @@ export async function sendTextMessage(conversationId, senderId, body) {
   return data
 }
 
+/** Marca como recibidos los mensajes que otra persona envió a la conversación. */
+export async function markConversationDelivered(conversationId) {
+  const client = requireSupabase()
+  const { error } = await client.rpc('mark_conversation_delivered', {
+    target: conversationId,
+  })
+
+  if (error) throw error
+}
+
+/** Marca como leídos los mensajes que otra persona envió a la conversación. */
+export async function markConversationRead(conversationId) {
+  const client = requireSupabase()
+  const { error } = await client.rpc('mark_conversation_read', {
+    target: conversationId,
+  })
+
+  if (error) throw error
+}
+
 /** Elimina una conversación directa y sus mensajes (solo su creador). */
 export async function deleteConversationRow(conversationId) {
   const client = requireSupabase()
@@ -172,24 +199,37 @@ export async function deleteConversationRow(conversationId) {
   if (error) throw error
 }
 
-/** Escucha mensajes nuevos en tiempo real para el usuario autenticado. */
-export function subscribeToMessages(userId, onInsert) {
+/** Escucha mensajes y recibos en tiempo real para el usuario autenticado. */
+export function subscribeToMessages(userId, { onInsert, onUpdate }) {
   if (!supabase || !userId) return null
 
-  return supabase
-    .channel(`fiun-messages-${userId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'messages',
-      },
-      (payload) => {
-        if (payload?.new?.id) onInsert(payload.new)
-      },
-    )
-    .subscribe()
+  let channel = supabase.channel(`fiun-messages-${userId}`)
+
+  channel = channel.on(
+    'postgres_changes',
+    {
+      event: 'INSERT',
+      schema: 'public',
+      table: 'messages',
+    },
+    (payload) => {
+      if (payload?.new?.id) onInsert?.(payload.new)
+    },
+  )
+
+  channel = channel.on(
+    'postgres_changes',
+    {
+      event: 'UPDATE',
+      schema: 'public',
+      table: 'messages',
+    },
+    (payload) => {
+      if (payload?.new?.id) onUpdate?.(payload.new)
+    },
+  )
+
+  return channel.subscribe()
 }
 
 export function unsubscribeFromMessages(channel) {

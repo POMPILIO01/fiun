@@ -736,6 +736,18 @@
   color: hsl(calc(var(--ui-h, 210) - 0.8), 87.5%, 34.5%);
 }
 
+.message-row.is-own .message-status.is-sent {
+  color: #7d8894;
+}
+
+.message-row.is-own .message-status.is-delivered {
+  color: #1c9b57;
+}
+
+.message-row.is-own .message-status.is-read {
+  color: #0868c9;
+}
+
 @keyframes message-in {
   from {
     opacity: 0;
