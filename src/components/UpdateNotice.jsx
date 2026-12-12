@@ -7,17 +7,39 @@ import { useUpdate } from '../context/update'
  */
 export default function UpdateNotice() {
   const {
-    applying,
     applyUpdate,
     downloaded,
+    downloadState,
     error,
     native,
     postpone,
+    progress,
     showNotice,
     version,
   } = useUpdate()
 
   if (!showNotice) return null
+
+  const downloading = native && downloadState === 'downloading'
+  const ready = native && (downloaded || downloadState === 'ready')
+  const failed = native && downloadState === 'failed'
+
+  let description = 'Hay mejoras listas para ti. Actualiza cuando quieras: tu sesión se mantendrá abierta.'
+
+  if (native) {
+    if (ready) {
+      description =
+        'La actualización ya está descargada. Pulsa instalar y confirma en Android; tus permisos y tu sesión se conservan.'
+    } else if (downloading) {
+      description = `Descargando la actualización en segundo plano… ${progress}%`
+    } else if (failed) {
+      description =
+        'La descarga se interrumpió. Pulsa reintentar para continuar.'
+    } else {
+      description =
+        'Fiun descargará la actualización automáticamente. Tus permisos y tu sesión se conservan.'
+    }
+  }
 
   return (
     <aside
@@ -41,13 +63,20 @@ export default function UpdateNotice() {
       </div>
 
       <div className="update-card__body">
-        <p>
-          {downloaded
-            ? 'Descarga completada. Acepta la instalación en Android para terminar.'
-            : native
-              ? 'Descarga el APK actualizado desde GitHub. Tu sesión se mantendrá abierta.'
-              : 'Hay mejoras listas para ti. Actualiza cuando quieras: tu sesión se mantendrá abierta.'}
-        </p>
+        <p>{description}</p>
+
+        {downloading && (
+          <div
+            className="update-card__progress"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow={progress}
+            aria-label="Progreso de la actualización"
+          >
+            <span style={{ width: `${progress}%` }} />
+          </div>
+        )}
 
         {error && <p className="update-card__error">{error}</p>}
 
@@ -56,15 +85,15 @@ export default function UpdateNotice() {
             type="button"
             className="update-card__primary"
             onClick={applyUpdate}
-            disabled={applying}
+            disabled={downloading}
           >
             <ArrowDownToLine size={15} aria-hidden="true" />
-            {applying
-              ? 'Descargando…'
-              : downloaded
-                ? 'Instalador abierto'
-                : native
-                  ? 'Descargar e instalar'
+            {downloading
+              ? `Descargando… ${progress}%`
+              : ready
+                ? 'Instalar actualización'
+                : failed
+                  ? 'Reintentar descarga'
                   : 'Actualizar ahora'}
           </button>
           <button

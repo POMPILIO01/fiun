@@ -1665,6 +1665,24 @@
   font-weight: 700;
 }
 
+.update-card__progress {
+  height: 8px;
+  margin: -2px 0 11px;
+  overflow: hidden;
+  border: 1px solid #9cc2ec;
+  border-radius: 999px;
+  background: #dcecff;
+  box-shadow: inset 0 1px 2px rgba(10, 62, 128, 0.16);
+}
+
+.update-card__progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #6cb0ff 0%, #2474e6 55%, #0f54bd 100%);
+  transition: width 240ms ease;
+}
+
 .update-card__primary:disabled {
   cursor: progress;
   filter: saturate(0.75) brightness(0.95);

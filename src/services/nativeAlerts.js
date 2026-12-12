@@ -99,7 +99,26 @@ export async function ensureNativePriority() {
   }
 }
 
-/** Descarga el APK de la última release de GitHub y abre el instalador. */
-export function downloadAndInstallApk(url, version) {
-  return callNative(NativeFiunUpdater, 'downloadAndInstall', { url, version })
+/** Descarga el APK de la última release y lo deja listo para instalar. */
+export function downloadAndInstallApk(url, version, fallbackUrl) {
+  return callNative(NativeFiunUpdater, 'downloadAndInstall', {
+    url,
+    version,
+    fallbackUrl,
+  })
+}
+
+/** Estado de la descarga de la actualización (progreso, error, listo). */
+export function getApkDownloadStatus() {
+  return callNative(NativeFiunUpdater, 'getDownloadStatus')
+}
+
+/** Abre el instalador de Android para el APK ya descargado. */
+export function installDownloadedApk() {
+  return callNative(NativeFiunUpdater, 'installDownloaded')
+}
+
+/** Abre los ajustes para permitir que Fiun instale actualizaciones. */
+export function requestInstallPermission() {
+  return callNative(NativeFiunUpdater, 'requestInstallPermission')
 }

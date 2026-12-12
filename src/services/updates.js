@@ -5,6 +5,19 @@ export const GITHUB_REPO = 'POMPILIO01/fiun'
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases/latest`
 const GITHUB_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`
 
+/** Espejo de descarga servido por Supabase para evitar bloqueos del CDN de GitHub. */
+function getUpdateMirrorUrl(version) {
+  const base = String(import.meta.env.VITE_SUPABASE_URL ?? '')
+    .trim()
+    .replace(/\/$/, '')
+
+  if (!base) return ''
+
+  const url = new URL(`${base}/functions/v1/fiun-update`)
+  if (version) url.searchParams.set('version', version)
+  return url.toString()
+}
+
 function parseVersion(value) {
   return String(value ?? '')
     .trim()
@@ -56,10 +69,14 @@ export async function fetchGithubRelease() {
   // Sin APK no hay nada que instalar (por ejemplo, una release solo web).
   if (!apk) return null
 
+  const version = tag.replace(/^v/i, '')
+  const mirrorUrl = getUpdateMirrorUrl(version)
+
   return {
-    version: tag.replace(/^v/i, ''),
+    version,
     buildId: tag,
-    downloadUrl: apk.browser_download_url,
+    downloadUrl: mirrorUrl || apk.browser_download_url,
+    fallbackDownloadUrl: apk.browser_download_url,
     notes: typeof data.body === 'string' ? data.body : '',
     publishedAt: data.published_at ?? null,
     source: 'github',

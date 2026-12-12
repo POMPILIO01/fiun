@@ -6,9 +6,12 @@ Aplicación de mensajería para Android (Capacitor) y escritorio, construida con
 
 Cada compilación (`npm run build`) genera `version.json` con la versión y un `buildId` único. La app web consulta ese archivo al arrancar, cada minuto y al recuperar el foco; si detecta una build distinta muestra un aviso flotante estilo Windows Live Messenger con **Actualizar ahora** y **Más tarde**, sin recargar nunca por su cuenta.
 
-En Android el aviso consulta la última release de GitHub y el botón **Descargar e instalar** baja el APK con `DownloadManager` y abre el instalador del sistema. Todas las builds se firman con la misma keystore (`android/app/fiun-release.keystore`), así que la actualización se instala encima sin desinstalar.
+En Android el aviso consulta la última release de GitHub. La descarga empieza automáticamente en segundo plano, con progreso visible, usando el espejo de Supabase (`/functions/v1/fiun-update`) y GitHub como respaldo. Al terminar, el botón **Instalar actualización** abre el instalador del sistema. Android siempre muestra su diálogo de confirmación para APKs instalados manualmente, pero no vuelve a pedir los permisos de la app. Todas las builds se firman con la misma keystore (`android/app/fiun-release.keystore`), así que la actualización se instala encima sin desinstalar y conserva sesión, permisos, servicio y datos.
 
 El workflow **Android release** (`.github/workflows/android-release.yml`) se ejecuta en cada push a `main`: compila la web, sincroniza Capacitor, genera el APK firmado y publica una release `v1.5.<número de ejecución>`. Al abrir la app, esa release aparece como actualización disponible.
+
+Enlace espejo estable para descargar siempre la última versión:
+`https://wihrlboytacfkwxebwjm.supabase.co/functions/v1/fiun-update`
 
 ## Sesión
 
