@@ -115,7 +115,12 @@ function AuthStatus({ state, username }) {
 }
 
 export default function AuthScreen() {
-  const { enableDevMode, supabaseAvailable } = useAuth()
+  const {
+    authCallbackError,
+    clearAuthCallbackError,
+    enableDevMode,
+    supabaseAvailable,
+  } = useAuth()
   const [mode, setMode] = useState('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -223,6 +228,7 @@ export default function AuthScreen() {
     setMode(nextMode)
     setError('')
     setNotice(null)
+    clearAuthCallbackError()
   }
 
   async function handleSubmit(event) {
@@ -276,6 +282,7 @@ export default function AuthScreen() {
 
     setSubmitting(true)
     setError('')
+    clearAuthCallbackError()
 
     try {
       if (Capacitor.isNativePlatform()) {
@@ -489,9 +496,9 @@ export default function AuthScreen() {
                 </span>
               </label>
 
-              {error && (
+              {(error || authCallbackError) && (
                 <p className="auth-alert" role="alert">
-                  {error}
+                  {error || translateAuthError(authCallbackError)}
                 </p>
               )}
 

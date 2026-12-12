@@ -18,17 +18,15 @@ Cada mensaje muestra su estado en tiempo real: **Enviado** en gris, **Recibido**
 
 ## Verificación de correo
 
-Por ahora la confirmación por correo está desactivada: el trigger `public.auto_confirm_new_users` sobre `auth.users` confirma a los usuarios nuevos al registrarse y evita que se envíe el correo. Para volver a exigir la confirmación, elimina ese trigger:
-
-```sql
-drop trigger if exists auto_confirm_new_users on auth.users;
-```
+Los registros con **correo y contraseña** deben confirmar su correo antes de iniciar sesión. El trigger `public.auto_confirm_new_users` sobre `auth.users` solo marca como confirmados a los usuarios que entran con un proveedor OAuth (Google), porque el proveedor ya verificó el correo. La confirmación de correo debe estar activa en Supabase (Authentication → Providers → Email → Confirm email).
 
 ## Android
 
 El instalador se publica en las releases de GitHub: https://github.com/POMPILIO01/fiun/releases
 
-El inicio de sesión con Google abre el navegador del sistema y vuelve a la app mediante el deep link `fiun://auth-callback`. La build de producción se genera con `./gradlew assembleRelease` y no activa el modo de prueba.
+El inicio de sesión con Google abre el navegador del sistema y vuelve a la app mediante el deep link `fiun://auth-callback`. Para que funcione, esa URL debe estar en **Supabase → Authentication → URL Configuration → Redirect URLs**. La build de producción se genera con `./gradlew assembleRelease` y no activa el modo de prueba.
+
+> Importante: los APK que se comparten con otras personas deben ser builds normales (`assembleRelease`/`assembleDebug`). No uses `npx cap run android --livereload` ni configures `server.url` apuntando a `http://127.0.0.1:5173`: en otro teléfono esa dirección no existe y el login con Google termina en `ERR_CONNECTION_REFUSED`.
 
 ## Modo de desarrollo
 

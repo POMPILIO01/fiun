@@ -67,6 +67,7 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(Boolean(supabase))
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState(null)
+  const [authCallbackError, setAuthCallbackError] = useState(null)
 
   const devMode = DEV_MODE && !preference.forced
 
@@ -161,6 +162,7 @@ export function AuthProvider({ children }) {
     setSession(null)
     setProfile(null)
     setProfileError(null)
+    setAuthCallbackError(null)
 
     // Con DEV_MODE activo el usuario de prueba entraría solo; tras un cierre
     // manual de sesión forzamos la pantalla de login hasta que vuelva a entrar
@@ -196,20 +198,26 @@ export function AuthProvider({ children }) {
     window.location.reload()
   }, [])
 
-  useEffect(() => {
-    if (!supabase || !Capacitor.isNativePlatform()) return undefined
+  const completeAuthCallback = useCallback(
+    async (url) => {
+      if (!supabase || !url || !url.startsWith(NATIVE_AUTH_REDIRECT_URL)) {
+        return false
+      }
 
-    let listenerHandle = null
-
-    CapacitorApp.addListener('appUrlOpen', async ({ url }) => {
-      if (!url || !url.startsWith(NATIVE_AUTH_REDIRECT_URL)) return
+      setAuthCallbackError(null)
 
       try {
         const parsed = new URL(url)
-        const code = parsed.searchParams.get('code')
         const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''))
-        const accessToken = hashParams.get('access_token')
-        const refreshToken = hashParams.get('refresh_token')
+        const getParam = (name) =>
+          parsed.searchParams.get(name) ?? hashParams.get(name)
+
+        const providerError = getParam('error_description') || getParam('error')
+        if (providerError) throw new Error(providerError)
+
+        const code = getParam('code')
+        const accessToken = getParam('access_token')
+        const refreshToken = getParam('refresh_token')
 
         if (code) {
           const { error } = await supabase.auth.exchangeCodeForSession(code)
@@ -227,20 +235,42 @@ export function AuthProvider({ children }) {
         }
 
         await Browser.close().catch(() => {})
+        return true
       } catch (error) {
-        setProfileError(
+        setAuthCallbackError(
           error?.message || 'No se pudo completar el inicio de sesión.',
         )
         await Browser.close().catch(() => {})
+        return false
       }
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (!supabase || !Capacitor.isNativePlatform()) return undefined
+
+    let active = true
+    let listenerHandle = null
+
+    CapacitorApp.addListener('appUrlOpen', ({ url }) => {
+      completeAuthCallback(url)
     }).then((handle) => {
-      listenerHandle = handle
+      if (active) listenerHandle = handle
+      else handle.remove()
+    })
+
+    // Si Android abrió la app directamente desde el enlace de vuelta de Google
+    // (la app estaba cerrada), el evento appUrlOpen no se emite.
+    CapacitorApp.getLaunchUrl().then((launch) => {
+      if (active && launch?.url) completeAuthCallback(launch.url)
     })
 
     return () => {
+      active = false
       listenerHandle?.remove()
     }
-  }, [])
+  }, [completeAuthCallback])
 
   const enableRealAuth = useCallback(() => {
     try {
@@ -261,6 +291,10 @@ export function AuthProvider({ children }) {
     window.location.reload()
   }, [])
 
+  const clearAuthCallbackError = useCallback(() => {
+    setAuthCallbackError(null)
+  }, [])
+
   const user = session?.user ?? (devMode ? DEV_AUTH_USER : null)
   const effectiveProfile = session?.user
     ? profile
@@ -270,6 +304,8 @@ export function AuthProvider({ children }) {
 
   const value = useMemo(
     () => ({
+      authCallbackError,
+      clearAuthCallbackError,
       enableDevMode,
       enableRealAuth,
       isDev: !session?.user && devMode,
@@ -284,6 +320,8 @@ export function AuthProvider({ children }) {
       user,
     }),
     [
+      authCallbackError,
+      clearAuthCallbackError,
       devMode,
       enableDevMode,
       enableRealAuth,
