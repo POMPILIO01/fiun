@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  LogIn,
   LogOut,
   MoreVertical,
   RefreshCw,
@@ -20,6 +21,7 @@ function HeaderActions({
   onSearch,
   onPersonalize,
   onSettings,
+  onSignIn,
   onSignOut,
   sessionLabel,
   userName,
@@ -76,6 +78,11 @@ function HeaderActions({
   function handleSettings() {
     setMenuOpen(false)
     onSettings()
+  }
+
+  function handleSignIn() {
+    setMenuOpen(false)
+    onSignIn?.()
   }
 
   function handleSignOut() {
@@ -149,6 +156,18 @@ function HeaderActions({
               {userName} · {sessionLabel}
             </div>
 
+            {onSignIn && (
+              <button
+                type="button"
+                className="header-menu__item header-menu__item--login"
+                role="menuitem"
+                onClick={handleSignIn}
+              >
+                <LogIn size={17} aria-hidden="true" />
+                <span className="header-menu__toggle-label">Iniciar sesión</span>
+              </button>
+            )}
+
             {onSignOut && (
               <button
                 type="button"
@@ -192,7 +211,7 @@ export default function AppHeader() {
     quickStatusId,
     searchOpen,
   } = useApp()
-  const { isDev, signOut } = useAuth()
+  const { enableRealAuth, isDev, signOut } = useAuth()
 
   const [personalizationOpen, setPersonalizationOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -245,6 +264,7 @@ export default function AppHeader() {
           onSearch={openSearch}
           onPersonalize={handleOpenPersonalization}
           onSettings={handleOpenSettings}
+          onSignIn={isDev ? enableRealAuth : null}
           onSignOut={isDev ? null : signOut}
           sessionLabel={isDev ? 'Sesión de prueba' : 'Cuenta conectada'}
           userName={currentUser.nombre}

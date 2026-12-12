@@ -192,6 +192,25 @@ export function AuthProvider({ children }) {
     window.location.reload()
   }, [])
 
+  const enableRealAuth = useCallback(() => {
+    try {
+      window.sessionStorage.setItem(FORCE_AUTH_KEY, '1')
+    } catch {
+      // Sin almacenamiento disponible.
+    }
+
+    try {
+      const url = new URL(window.location.href)
+
+      url.searchParams.set('auth', '1')
+      window.history.replaceState(window.history.state, '', url.toString())
+    } catch {
+      // Sin acceso a la URL.
+    }
+
+    window.location.reload()
+  }, [])
+
   const user = session?.user ?? (devMode ? DEV_AUTH_USER : null)
   const effectiveProfile = session?.user
     ? profile
@@ -202,6 +221,7 @@ export function AuthProvider({ children }) {
   const value = useMemo(
     () => ({
       enableDevMode,
+      enableRealAuth,
       isDev: !session?.user && devMode,
       loading,
       profile: effectiveProfile,
@@ -216,6 +236,7 @@ export function AuthProvider({ children }) {
     [
       devMode,
       enableDevMode,
+      enableRealAuth,
       effectiveProfile,
       loading,
       profileError,

@@ -739,6 +739,10 @@
   }
 }
 
+.header-menu__item--login {
+  color: var(--brand-strong);
+}
+
 .header-menu__item--logout {
   color: var(--danger);
 }
