@@ -11,6 +11,7 @@ const rawKey = String(
 ).trim()
 
 export const SUPABASE_URL = rawUrl
+export const SUPABASE_ANON_KEY = rawKey
 export const SUPABASE_CONFIGURED = Boolean(rawUrl && rawKey)
 
 export const supabase = SUPABASE_CONFIGURED

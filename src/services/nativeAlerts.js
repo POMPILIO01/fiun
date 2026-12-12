@@ -18,9 +18,10 @@ async function callNative(plugin, method, options) {
 }
 
 /** Muestra la notificación del zumbido y reproduce sonido/vibración nativos. */
-export function notifyNativeNudge(senderName) {
+export function notifyNativeNudge(senderName, nudgeId) {
   return callNative(NativeFiunAlerts, 'notifyNudge', {
     senderName: senderName || 'Alguien',
+    nudgeId: nudgeId || null,
   })
 }
 
@@ -46,6 +47,43 @@ export function requestOverlayPermission() {
 
 export function setPriorityService(enabled) {
   return callNative(NativeFiunAlerts, 'setPriorityService', { enabled })
+}
+
+/**
+ * Configura el servicio nativo que consulta zumbidos con la app cerrada.
+ * Se actualiza cada vez que Supabase renueva los tokens de sesión.
+ */
+export function setNudgeWatcher({
+  userId,
+  accessToken,
+  refreshToken,
+  supabaseUrl,
+  anonKey,
+}) {
+  return callNative(NativeFiunAlerts, 'setNudgeWatcher', {
+    enabled: true,
+    userId,
+    accessToken,
+    refreshToken: refreshToken || '',
+    supabaseUrl,
+    anonKey,
+  })
+}
+
+export function clearNudgeWatcher() {
+  return callNative(NativeFiunAlerts, 'setNudgeWatcher', { enabled: false })
+}
+
+/** Recoge el último zumbido que el servicio nativo mostró al abrir la app. */
+export function consumePendingNudge() {
+  return callNative(NativeFiunAlerts, 'consumePendingNudge')
+}
+
+/** Evita que un zumbido ya mostrado en vivo se repita al volver a la app. */
+export function clearPendingNudge(nudgeId) {
+  return callNative(NativeFiunAlerts, 'clearPendingNudge', {
+    nudgeId: nudgeId || '',
+  })
 }
 
 /** Activa o desactiva los zumbidos nativos (el permiso se conserva). */

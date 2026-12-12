@@ -43,6 +43,8 @@ import {
   unsubscribeFromMessages,
 } from '../services/messaging'
 import {
+  clearPendingNudge,
+  consumePendingNudge,
   ensureNativePriority,
   isNativeApp,
   notifyNativeNudge,
@@ -466,7 +468,8 @@ export function AppProvider({ children, authUser = null }) {
 
     if (isNativeApp) {
       // Notificación del sistema, vibración y sonido a máximo volumen.
-      notifyNativeNudge(senderName)
+      notifyNativeNudge(senderName, message.id)
+      clearPendingNudge(message.id)
     } else {
       vibrateNudge()
       playNudgeSound()
@@ -504,6 +507,54 @@ export function AppProvider({ children, authUser = null }) {
       messageSoundRef.current.clear()
     }, 120_000)
   }, [])
+
+  /**
+   * Si el servicio nativo recibió el zumbido con la app cerrada, al abrir Fiun
+   * mostramos el banner y hacemos temblar la interfaz. El sonido y la vibración
+   * ya los ejecutó el servicio.
+   */
+  const showNativePendingNudge = useCallback(async () => {
+    if (!isNativeApp) return
+
+    try {
+      const pending = await consumePendingNudge()
+      if (!pending?.nudgeId) return
+
+      const at = Number(pending.at) || 0
+      if (at > 0 && Date.now() - at > 60_000) return
+      if (nudgeSeenRef.current.has(pending.nudgeId)) return
+
+      nudgeSeenRef.current.add(pending.nudgeId)
+      shakeScreen()
+
+      setNudgeNotice({
+        id: createId('nudge'),
+        senderName: pending.senderName || 'Alguien',
+      })
+
+      window.clearTimeout(nudgeBannerTimerRef.current)
+      nudgeBannerTimerRef.current = window.setTimeout(() => {
+        setNudgeNotice(null)
+      }, 8000)
+
+      window.clearTimeout(nudgeTimerRef.current)
+      nudgeTimerRef.current = window.setTimeout(() => {
+        nudgeSeenRef.current.clear()
+      }, 60_000)
+    } catch {
+      // El aviso nativo se reintenta al volver a la app.
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isNativeApp) return undefined
+
+    const timer = window.setTimeout(() => {
+      showNativePendingNudge()
+    }, 350)
+
+    return () => window.clearTimeout(timer)
+  }, [showNativePendingNudge])
 
   const refreshRemoteChats = useCallback(
     async ({ silent = true } = {}) => {
@@ -653,6 +704,7 @@ export function AppProvider({ children, authUser = null }) {
       if (!active || document.visibilityState !== 'visible') return
       refreshRemoteChats({ silent: true })
       refreshStatuses()
+      showNativePendingNudge()
     }
 
     function handleVisible() {
@@ -691,7 +743,12 @@ export function AppProvider({ children, authUser = null }) {
       window.clearTimeout(nudgeBannerTimerRef.current)
       window.clearTimeout(messageSoundTimerRef.current)
     }
-  }, [refreshRemoteChats, refreshStatuses, remoteUserId])
+  }, [
+    refreshRemoteChats,
+    refreshStatuses,
+    remoteUserId,
+    showNativePendingNudge,
+  ])
 
   useEffect(() => {
     if (!remoteUserId) return undefined

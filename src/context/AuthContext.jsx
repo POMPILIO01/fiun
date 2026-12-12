@@ -12,8 +12,14 @@ import {
   cleanAuthCallbackUrl,
   NATIVE_AUTH_REDIRECT_URL,
   supabase,
+  SUPABASE_ANON_KEY,
   SUPABASE_CONFIGURED,
+  SUPABASE_URL,
 } from '../config/supabase'
+import {
+  clearNudgeWatcher,
+  setNudgeWatcher,
+} from '../services/nativeAlerts'
 import { AuthContext } from './auth'
 
 const FORCE_AUTH_KEY = 'fiun-force-auth'
@@ -169,6 +175,24 @@ export function AuthProvider({ children }) {
       subscription.subscription.unsubscribe()
     }
   }, [loadProfile])
+
+  // Mantiene el vigilante nativo sincronizado con la sesión de Supabase.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || !SUPABASE_CONFIGURED) return
+
+    if (!session?.user?.id || !session.access_token) {
+      clearNudgeWatcher()
+      return
+    }
+
+    setNudgeWatcher({
+      userId: session.user.id,
+      accessToken: session.access_token,
+      refreshToken: session.refresh_token,
+      supabaseUrl: SUPABASE_URL,
+      anonKey: SUPABASE_ANON_KEY,
+    })
+  }, [session])
 
   const signOut = useCallback(async () => {
     // scope: 'local' borra la sesión del dispositivo siempre, incluso si no hay

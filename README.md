@@ -31,6 +31,8 @@ Dentro de un chat, el botón del timbre envía un mensaje `kind = 'nudge'`. En e
 
 En Android el zumbido usa un plugin nativo (`FiunAlerts`): sube temporalmente el volumen de alarma y multimedia al máximo, reproduce una sirena nativa de 7 segundos, vibra con un patrón largo al 100 % de amplitud, enciende la pantalla y muestra la notificación **«Te han enviado un zumbido»** incluso sobre la pantalla de bloqueo. Si el usuario concede los permisos de prioridad, abre Fiun por encima de otras apps. Desde **Herramientas → Permisos del zumbido** se activan las notificaciones, la exención de batería, el permiso para mostrarse encima y la pantalla completa.
 
+Cada mensaje `kind = 'nudge'` genera además un evento en la tabla `nudges` mediante un trigger de Supabase. El servicio `FiunPriorityService` consulta esa tabla cada 6 segundos con la sesión del usuario, así que el zumbido llega aunque la WebView esté cerrada y el teléfono bloqueado. Al abrir Fiun, la interfaz recupera el aviso pendiente para mostrar el banner y hacer temblar la pantalla.
+
 Los permisos concedidos y el servicio en segundo plano se conservan al instalar una actualización encima de Fiun (misma firma y mismo paquete). Además, el receptor `FiunBootReceiver` vuelve a arrancar el servicio después de reiniciar el teléfono o de instalar una actualización.
 
 En escritorio (web) el zumbido suena más fuerte y hace temblar la interfaz. Si la pestaña está en segundo plano, muestra una notificación del navegador (cuando se concede el permiso) y solicita un `Wake Lock` para mantener la pantalla activa. Por seguridad, ningún navegador puede encender un equipo bloqueado ni mostrar avisos por encima del bloqueo del sistema operativo.
