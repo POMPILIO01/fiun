@@ -79,6 +79,11 @@ public class FiunAlertsPlugin extends Plugin {
                 .remove("watcherRefreshToken")
                 .remove("watcherSupabaseUrl")
                 .remove("watcherAnonKey")
+                .remove("watcherLastNudgeAt")
+                .remove("seenNudgeIds")
+                .remove("pendingNudgeSender")
+                .remove("pendingNudgeId")
+                .remove("pendingNudgeAt")
                 .putBoolean("priorityService", false)
                 .apply();
             context.stopService(new Intent(context, FiunPriorityService.class));
