@@ -242,6 +242,10 @@ public class FiunPriorityService extends Service {
                 "watcherLastNudgeAt",
                 System.currentTimeMillis()
             );
+            // No reproducimos zumbidos antiguos si el teléfono estuvo apagado
+            // o sin conexión durante mucho tiempo.
+            long recentFloor = System.currentTimeMillis() - 5 * 60 * 1000L;
+            if (last < recentFloor) last = recentFloor;
             String lastIso = Instant.ofEpochMilli(last).toString();
             String url =
                 supabaseUrl.replaceAll("/$", "") +
