@@ -52,6 +52,11 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # El paquete "tools" ya no existe en el repositorio de Android.
+          # La plataforma y build-tools se instalan en el paso siguiente.
+          packages: ''
+          accept-android-sdk-licenses: true
 
       - name: Install Android platform
         run: |
