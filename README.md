@@ -30,7 +30,7 @@ El instalador se publica en las releases de GitHub: https://github.com/POMPILIO0
 
 ## Modo de desarrollo
 
-Con `DEV_MODE` activo (`src/config/devAuth.js`) la app entra con un usuario de prueba. Para probar el login real abre la app con `?auth=1`.
+`DEV_MODE` solo está activo con `npm run dev` (`import.meta.env.DEV`). En esa build la app entra con un usuario de prueba y se puede pasar al login real desde **⋮ → Iniciar sesión** o abriendo `?auth=1`. Las builds de producción (`npm run build`) no activan el modo de prueba: muestran el login y, cuando hay sesión, el menú muestra **Cerrar sesión**.
 
 ## React + Vite
 
