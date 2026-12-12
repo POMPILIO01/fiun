@@ -178,7 +178,9 @@ export function AuthProvider({ children }) {
 
   // Mantiene el vigilante nativo sincronizado con la sesión de Supabase.
   useEffect(() => {
-    if (!Capacitor.isNativePlatform() || !SUPABASE_CONFIGURED) return
+    if (!Capacitor.isNativePlatform() || !SUPABASE_CONFIGURED || loading) {
+      return
+    }
 
     if (!session?.user?.id || !session.access_token) {
       clearNudgeWatcher()
@@ -192,7 +194,7 @@ export function AuthProvider({ children }) {
       supabaseUrl: SUPABASE_URL,
       anonKey: SUPABASE_ANON_KEY,
     })
-  }, [session])
+  }, [loading, session])
 
   const signOut = useCallback(async () => {
     // scope: 'local' borra la sesión del dispositivo siempre, incluso si no hay
