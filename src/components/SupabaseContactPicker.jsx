@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   Check,
   LoaderCircle,
+  MessageCircle,
   RefreshCw,
   Search,
   UserPlus,
@@ -11,6 +12,7 @@ import {
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
 import { useSavedContacts } from '../hooks/useSavedContacts'
+import { mapProfileToContact } from '../services/messaging'
 import {
   normalizeTerm,
   presenceDotClass,
@@ -21,14 +23,14 @@ import ContactAvatar from './ContactAvatar'
 import Sheet from './Sheet'
 
 function profileToContact(profile) {
-  const name = profile?.full_name || profile?.username || 'Usuario'
-
-  return {
-    name,
-    photo: profile?.avatar_url ?? '',
-    emoji: name.charAt(0).toUpperCase(),
-    accent: '#0b6fd1',
-  }
+  return (
+    mapProfileToContact(profile) ?? {
+      name: 'Usuario',
+      photo: '',
+      emoji: '?',
+      accent: '#0b6fd1',
+    }
+  )
 }
 
 function Presence({ status }) {
@@ -43,7 +45,7 @@ function Presence({ status }) {
   )
 }
 
-function SearchResult({ profile, isContact, pending, onAdd }) {
+function SearchResult({ profile, isContact, pending, onAdd, onChat }) {
   const name = profile.full_name || `@${profile.username}`
 
   return (
@@ -62,31 +64,47 @@ function SearchResult({ profile, isContact, pending, onAdd }) {
         )}
       </span>
 
-      {isContact ? (
-        <span className="contact-result__saved">
-          <Check size={14} aria-hidden="true" />
-          Agregado
-        </span>
-      ) : (
+      <span className="contact-result__actions">
+        {isContact ? (
+          <span className="contact-result__saved">
+            <Check size={14} aria-hidden="true" />
+            Agregado
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="contact-result__add"
+            onClick={() => onAdd(profile)}
+            disabled={pending}
+          >
+            {pending ? (
+              <LoaderCircle
+                size={15}
+                className="auth-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <UserPlus size={15} aria-hidden="true" />
+            )}
+            {pending ? 'Agregando' : 'Agregar'}
+          </button>
+        )}
+
         <button
           type="button"
-          className="contact-result__add"
-          onClick={() => onAdd(profile)}
-          disabled={pending}
+          className="contact-result__chat"
+          onClick={() => onChat(profile)}
+          aria-label={`Abrir chat con ${name}`}
+          title={`Abrir chat con ${name}`}
         >
-          {pending ? (
-            <LoaderCircle size={15} className="auth-spin" aria-hidden="true" />
-          ) : (
-            <UserPlus size={15} aria-hidden="true" />
-          )}
-          {pending ? 'Agregando' : 'Agregar'}
+          <MessageCircle size={16} aria-hidden="true" />
         </button>
-      )}
+      </span>
     </li>
   )
 }
 
-function SavedContact({ item }) {
+function SavedContact({ item, onChat }) {
   const { profile } = item
   const name = profile.full_name || `@${profile.username}`
 
@@ -105,11 +123,21 @@ function SavedContact({ item }) {
           </span>
         )}
       </span>
+
+      <button
+        type="button"
+        className="contact-result__chat"
+        onClick={() => onChat(profile)}
+        aria-label={`Abrir chat con ${name}`}
+        title={`Abrir chat con ${name}`}
+      >
+        <MessageCircle size={16} aria-hidden="true" />
+      </button>
     </li>
   )
 }
 
-export default function SupabaseContactPicker({ onClose }) {
+export default function SupabaseContactPicker({ onClose, onPick }) {
   const { showToast } = useApp()
   const { user } = useAuth()
   const {
@@ -172,6 +200,10 @@ export default function SupabaseContactPicker({ onClose }) {
       window.clearTimeout(timer)
     }
   }, [term, user?.id])
+
+  function openChat(profile) {
+    onPick?.(profileToContact(profile))
+  }
 
   async function handleAdd(profile) {
     setPendingId(profile.id)
@@ -265,6 +297,7 @@ export default function SupabaseContactPicker({ onClose }) {
                     isContact={isContact(profile.id)}
                     pending={pendingId === profile.id}
                     onAdd={handleAdd}
+                    onChat={openChat}
                   />
                 ))}
               </ul>
@@ -326,7 +359,11 @@ export default function SupabaseContactPicker({ onClose }) {
             ) : (
               <ul className="sheet-list">
                 {contacts.map((item) => (
-                  <SavedContact key={item.id} item={item} />
+                  <SavedContact
+                    key={item.id}
+                    item={item}
+                    onChat={openChat}
+                  />
                 ))}
               </ul>
             )}

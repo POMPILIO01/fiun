@@ -229,7 +229,12 @@ export default function ContactPickerPanel(props) {
   const { isDev } = useAuth()
 
   if (!isDev) {
-    return <SupabaseContactPicker onClose={props.onClose} />
+    return (
+      <SupabaseContactPicker
+        onClose={props.onClose}
+        onPick={props.onPick}
+      />
+    )
   }
 
   return <MockContactPicker {...props} />

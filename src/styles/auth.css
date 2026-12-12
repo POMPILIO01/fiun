@@ -262,30 +262,6 @@
   opacity: 0.9;
 }
 
-.auth-brand__presence {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: auto;
-  padding: 7px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  border-radius: 999px;
-  background: rgba(3, 30, 58, 0.28);
-  font-size: 0.76rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.auth-brand__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #64efb4;
-  box-shadow:
-    0 0 0 3px rgba(100, 239, 180, 0.24),
-    0 0 10px rgba(100, 239, 180, 0.9);
-}
-
 /* ---------- Panel del formulario ---------- */
 
 .auth-panel {
@@ -808,8 +784,7 @@
     letter-spacing: 0.06em;
   }
 
-  .auth-brand__features,
-  .auth-brand__presence {
+  .auth-brand__features {
     display: none;
   }
 

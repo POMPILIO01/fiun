@@ -10,6 +10,18 @@ Cada compilación (`npm run build`) genera `version.json` con la versión y un `
 
 Supabase guarda la sesión en `localStorage` (`persistSession` + `autoRefreshToken`), así que se mantiene al cerrar la pestaña, el navegador o reiniciar el dispositivo. Solo se cierra desde el menú **⋮ → Cerrar sesión**.
 
+## Mensajería en tiempo real
+
+Los chats directos usan las tablas `conversations`, `conversation_participants` y `messages` de Supabase. La app crea o recupera la conversación con `start_direct_conversation` y escucha los mensajes nuevos con Supabase Realtime, así que un mensaje enviado en un dispositivo aparece en el otro sin recargar.
+
+## Verificación de correo
+
+Por ahora la confirmación por correo está desactivada: el trigger `public.auto_confirm_new_users` sobre `auth.users` confirma a los usuarios nuevos al registrarse y evita que se envíe el correo. Para volver a exigir la confirmación, elimina ese trigger:
+
+```sql
+drop trigger if exists auto_confirm_new_users on auth.users;
+```
+
 ## Modo de desarrollo
 
 Con `DEV_MODE` activo (`src/config/devAuth.js`) la app entra con un usuario de prueba. Para probar el login real abre la app con `?auth=1`.

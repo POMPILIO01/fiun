@@ -9,7 +9,6 @@ import {
   Lock,
   Mail,
   MessageCircle,
-  ShieldCheck,
   UserRound,
   X,
 } from 'lucide-react'
@@ -309,16 +308,7 @@ export default function AuthScreen() {
                 <MessageCircle size={15} aria-hidden="true" />
                 Chats y estados con tus contactos
               </li>
-              <li>
-                <ShieldCheck size={15} aria-hidden="true" />
-                Cuenta protegida por Supabase
-              </li>
             </ul>
-
-            <div className="auth-brand__presence">
-              <span className="auth-brand__dot" aria-hidden="true" />
-              Conectado · Sesión segura
-            </div>
           </aside>
 
           <section className="auth-panel">
@@ -502,7 +492,7 @@ export default function AuthScreen() {
             {isSignup && (
               <p className="auth-terms">
                 Al crear tu cuenta aceptas las normas de la comunidad de Fiun.
-                Te enviaremos un correo para confirmar tu dirección.
+                Podrás empezar a conversar de inmediato.
               </p>
             )}
 

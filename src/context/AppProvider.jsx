@@ -26,6 +26,17 @@ import { INITIAL_CONVERSATIONS } from '../data/conversations'
 import { INITIAL_REVIEWS } from '../data/reviews'
 import { INITIAL_STATUSES } from '../data/statuses'
 import { STORES } from '../data/stores'
+import {
+  deleteConversationRow,
+  fetchDirectConversations,
+  mapMessage,
+  mapProfileToContact,
+  sendTextMessage,
+  startDirectConversation,
+  subscribeToMessages,
+  unsubscribeFromMessages,
+} from '../services/messaging'
+import { fetchContacts } from '../services/social'
 import { normalizeText } from '../utils/format'
 import { AppContext } from './AppContext'
 import { useAuth } from './auth'
@@ -99,6 +110,8 @@ function normalizeNavigation(snapshot = {}) {
 
 export function AppProvider({ children, authUser = null }) {
   const auth = useAuth()
+  const remoteUserId = !auth.isDev && auth.user?.id ? auth.user.id : null
+  const isRemoteChat = Boolean(remoteUserId)
   const [localCurrentUser, setLocalCurrentUser] = useState(() =>
     getInitialProfile(authUser),
   )
@@ -130,8 +143,10 @@ export function AppProvider({ children, authUser = null }) {
   const [themeId, setThemeId] = useState(getInitialThemeId)
   const [signature, setSignature] = useState(getInitialSignature)
   const [activeTab, setActiveTab] = useState('chats')
-  const [stores, setStores] = useState(STORES)
-  const [conversations, setConversations] = useState(INITIAL_CONVERSATIONS)
+  const [stores, setStores] = useState(() => (isRemoteChat ? [] : STORES))
+  const [conversations, setConversations] = useState(() =>
+    isRemoteChat ? [] : INITIAL_CONVERSATIONS,
+  )
   const [activeConversationId, setActiveConversationId] = useState(null)
   const [selectedStoreId, setSelectedStoreId] = useState(null)
   const [followedStoreIds, setFollowedStoreIds] = useState(
@@ -151,6 +166,13 @@ export function AppProvider({ children, authUser = null }) {
 
   const currentNavigationRef = useRef(BASE_NAVIGATION)
   const pendingTabRef = useRef(null)
+  const remoteConversationIdsRef = useRef(new Set())
+
+  useEffect(() => {
+    remoteConversationIdsRef.current = new Set(
+      conversations.map((conversation) => conversation.id),
+    )
+  }, [conversations])
 
   useLayoutEffect(() => {
     const theme = getThemeById(themeId)
@@ -283,6 +305,112 @@ export function AppProvider({ children, authUser = null }) {
   const dismissToast = useCallback(() => {
     setToast(null)
   }, [])
+
+  const reloadRemoteChats = useCallback(async () => {
+    if (!remoteUserId) return
+
+    try {
+      const [chatData, savedContacts] = await Promise.all([
+        fetchDirectConversations(remoteUserId),
+        fetchContacts(remoteUserId).catch(() => []),
+      ])
+
+      const contactsById = new Map()
+
+      for (const profile of chatData.profiles) {
+        if (profile.id === remoteUserId) continue
+        const contact = mapProfileToContact(profile)
+        if (contact) contactsById.set(contact.id, contact)
+      }
+
+      for (const savedContact of savedContacts) {
+        if (savedContact.profile?.id === remoteUserId) continue
+        const contact = mapProfileToContact(savedContact.profile)
+        if (contact) contactsById.set(contact.id, contact)
+      }
+
+      setStores([...contactsById.values()])
+      setConversations(chatData.conversations)
+    } catch (error) {
+      showToast(
+        error?.message || 'No se pudieron cargar tus conversaciones.',
+      )
+    }
+  }, [remoteUserId, showToast])
+
+  useEffect(() => {
+    if (!remoteUserId) return undefined
+
+    let active = true
+
+    fetchDirectConversations(remoteUserId)
+      .then(async (chatData) => {
+        if (!active) return
+
+        const savedContacts = await fetchContacts(remoteUserId).catch(() => [])
+        if (!active) return
+
+        const contactsById = new Map()
+
+        for (const profile of chatData.profiles) {
+          if (profile.id === remoteUserId) continue
+          const contact = mapProfileToContact(profile)
+          if (contact) contactsById.set(contact.id, contact)
+        }
+
+        for (const savedContact of savedContacts) {
+          if (savedContact.profile?.id === remoteUserId) continue
+          const contact = mapProfileToContact(savedContact.profile)
+          if (contact) contactsById.set(contact.id, contact)
+        }
+
+        setStores([...contactsById.values()])
+        setConversations(chatData.conversations)
+      })
+      .catch((error) => {
+        if (!active) return
+        showToast(
+          error?.message || 'No se pudieron cargar tus conversaciones.',
+        )
+      })
+
+    return () => {
+      active = false
+    }
+  }, [remoteUserId, showToast])
+
+  useEffect(() => {
+    if (!remoteUserId) return undefined
+
+    const channel = subscribeToMessages(remoteUserId, (row) => {
+      if (!remoteConversationIdsRef.current.has(row.conversation_id)) {
+        reloadRemoteChats()
+        return
+      }
+
+      const message = mapMessage(row)
+
+      setConversations((previous) =>
+        previous.map((conversation) => {
+          if (conversation.id !== row.conversation_id) return conversation
+          if (
+            conversation.messages.some(
+              (existingMessage) => existingMessage.id === message.id,
+            )
+          ) {
+            return conversation
+          }
+
+          return {
+            ...conversation,
+            messages: [...conversation.messages, message],
+          }
+        }),
+      )
+    })
+
+    return () => unsubscribeFromMessages(channel)
+  }, [reloadRemoteChats, remoteUserId])
 
   const selectTab = useCallback(
     (tab) => {
@@ -530,7 +658,79 @@ export function AppProvider({ children, authUser = null }) {
   }, [goBack])
 
   const openChatForStore = useCallback(
-    (storeId) => {
+    async (storeOrId) => {
+      const storeId =
+        typeof storeOrId === 'string' ? storeOrId : storeOrId?.id ?? null
+      if (!storeId) return
+
+      const inlineContact =
+        typeof storeOrId === 'string' ? null : storeOrId
+
+      if (inlineContact?.name) {
+        setStores((previous) =>
+          previous.some((contact) => contact.id === storeId)
+            ? previous
+            : [inlineContact, ...previous],
+        )
+      }
+
+      function openConversation(conversationId) {
+        const current = currentNavigationRef.current
+        const hasOverlay = Boolean(
+          current.panel || current.searchOpen || current.quickStatusId,
+        )
+        const replace =
+          hasOverlay ||
+          (current.activeTab === 'chats' &&
+            Boolean(current.activeConversationId))
+
+        navigateTo(
+          {
+            ...current,
+            activeTab: 'chats',
+            activeConversationId: conversationId,
+            selectedStoreId: null,
+            panel: null,
+            searchOpen: false,
+            quickStatusId: null,
+          },
+          { replace },
+        )
+      }
+
+      if (remoteUserId) {
+        try {
+          let conversation = conversations.find(
+            (item) => item.storeId === storeId,
+          )
+
+          if (!conversation) {
+            const conversationId = await startDirectConversation(storeId)
+            conversation =
+              conversations.find((item) => item.id === conversationId) ?? {
+                id: conversationId,
+                storeId,
+                createdBy: remoteUserId,
+                messages: [],
+              }
+
+            setConversations((previous) =>
+              previous.some((item) => item.id === conversation.id)
+                ? previous
+                : [conversation, ...previous],
+            )
+          }
+
+          openConversation(conversation.id)
+        } catch (error) {
+          showToast(
+            error?.message || 'No se pudo abrir la conversación.',
+          )
+        }
+
+        return
+      }
+
       const existingConversation = conversations.find(
         (conversation) => conversation.storeId === storeId,
       )
@@ -548,29 +748,9 @@ export function AppProvider({ children, authUser = null }) {
         conversationId = newConversation.id
       }
 
-      const current = currentNavigationRef.current
-      const hasOverlay = Boolean(
-        current.panel || current.searchOpen || current.quickStatusId,
-      )
-      const replace =
-        hasOverlay ||
-        (current.activeTab === 'chats' &&
-          Boolean(current.activeConversationId))
-
-      navigateTo(
-        {
-          ...current,
-          activeTab: 'chats',
-          activeConversationId: conversationId,
-          selectedStoreId: null,
-          panel: null,
-          searchOpen: false,
-          quickStatusId: null,
-        },
-        { replace },
-      )
+      openConversation(conversationId)
     },
-    [conversations, navigateTo],
+    [conversations, navigateTo, remoteUserId, showToast],
   )
 
   const createContactChat = useCallback(
@@ -612,9 +792,44 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   const sendMessage = useCallback(
-    (conversationId, rawText) => {
+    async (conversationId, rawText) => {
       const text = rawText.trim()
       if (!conversationId || !text) return
+
+      if (remoteUserId) {
+        try {
+          const row = await sendTextMessage(
+            conversationId,
+            remoteUserId,
+            text,
+          )
+          const message = mapMessage(row)
+
+          setConversations((previous) =>
+            previous.map((conversation) => {
+              if (conversation.id !== conversationId) return conversation
+              if (
+                conversation.messages.some(
+                  (existingMessage) => existingMessage.id === message.id,
+                )
+              ) {
+                return conversation
+              }
+
+              return {
+                ...conversation,
+                messages: [...conversation.messages, message],
+              }
+            }),
+          )
+        } catch (error) {
+          showToast(
+            error?.message || 'No se pudo enviar el mensaje. Inténtalo de nuevo.',
+          )
+        }
+
+        return
+      }
 
       const message = {
         id: createId('msg'),
@@ -632,16 +847,35 @@ export function AppProvider({ children, authUser = null }) {
         ),
       )
     },
-    [currentUser.id],
+    [currentUser.id, remoteUserId, showToast],
   )
 
   const deleteConversation = useCallback(
-    (conversationId) => {
+    async (conversationId) => {
       const conversation = conversations.find(
         (item) => item.id === conversationId,
       )
 
       if (!conversation) return
+
+      if (remoteUserId) {
+        if (
+          conversation.createdBy &&
+          conversation.createdBy !== remoteUserId
+        ) {
+          showToast('Solo quien inició el chat puede eliminar la conversación.')
+          return
+        }
+
+        try {
+          await deleteConversationRow(conversationId)
+        } catch (error) {
+          showToast(
+            error?.message || 'No se pudo eliminar la conversación.',
+          )
+          return
+        }
+      }
 
       const store = stores.find((item) => item.id === conversation.storeId)
 
@@ -661,7 +895,7 @@ export function AppProvider({ children, authUser = null }) {
           : 'Conversación eliminada',
       )
     },
-    [conversations, goBack, showToast, stores],
+    [conversations, goBack, remoteUserId, showToast, stores],
   )
 
   const toggleFollow = useCallback(
