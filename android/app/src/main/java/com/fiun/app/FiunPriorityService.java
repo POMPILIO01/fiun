@@ -358,6 +358,29 @@ public class FiunPriorityService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Si el usuario cierra la app desde recientes, intentamos mantener vivo
+        // el vigilante para que los zumbidos sigan llegando.
+        try {
+            Intent restart = new Intent(
+                getApplicationContext(),
+                FiunPriorityService.class
+            );
+            restart.setPackage(getPackageName());
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(restart);
+            } else {
+                startService(restart);
+            }
+        } catch (Exception ignored) {
+            // Android puede bloquear el reinicio; se recupera al abrir Fiun.
+        }
+
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         if (scheduler != null) {
             scheduler.shutdownNow();
