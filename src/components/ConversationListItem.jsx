@@ -22,8 +22,13 @@ export default function ConversationListItem({
 
   const lastMessage = getLastMessage(conversation)
   const isOwnLastMessage = lastMessage?.senderId === currentUserId
+  const isNudge = lastMessage?.kind === 'nudge'
   const preview = lastMessage
-    ? `${isOwnLastMessage ? 'Tú: ' : ''}${lastMessage.text}`
+    ? isNudge
+      ? isOwnLastMessage
+        ? 'Has enviado un zumbido'
+        : `${store.name} te ha enviado un zumbido`
+      : `${isOwnLastMessage ? 'Tú: ' : ''}${lastMessage.text}`
     : 'Inicia la conversación'
 
   useEffect(

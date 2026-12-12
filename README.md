@@ -8,7 +8,7 @@ Cada compilación (`npm run build`) genera `version.json` con la versión y un `
 
 En Android el aviso consulta la última release de GitHub. La descarga empieza automáticamente en segundo plano, con progreso visible, usando el espejo de Supabase (`/functions/v1/fiun-update`) y GitHub como respaldo. Al terminar, el botón **Instalar actualización** abre el instalador del sistema. Android siempre muestra su diálogo de confirmación para APKs instalados manualmente, pero no vuelve a pedir los permisos de la app. Todas las builds se firman con la misma keystore (`android/app/fiun-release.keystore`), así que la actualización se instala encima sin desinstalar y conserva sesión, permisos, servicio y datos.
 
-El workflow **Android release** (`.github/workflows/android-release.yml`) se ejecuta en cada push a `main`: compila la web, sincroniza Capacitor, genera el APK firmado y publica una release `v1.5.<número de ejecución>`. Al abrir la app, esa release aparece como actualización disponible.
+El workflow **Android release** (`.github/workflows/android-release.yml`) se ejecuta en cada push a `main`: compila la web, sincroniza Capacitor, genera el APK firmado y publica una release `v1.6.<número de ejecución>`. Al abrir la app, esa release aparece como actualización disponible.
 
 Enlace espejo estable para descargar siempre la última versión:
 `https://wihrlboytacfkwxebwjm.supabase.co/functions/v1/fiun-update`
@@ -27,23 +27,23 @@ El canal de Realtime recibe el token de la sesión restaurada (`realtime.setAuth
 
 ### Zumbidos
 
-Dentro de un chat, el botón del timbre envía un mensaje `kind = 'nudge'`. En el dispositivo que lo recibe, la interfaz vibra, tiembla con más fuerza y reproduce un sonido agudo sintetizado; además aparece un aviso superior con el nombre de quien lo envía.
+Dentro de un chat, el botón del timbre envía un mensaje `kind = 'nudge'`. El zumbido suena y vibra únicamente en el dispositivo que lo recibe: usa un sintetizador Web Audio (`src/utils/nudgeSound.js`) que genera por código un zumbido mecánico de ~1,15 s inspirado en el nudge clásico de Windows Live Messenger (sierra grave de 92 Hz, cuadrada media de 138 Hz, sierra alta de 184 Hz, seno subgrave de 58 Hz, ráfaga de pulsos a 32 Hz y 64 Hz, caída final y saturación suave). El reproductor nativo de Android (`FiunNudgePlayer.java`) usa exactamente el mismo diseño, así que suena igual con la app cerrada. No usa archivos de audio ni dependencias externas. En el teléfono que lo recibe, la ventana tiembla y el mensaje de sistema muestra **«[Usuario] te ha enviado un zumbido»**; en el que lo envía solo aparece la confirmación **«Has enviado un zumbido»**, sin sonido ni vibración local. El trigger `nudges_cooldown` y la comprobación local impiden enviar más de un zumbido cada 5 segundos.
 
-En Android el zumbido usa un plugin nativo (`FiunAlerts`): sube temporalmente el volumen de alarma y multimedia al máximo, reproduce una sirena nativa de 7 segundos, vibra con un patrón largo al 100 % de amplitud, enciende la pantalla y muestra la notificación **«Te han enviado un zumbido»** incluso sobre la pantalla de bloqueo. Si el usuario concede los permisos de prioridad, abre Fiun por encima de otras apps. Desde **Herramientas → Permisos del zumbido** se activan las notificaciones, la exención de batería, el permiso para mostrarse encima y la pantalla completa.
+En Android el zumbido usa un plugin nativo (`FiunAlerts`): sube temporalmente el volumen de alarma y multimedia al máximo, reproduce el mismo zumbido sintetizado, vibra con un patrón largo al 100 % de amplitud, enciende la pantalla y muestra la notificación **«Te han enviado un zumbido»** incluso sobre la pantalla de bloqueo. Si el usuario concede los permisos de prioridad, abre Fiun por encima de otras apps. Desde **⋮ → Herramientas → Zumbidos** se activan las notificaciones, la exención de batería, el permiso para mostrarse encima y la pantalla completa.
 
-Cada mensaje `kind = 'nudge'` genera además un evento en la tabla `nudges` mediante un trigger de Supabase. El servicio `FiunPriorityService` consulta esa tabla cada 6 segundos con la sesión del usuario, así que el zumbido llega aunque la WebView esté cerrada y el teléfono bloqueado. Al abrir Fiun, la interfaz recupera el aviso pendiente para mostrar el banner y hacer temblar la pantalla.
+Cada mensaje `kind = 'nudge'` genera además un evento en la tabla `nudges` mediante un trigger de Supabase. El servicio `FiunPriorityService` consulta `nudges` y los mensajes de texto nuevos cada 6 segundos con la sesión del usuario. Así los zumbidos y los mensajes llegan aunque la WebView esté cerrada y el teléfono bloqueado: los mensajes muestran una notificación con el remitente y un bip sintetizado, y los zumbidos despiertan la pantalla. Al abrir Fiun, la interfaz recupera el aviso pendiente para mostrar el banner y hacer temblar la pantalla.
 
 Los permisos concedidos y el servicio en segundo plano se conservan al instalar una actualización encima de Fiun (misma firma y mismo paquete). Además, el receptor `FiunBootReceiver` vuelve a arrancar el servicio después de reiniciar el teléfono o de instalar una actualización.
 
 En escritorio (web) el zumbido suena más fuerte y hace temblar la interfaz. Si la pestaña está en segundo plano, muestra una notificación del navegador (cuando se concede el permiso) y solicita un `Wake Lock` para mantener la pantalla activa. Por seguridad, ningún navegador puede encender un equipo bloqueado ni mostrar avisos por encima del bloqueo del sistema operativo.
 
-La pestaña **Herramientas** incluye el botón **Desactivar zumbidos** y la opción **Restringir estados del carrusel** (antes dentro de Personalizar).
+**Herramientas** vive en el menú **⋮** de la cabecera (ya no ocupa un botón del dock inferior). Su pantalla es un menú de opciones: **Zumbidos** abre una subpantalla con el interruptor, la prueba de sonido y los permisos, y el botón de volver (o el gesto de retroceso de Android) regresa a la lista de Herramientas. También incluye **Restringir estados del carrusel** (antes dentro de Personalizar).
 
-Cuando llega un mensaje de texto se reproduce un bip corto en el dispositivo que lo recibe (Web Audio en web y WebView). Al enviar no se reproduce ningún sonido.
+Cuando llega un mensaje de texto se reproduce un bip corto en el dispositivo que lo recibe (Web Audio en web y WebView; AudioTrack nativo con la app cerrada o minimizada). Al enviar no se reproduce ningún sonido, salvo el propio zumbido.
 
 ## Estados reales
 
-Los estados se guardan en la tabla `statuses` de Supabase (24 horas de duración, con RLS y Realtime). El carrusel de la pantalla principal solo aparece cuando otra persona publicó un estado activo; no se muestran estados de ejemplo fuera del modo de desarrollo.
+Los estados se guardan en la tabla `statuses` de Supabase (24 horas de duración, con RLS y Realtime). Se puede publicar **texto, foto o vídeo de hasta 1 minuto**; las fotos y los vídeos se suben al bucket público `statuses` y el tipo se guarda en `media_type` / `media_duration_ms`. La pestaña **Estados** muestra las publicaciones ordenadas de más reciente a más antigua en un carrusel de globos circulares estilo Windows Live Messenger: el globo que queda al frente se agranda, se puede deslizar o usar las flechas, y al tocarlo se abre la vista rápida. El carrusel de la pantalla principal solo aparece cuando otra persona publicó un estado activo; no se muestran estados de ejemplo fuera del modo de desarrollo.
 
 ## Perfil
 

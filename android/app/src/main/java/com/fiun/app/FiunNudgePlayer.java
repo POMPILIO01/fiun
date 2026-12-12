@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -29,16 +30,20 @@ import androidx.core.content.ContextCompat;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Efectos nativos del zumbido: volumen máximo, sirena, vibración fuerte,
- * encendido de pantalla, notificación de pantalla completa y apertura de Fiun.
+ * Efectos nativos del zumbido: volumen máximo, sonido sintetizado, vibración
+ * fuerte, encendido de pantalla, notificación de pantalla completa y apertura
+ * de Fiun.
  * Lo usan tanto el plugin (app abierta) como el servicio en segundo plano
  * (teléfono bloqueado o app cerrada).
  */
 final class FiunNudgePlayer {
 
-    private static final String NUDGE_CHANNEL = "fiun_nudge_v4";
+    private static final String NUDGE_CHANNEL = "fiun_nudge_v5";
     private static final String PREFS = "fiun_native";
     private static final String KEY_SEEN = "seenNudgeIds";
+    private static final long[] NUDGE_VIBRATION_PATTERN = {
+        0, 700, 90, 700, 90, 950, 110, 1200, 140, 1000, 110, 900, 120, 1200,
+    };
     private static final AtomicInteger NEXT_NOTIFICATION = new AtomicInteger(7300);
     private static final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -173,7 +178,11 @@ final class FiunNudgePlayer {
         );
         channel.enableLights(true);
         channel.setLightColor(Color.RED);
-        channel.enableVibration(false);
+        // La vibración también se declara en el canal para que Android la
+        // respalde cuando la app está bloqueada y el proceso está en segundo
+        // plano. El reproductor nativo lanza además su propio patrón.
+        channel.enableVibration(true);
+        channel.setVibrationPattern(NUDGE_VIBRATION_PATTERN);
         channel.setSound(null, null);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         channel.setShowBadge(true);
@@ -269,27 +278,79 @@ final class FiunNudgePlayer {
         stopAlarmTrack();
 
         try {
+            // Mismo diseño que src/utils/nudgeSound.js: base de sierra y
+            // cuadrada (92/138/184 Hz), seno subgrave, ráfaga de pulsos a
+            // 32 Hz + 64 Hz, caída final y saturación suave.
             final int sampleRate = 44100;
-            final int seconds = 7;
-            final int sampleCount = sampleRate * seconds;
+            final double seconds = 1.15;
+            final int sampleCount = (int) (sampleRate * seconds);
             final short[] buffer = new short[sampleCount];
-            double phase = 0;
+            double lowPhase = 0;
+            double midPhase = 0;
+            double highPhase = 0;
+            double rumblePhase = 0;
 
             for (int index = 0; index < sampleCount; index += 1) {
                 double time = index / (double) sampleRate;
-                int segment = (int) (time / 0.24);
-                double frequency = segment % 2 == 0 ? 1240.0 : 880.0;
+                double progress = time / seconds;
+                double lowFrequency = 92.0;
+                double midFrequency = 138.0;
+                double highFrequency = 184.0;
+                double rumbleFrequency = 58.0;
 
-                phase += (2 * Math.PI * frequency) / sampleRate;
+                if (progress > 0.78) {
+                    double drop = (progress - 0.78) / 0.22;
+                    lowFrequency *= 1 - 0.13 * drop;
+                    midFrequency *= 1 - 0.12 * drop;
+                    highFrequency *= 1 - 0.13 * drop;
+                    rumbleFrequency *= 1 - 0.1 * drop;
+                }
+
+                lowPhase += (2 * Math.PI * lowFrequency) / sampleRate;
+                midPhase += (2 * Math.PI * midFrequency) / sampleRate;
+                highPhase += (2 * Math.PI * highFrequency) / sampleRate;
+                rumblePhase += (2 * Math.PI * rumbleFrequency) / sampleRate;
+
+                // Sierra y cuadrada con armónicos ricos, como en Web Audio.
+                double lowWave =
+                    2 * ((lowPhase / (2 * Math.PI)) % 1.0) - 1;
+                double midWave = Math.sin(midPhase) >= 0 ? 1.0 : -1.0;
+                double highWave =
+                    2 * ((highPhase / (2 * Math.PI)) % 1.0) - 1;
+                double rumbleWave = Math.sin(rumblePhase);
+
+                double pulse =
+                    Math.sin(2 * Math.PI * 32 * time) >= 0 ? 1.0 : 0.22;
+                double grit =
+                    Math.sin(2 * Math.PI * 64 * time) >= 0 ? 1.0 : 0.55;
+                double modulation = pulse * (0.82 + 0.18 * grit);
+
+                double attack = Math.min(1.0, time / 0.012);
+                double release = Math.min(
+                    1.0,
+                    (seconds - time) / 0.12
+                );
+                double envelope = Math.max(
+                    0.0,
+                    Math.min(attack, release)
+                );
 
                 double tone =
-                    Math.sin(phase) * 0.62 +
-                    Math.sin(phase * 2.01) * 0.2 +
-                    Math.sin(2 * Math.PI * 74 * time) * 0.26;
-                double gate = 0.72 + 0.28 * Math.sin(2 * Math.PI * 5.5 * time);
-                double sample = Math.max(-1, Math.min(1, tone * gate));
+                    (lowWave * 0.68 +
+                        midWave * 0.46 +
+                        highWave * 0.34 +
+                        rumbleWave * 0.38) *
+                    modulation *
+                    envelope;
 
-                buffer[index] = (short) (sample * Short.MAX_VALUE * 0.98);
+                // Saturación tipo válvula: fuerte, compacta y sin cortes.
+                double drive = 2.4;
+                double sample =
+                    (Math.tanh(tone * drive) / Math.tanh(drive)) * 0.98;
+
+                buffer[index] = (short) (
+                    Math.max(-1, Math.min(1, sample)) * Short.MAX_VALUE
+                );
             }
 
             AudioTrack track = new AudioTrack.Builder()
@@ -318,7 +379,7 @@ final class FiunNudgePlayer {
 
             handler.postDelayed(() -> {
                 if (alarmTrack == track) stopAlarmTrack();
-            }, 7200);
+            }, 1400);
         } catch (Exception ignored) {
             try {
                 if (toneGenerator == null) {
@@ -357,14 +418,26 @@ final class FiunNudgePlayer {
 
         vibrator.cancel();
 
-        long[] pattern = {
-            0, 700, 90, 700, 90, 950, 110, 1200, 140, 1000, 110, 900, 120, 1200,
-        };
+        long[] pattern = NUDGE_VIBRATION_PATTERN;
         int[] amplitudes = {
             0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255,
         };
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            VibrationEffect effect = VibrationEffect.createWaveform(
+                pattern,
+                amplitudes,
+                -1
+            );
+            VibrationAttributes attributes =
+                new VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_ALARM)
+                    .build();
+
+            // USAGE_ALARM hace que el zumbido vibre como una alarma, con más
+            // prioridad incluso si el teléfono está bloqueado o en silencio.
+            vibrator.vibrate(effect, attributes);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             vibrator.vibrate(
                 VibrationEffect.createWaveform(pattern, amplitudes, -1)
             );

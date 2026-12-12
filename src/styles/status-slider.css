@@ -64,7 +64,8 @@
   outline-offset: -3px;
 }
 
-.status-slide__image {
+.status-slide__image,
+.status-slide__video {
   display: block;
   width: 100%;
   height: 100%;
@@ -73,6 +74,10 @@
   transform: scale(1.02);
   transition: transform 4s ease-out;
   user-select: none;
+}
+
+.status-slide__video {
+  background: #06182a;
 }
 
 .status-slide.is-active .status-slide__image {
@@ -357,10 +362,12 @@
   background: hsl(var(--ui-h, 210), 86.9%, 23.9%);
 }
 
-.status-view__media img {
+.status-view__media img,
+.status-view__media video {
   display: block;
   width: 100%;
   max-height: min(330px, 42dvh);
+  background: #06182a;
   object-fit: cover;
 }
 

@@ -1,38 +1,11 @@
-let audioContext = null
-let audioKeepAlive = null
-let nudgeBus = null
+import { getAudioContext, playNudgeSound as playSynthNudgeSound } from './nudgeSound'
+
 let wakeLockSentinel = null
 let wakeLockTimer = 0
 
-function getAudioContext() {
-  const AudioCtor = window.AudioContext || window.webkitAudioContext
-  if (!AudioCtor) return null
-
-  audioContext ??= new AudioCtor()
-
-  if (audioContext.state === 'suspended') {
-    audioContext.resume().catch(() => {})
-  }
-
-  // Mantiene vivo el contexto entre zumbidos (algunos WebView lo suspenden).
-  if (!audioKeepAlive && audioContext.state === 'running') {
-    try {
-      const silent = audioContext.createGain()
-      silent.gain.value = 0.0001
-      silent.connect(audioContext.destination)
-
-      const oscillator = audioContext.createOscillator()
-      oscillator.frequency.value = 20
-      oscillator.connect(silent)
-      oscillator.start()
-
-      audioKeepAlive = { oscillator, silent }
-    } catch {
-      // Sin keep-alive; el sonido seguirá funcionando tras un gesto.
-    }
-  }
-
-  return audioContext
+/** Zumbido sintetizado (Windows Live Messenger) a todo volumen. */
+export function playNudgeSound() {
+  return playSynthNudgeSound()
 }
 
 /** Patrón de vibración del zumbido: largo, agresivo y repetido. */
@@ -43,110 +16,6 @@ export function vibrateNudge() {
     ])
   } catch {
     // Algunos navegadores no permiten vibrar.
-  }
-}
-
-/**
- * Cadena de salida del zumbido: comprime los picos para poder subir el volumen
- * sin que el sonido se corte ni distorsione en altavoces pequeños.
- */
-function getNudgeBus(context) {
-  if (nudgeBus && nudgeBus.context === context) return nudgeBus.output
-
-  const master = context.createGain()
-  const compressor = context.createDynamicsCompressor()
-
-  master.gain.value = 0.96
-  compressor.threshold.value = -8
-  compressor.knee.value = 0
-  compressor.ratio.value = 14
-  compressor.attack.value = 0.003
-  compressor.release.value = 0.22
-
-  master.connect(compressor)
-  compressor.connect(context.destination)
-
-  nudgeBus = { context, output: master }
-  return master
-}
-
-function scheduleTone(
-  context,
-  { at, frequency, duration, gainValue, destination = context.destination },
-) {
-  const start = context.currentTime + at
-  const oscillator = context.createOscillator()
-  const gain = context.createGain()
-
-  oscillator.type = 'square'
-  oscillator.frequency.setValueAtTime(frequency, start)
-  oscillator.frequency.setValueAtTime(frequency * 0.82, start + duration * 0.72)
-
-  gain.gain.setValueAtTime(0.0001, start)
-  gain.gain.exponentialRampToValueAtTime(gainValue, start + 0.012)
-  gain.gain.setValueAtTime(gainValue, start + duration * 0.62)
-  gain.gain.exponentialRampToValueAtTime(0.0001, start + duration)
-
-  oscillator.connect(gain)
-  gain.connect(destination)
-  oscillator.start(start)
-  oscillator.stop(start + duration + 0.02)
-}
-
-function scheduleThump(
-  context,
-  { at, frequency = 72, gainValue = 0.42, destination = context.destination },
-) {
-  const start = context.currentTime + at
-  const oscillator = context.createOscillator()
-  const gain = context.createGain()
-
-  oscillator.type = 'sine'
-  oscillator.frequency.setValueAtTime(frequency, start)
-  oscillator.frequency.exponentialRampToValueAtTime(38, start + 0.22)
-
-  gain.gain.setValueAtTime(0.0001, start)
-  gain.gain.exponentialRampToValueAtTime(gainValue, start + 0.008)
-  gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.3)
-
-  oscillator.connect(gain)
-  gain.connect(destination)
-  oscillator.start(start)
-  oscillator.stop(start + 0.32)
-}
-
-/**
- * Zumbido agresivo y fuerte, sintetizado (sin archivos de audio).
- * Alterna pitidos estridentes con golpes graves para que no pase desapercibido.
- */
-export function playNudgeSound() {
-  try {
-    const context = getAudioContext()
-    if (!context) return
-
-    const destination = getNudgeBus(context)
-    const bursts = [
-      0, 0.18, 0.36, 0.68, 0.86, 1.04, 1.42, 1.6, 1.78, 2.24, 2.42, 2.6,
-      3.08, 3.26, 3.44,
-    ]
-
-    bursts.forEach((at, index) => {
-      scheduleTone(context, {
-        at,
-        frequency: index % 2 === 0 ? 1320 : 860,
-        duration: index % 3 === 0 ? 0.19 : 0.14,
-        gainValue: index % 3 === 0 ? 0.78 : 0.62,
-        destination,
-      })
-      scheduleThump(context, {
-        at,
-        frequency: index % 2 === 0 ? 92 : 68,
-        gainValue: 0.72,
-        destination,
-      })
-    })
-  } catch {
-    // Si el navegador bloquea el audio, el zumbido sigue vibrando.
   }
 }
 

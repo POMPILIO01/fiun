@@ -85,10 +85,12 @@ export default function StatusSlider({ statuses, onOpen }) {
                 key={isClone ? `clone-${status.id}` : status.id}
                 type="button"
                 className={`status-slide ${
-                  status.image ? '' : 'status-slide--text'
-                } ${isActive ? 'is-active' : ''}`}
+                  status.image || status.video ? '' : 'status-slide--text'
+                } ${isActive ? 'is-active' : ''}${
+                  status.video ? ' status-slide--video' : ''
+                }`}
                 style={
-                  status.image
+                  status.image || status.video
                     ? undefined
                     : { '--status-accent': status.accent ?? '#0b6fd1' }
                 }
@@ -97,7 +99,20 @@ export default function StatusSlider({ statuses, onOpen }) {
                 aria-label={`Ver estado de ${status.author}`}
                 aria-hidden={isClone || !isActive ? 'true' : undefined}
               >
-                {status.image ? (
+                {status.video ? (
+                  <>
+                    <video
+                      className="status-slide__video"
+                      src={status.video}
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      preload="metadata"
+                    />
+                    <span className="status-slide__shade" aria-hidden="true" />
+                  </>
+                ) : status.image ? (
                   <>
                     <img
                       className="status-slide__image"

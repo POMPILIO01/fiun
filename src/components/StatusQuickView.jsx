@@ -19,14 +19,24 @@ export default function StatusQuickView({ status, onClose, onOpenChat }) {
       className="sheet--status-view"
     >
       <div className="status-view">
-        {status.image && (
+        {status.video ? (
+          <div className="status-view__media">
+            <video
+              src={status.video}
+              controls
+              playsInline
+              autoPlay
+              preload="metadata"
+            />
+          </div>
+        ) : status.image ? (
           <div className="status-view__media">
             <img
               src={status.image}
               alt={status.imageAlt ?? `Estado de ${status.author}`}
             />
           </div>
-        )}
+        ) : null}
 
         <div className="status-view__body">
           <header className="status-view__head">

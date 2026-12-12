@@ -135,6 +135,7 @@ export default function ChatThread({ conversation, store, onBack }) {
             key={message.id}
             message={message}
             isOwn={message.senderId === currentUser.id}
+            senderName={store.name}
           />
         ))}
       </div>

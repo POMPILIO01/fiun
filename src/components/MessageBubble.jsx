@@ -7,9 +7,12 @@ const STATUS_META = {
   read: { className: 'is-read', label: 'Leído' },
 }
 
-export default function MessageBubble({ message, isOwn }) {
+export default function MessageBubble({ message, isOwn, senderName }) {
   const status = STATUS_META[message.status] ?? STATUS_META.sent
   const isNudge = message.kind === 'nudge'
+  const nudgeText = isOwn
+    ? 'Has enviado un zumbido'
+    : `${senderName?.trim() || 'Alguien'} te ha enviado un zumbido`
 
   return (
     <div className={`message-row ${isOwn ? 'is-own' : ''}`}>
@@ -19,7 +22,7 @@ export default function MessageBubble({ message, isOwn }) {
         {isNudge ? (
           <>
             <BellRing size={15} aria-hidden="true" />
-            <span>Zumbido</span>
+            <span>{nudgeText}</span>
           </>
         ) : (
           message.text

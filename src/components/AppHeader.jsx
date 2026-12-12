@@ -7,6 +7,7 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Wrench,
 } from 'lucide-react'
 import fiunLogo from '../assets/fiun-logo.png'
 import { APP_CONFIG } from '../config/appConfig'
@@ -28,6 +29,7 @@ function HeaderActions({
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef(null)
+  const { selectTab } = useApp()
   const {
     available: updateAvailable,
     postponed: updatePostponed,
@@ -78,6 +80,11 @@ function HeaderActions({
   function handleSettings() {
     setMenuOpen(false)
     onSettings()
+  }
+
+  function handleTools() {
+    setMenuOpen(false)
+    selectTab('tools')
   }
 
   function handleSignIn() {
@@ -149,6 +156,16 @@ function HeaderActions({
             >
               <Settings size={17} aria-hidden="true" />
               <span className="header-menu__toggle-label">Configuración</span>
+            </button>
+
+            <button
+              type="button"
+              className="header-menu__item header-menu__item--tools"
+              role="menuitem"
+              onClick={handleTools}
+            >
+              <Wrench size={17} aria-hidden="true" />
+              <span className="header-menu__toggle-label">Herramientas</span>
             </button>
 
             <div className="header-menu__meta">

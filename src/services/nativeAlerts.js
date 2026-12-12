@@ -50,8 +50,8 @@ export function setPriorityService(enabled) {
 }
 
 /**
- * Configura el servicio nativo que consulta zumbidos con la app cerrada.
- * Se actualiza cada vez que Supabase renueva los tokens de sesión.
+ * Configura el servicio nativo que consulta zumbidos y mensajes nuevos con la
+ * app cerrada. Se actualiza cada vez que Supabase renueva los tokens de sesión.
  */
 export function setNudgeWatcher({
   userId,

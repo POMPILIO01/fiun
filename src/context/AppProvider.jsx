@@ -56,6 +56,7 @@ import {
   fetchStatuses,
   subscribeToStatuses,
   unsubscribeFromStatuses,
+  uploadStatusMedia,
 } from '../services/statuses'
 import { normalizeText } from '../utils/format'
 import {
@@ -458,24 +459,35 @@ export function AppProvider({ children, authUser = null }) {
     if (!message?.id) return
     if (nudgeSeenRef.current.has(message.id)) return
 
+    const senderId = message.senderId ?? message.sender_id
+
+    // Un zumbido enviado desde esta misma cuenta nunca debe sonar en el
+    // teléfono que lo envía.
+    if (senderId && senderId === remoteUserId) return
+
     nudgeSeenRef.current.add(message.id)
 
     // Los zumbidos desactivados desde Herramientas no suenan ni vibran.
     if (!nudgesEnabled) return
 
-    const senderId = message.senderId ?? message.sender_id
     const sender = storesRef.current.find((item) => item.id === senderId)
     const senderName = sender?.name ?? 'Alguien'
+    const appVisible = document.visibilityState === 'visible'
 
-    if (isNativeApp) {
-      // Notificación del sistema, vibración y sonido a máximo volumen.
+    if (isNativeApp && !appVisible) {
+      // App minimizada o teléfono bloqueado: el aviso nativo enciende la
+      // pantalla, suena y vibra aunque la WebView esté suspendida.
       notifyNativeNudge(senderName, message.id)
       clearPendingNudge(message.id)
     } else {
+      // En primer plano usamos el sintetizador Web Audio y la vibración del
+      // WebView para no duplicar el sonido nativo.
       vibrateNudge()
       playNudgeSound()
       showNudgeNotification(senderName)
       wakeScreenForNudge()
+
+      if (isNativeApp) clearPendingNudge(message.id)
     }
 
     shakeScreen()
@@ -494,7 +506,7 @@ export function AppProvider({ children, authUser = null }) {
     nudgeTimerRef.current = window.setTimeout(() => {
       nudgeSeenRef.current.clear()
     }, 60_000)
-  }, [nudgesEnabled])
+  }, [nudgesEnabled, remoteUserId])
 
   /** Bip para mensajes de texto recibidos; nunca para los enviados. */
   const playIncomingMessageSound = useCallback((messageId) => {
@@ -1523,17 +1535,48 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   const addStatus = useCallback(
-    async (rawText) => {
-      const text = rawText.trim()
+    async (payload) => {
+      const draft =
+        typeof payload === 'string' ? { text: payload } : payload ?? {}
+      const text = String(draft.text ?? '').trim()
+      const mediaFile = draft.mediaFile ?? null
+      const mediaType =
+        draft.mediaType === 'video'
+          ? 'video'
+          : draft.mediaType === 'image'
+            ? 'image'
+            : mediaFile
+              ? String(mediaFile.type).startsWith('video/')
+                ? 'video'
+                : 'image'
+              : 'text'
+      const videoDurationMs =
+        Number.isFinite(Number(draft.videoDurationMs)) &&
+        Number(draft.videoDurationMs) > 0
+          ? Number(draft.videoDurationMs)
+          : null
 
-      if (!text) {
+      if (mediaType === 'text' && !text) {
         showToast('Escribe algo antes de publicar tu estado.')
+        return false
+      }
+
+      if (mediaType !== 'text' && !mediaFile) {
+        showToast('Adjunta la foto o el vídeo de tu estado.')
         return false
       }
 
       if (remoteUserId) {
         try {
-          const status = await createStatus(remoteUserId, text)
+          const mediaUrl = mediaFile
+            ? await uploadStatusMedia(remoteUserId, mediaFile)
+            : ''
+          const status = await createStatus(remoteUserId, {
+            text,
+            mediaUrl,
+            mediaType,
+            videoDurationMs,
+          })
 
           if (status) {
             setStatuses((previous) =>
@@ -1551,6 +1594,7 @@ export function AppProvider({ children, authUser = null }) {
         }
       }
 
+      const localUrl = mediaFile ? URL.createObjectURL(mediaFile) : ''
       const status = {
         id: createId('status'),
         userId: currentUser.id,
@@ -1558,6 +1602,10 @@ export function AppProvider({ children, authUser = null }) {
         name: currentUser.nombre,
         emoji: '🙂',
         accent: '#0b6fd1',
+        mediaType,
+        image: mediaType === 'image' ? localUrl : null,
+        video: mediaType === 'video' ? localUrl : null,
+        videoDurationMs,
         text,
         createdAt: new Date().toISOString(),
       }

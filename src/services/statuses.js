@@ -6,6 +6,8 @@ const STATUS_COLUMNS = `
   profile_id,
   body,
   media_url,
+  media_type,
+  media_duration_ms,
   background,
   created_at,
   expires_at,
@@ -20,6 +22,9 @@ export function mapStatusRow(row) {
   const author = row.author ?? null
   const name =
     author?.full_name?.trim() || author?.username || 'Usuario de Fiun'
+  const mediaType =
+    row.media_type || (row.media_url ? 'image' : 'text')
+  const mediaUrl = row.media_url || null
 
   return {
     id: row.id,
@@ -30,9 +35,12 @@ export function mapStatusRow(row) {
     photo: author?.avatar_url ?? '',
     emoji: '💬',
     accent: row.background || '#0b6fd1',
-    image: row.media_url || null,
+    mediaType,
+    image: mediaType === 'image' ? mediaUrl : null,
+    video: mediaType === 'video' ? mediaUrl : null,
+    videoDurationMs: row.media_duration_ms ?? null,
     imageAlt: `Estado de ${name}`,
-    text: row.body,
+    text: row.body ?? '',
     createdAt: row.created_at,
     expiresAt: row.expires_at,
   }
@@ -53,16 +61,77 @@ export async function fetchStatuses() {
   return (data ?? []).map(mapStatusRow).filter(Boolean)
 }
 
-/** Publica un estado de texto durante 24 horas. */
-export async function createStatus(userId, text) {
+function getExtension(file) {
+  const name = String(file?.name ?? '')
+  const fromName = name.includes('.') ? name.split('.').pop().toLowerCase() : ''
+
+  if (fromName && /^[a-z0-9]{2,5}$/.test(fromName)) return fromName
+
+  const type = String(file?.type ?? '')
+  if (type.includes('png')) return 'png'
+  if (type.includes('webp')) return 'webp'
+  if (type.includes('gif')) return 'gif'
+  if (type.includes('webm')) return 'webm'
+  if (type.includes('quicktime')) return 'mov'
+  if (type.includes('mp4')) return 'mp4'
+  if (type.startsWith('video/')) return 'mp4'
+  return 'jpg'
+}
+
+/** Sube una foto o un vídeo del estado al almacenamiento público. */
+export async function uploadStatusMedia(userId, file) {
+  if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
+  if (!file) return ''
+
+  const extension = getExtension(file)
+  const path = `${userId}/${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}.${extension}`
+
+  const { error } = await supabase.storage.from('statuses').upload(path, file, {
+    contentType: file.type || 'application/octet-stream',
+    cacheControl: '3600',
+    upsert: false,
+  })
+
+  if (error) throw error
+
+  const { data } = supabase.storage.from('statuses').getPublicUrl(path)
+  return data.publicUrl
+}
+
+/** Publica un estado de texto, foto o vídeo durante 24 horas. */
+export async function createStatus(
+  userId,
+  { text = '', mediaUrl = '', mediaType = 'text', videoDurationMs = null } = {},
+) {
   if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
 
   const body = String(text ?? '').trim()
-  if (!body) throw new Error('Escribe algo antes de publicar tu estado.')
+  const type = ['text', 'image', 'video'].includes(mediaType)
+    ? mediaType
+    : 'text'
+
+  if (type === 'text' && !body) {
+    throw new Error('Escribe algo antes de publicar tu estado.')
+  }
+
+  if (type !== 'text' && !mediaUrl) {
+    throw new Error('Adjunta la foto o el vídeo de tu estado.')
+  }
 
   const { data, error } = await supabase
     .from('statuses')
-    .insert({ profile_id: userId, body })
+    .insert({
+      profile_id: userId,
+      body,
+      media_url: type === 'text' ? null : mediaUrl,
+      media_type: type,
+      media_duration_ms:
+        type === 'video' && Number.isFinite(videoDurationMs)
+          ? Math.round(videoDurationMs)
+          : null,
+    })
     .select(STATUS_COLUMNS)
     .single()
 

@@ -80,7 +80,9 @@ public class FiunAlertsPlugin extends Plugin {
                 .remove("watcherSupabaseUrl")
                 .remove("watcherAnonKey")
                 .remove("watcherLastNudgeAt")
+                .remove("watcherLastMessageAt")
                 .remove("seenNudgeIds")
+                .remove("seenMessageIds")
                 .remove("pendingNudgeSender")
                 .remove("pendingNudgeId")
                 .remove("pendingNudgeAt")
@@ -127,6 +129,10 @@ public class FiunAlertsPlugin extends Plugin {
 
         if (!preferences.contains("watcherLastNudgeAt")) {
             editor.putLong("watcherLastNudgeAt", System.currentTimeMillis());
+        }
+
+        if (!preferences.contains("watcherLastMessageAt")) {
+            editor.putLong("watcherLastMessageAt", System.currentTimeMillis());
         }
 
         editor.apply();

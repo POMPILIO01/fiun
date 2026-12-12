@@ -40,6 +40,18 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        FiunAppState.setForeground(true);
+    }
+
+    @Override
+    public void onPause() {
+        FiunAppState.setForeground(false);
+        super.onPause();
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);

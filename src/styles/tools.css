@@ -1,5 +1,43 @@
 /* ---------- Pestaña Herramientas ---------- */
 
+.tools-head {
+  align-items: center;
+}
+
+.tools-head__main {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tools-head__copy {
+  min-width: 0;
+}
+
+.tools-head__back {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border: 1px solid hsl(calc(var(--ui-h, 210) - 3.7), 73.7%, 80.6%);
+  border-radius: 12px;
+  background: #ffffff;
+  color: hsl(calc(var(--ui-h, 210) - 0.7), 87.9%, 35.7%);
+  box-shadow: var(--shadow-sm);
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.tools-head__back:hover {
+  background: hsl(calc(var(--ui-h, 210) - 6), 100%, 98%);
+}
+
+.tools-head__back:active {
+  transform: scale(0.95);
+}
+
 .tools-page {
   display: flex;
   flex-direction: column;
