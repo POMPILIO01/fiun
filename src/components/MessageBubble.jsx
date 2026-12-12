@@ -1,4 +1,4 @@
-import { Check } from 'lucide-react'
+import { BellRing, Check } from 'lucide-react'
 import { formatTime } from '../utils/format'
 
 const STATUS_META = {
@@ -9,10 +9,22 @@ const STATUS_META = {
 
 export default function MessageBubble({ message, isOwn }) {
   const status = STATUS_META[message.status] ?? STATUS_META.sent
+  const isNudge = message.kind === 'nudge'
 
   return (
     <div className={`message-row ${isOwn ? 'is-own' : ''}`}>
-      <div className="message-bubble">{message.text}</div>
+      <div
+        className={`message-bubble ${isNudge ? 'message-bubble--nudge' : ''}`}
+      >
+        {isNudge ? (
+          <>
+            <BellRing size={15} aria-hidden="true" />
+            <span>Zumbido</span>
+          </>
+        ) : (
+          message.text
+        )}
+      </div>
       <div className="message-meta">
         <time dateTime={message.sentAt}>{formatTime(message.sentAt)}</time>
         {isOwn && (

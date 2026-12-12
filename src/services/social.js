@@ -1,7 +1,7 @@
 import { supabase } from '../config/supabase'
 
 export const PROFILE_COLUMNS =
-  'id, username, full_name, avatar_url, status, status_message, last_seen_at'
+  'id, username, full_name, avatar_url, banner_url, status, status_message, last_seen_at'
 
 export const PRESENCE_OPTIONS = [
   { value: 'online', label: 'En línea' },
@@ -121,6 +121,10 @@ function buildProfilePatch(patch) {
     payload.avatar_url = patch.avatar_url || null
   }
 
+  if (patch.banner_url !== undefined) {
+    payload.banner_url = patch.banner_url || null
+  }
+
   return payload
 }
 
@@ -144,7 +148,7 @@ export async function updateOwnProfile(userId, patch) {
   return data
 }
 
-export async function uploadAvatar(userId, dataUrl) {
+export async function uploadProfileImage(userId, dataUrl, prefix = 'avatar') {
   if (!supabase || !userId) {
     throw new Error('Necesitas iniciar sesión.')
   }
@@ -155,7 +159,7 @@ export async function uploadAvatar(userId, dataUrl) {
   if (!blob.size) throw new Error('La imagen está vacía.')
 
   const extension = blob.type === 'image/png' ? 'png' : 'jpg'
-  const path = `${userId}/avatar-${Date.now()}.${extension}`
+  const path = `${userId}/${prefix}-${Date.now()}.${extension}`
 
   const { error } = await supabase.storage.from('avatars').upload(path, blob, {
     contentType: blob.type || 'image/jpeg',
@@ -167,4 +171,8 @@ export async function uploadAvatar(userId, dataUrl) {
 
   const { data } = supabase.storage.from('avatars').getPublicUrl(path)
   return data.publicUrl
+}
+
+export function uploadAvatar(userId, dataUrl) {
+  return uploadProfileImage(userId, dataUrl, 'avatar')
 }

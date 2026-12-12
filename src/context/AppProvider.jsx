@@ -6,6 +6,8 @@ import {
   useRef,
   useState,
 } from 'react'
+import { App as CapacitorApp } from '@capacitor/app'
+import { Capacitor } from '@capacitor/core'
 import {
   getInitialProfile,
   getProfileStorageKey,
@@ -22,6 +24,7 @@ import {
   THEME_PRESETS,
   THEME_STORAGE_KEY,
 } from '../config/themes'
+import { supabase } from '../config/supabase'
 import { INITIAL_CONVERSATIONS } from '../data/conversations'
 import { INITIAL_REVIEWS } from '../data/reviews'
 import { INITIAL_STATUSES } from '../data/statuses'
@@ -33,13 +36,21 @@ import {
   mapProfileToContact,
   markConversationDelivered,
   markConversationRead,
+  sendNudgeMessage,
   sendTextMessage,
   startDirectConversation,
   subscribeToMessages,
   unsubscribeFromMessages,
 } from '../services/messaging'
 import { fetchContacts } from '../services/social'
+import {
+  createStatus,
+  fetchStatuses,
+  subscribeToStatuses,
+  unsubscribeFromStatuses,
+} from '../services/statuses'
 import { normalizeText } from '../utils/format'
+import { playNudgeSound, shakeScreen, vibrateNudge } from '../utils/nudge'
 import { AppContext } from './AppContext'
 import { useAuth } from './auth'
 
@@ -136,6 +147,7 @@ export function AppProvider({ children, authUser = null }) {
       email: authProfile.email || authUser?.email || localCurrentUser.email,
       phrase: authProfile.status_message ?? '',
       photo: authProfile.avatar_url ?? '',
+      banner: authProfile.banner_url ?? '',
       username: authProfile.username ?? null,
       status: authProfile.status ?? 'online',
       statusMessage: authProfile.status_message ?? '',
@@ -155,7 +167,9 @@ export function AppProvider({ children, authUser = null }) {
     () => new Set(['store_pizza_mia', 'store_burger_lab']),
   )
   const [reviewsByStore, setReviewsByStore] = useState(INITIAL_REVIEWS)
-  const [statuses, setStatuses] = useState(INITIAL_STATUSES)
+  const [statuses, setStatuses] = useState(() =>
+    isRemoteChat ? [] : INITIAL_STATUSES,
+  )
   const [showStatusSlider, setShowStatusSlider] = useState(true)
   const [showActiveUsers, setShowActiveUsers] = useState(true)
   const [shareStatusesInCarousels, setShareStatusesInCarousels] = useState(true)
@@ -169,12 +183,22 @@ export function AppProvider({ children, authUser = null }) {
   const currentNavigationRef = useRef(BASE_NAVIGATION)
   const pendingTabRef = useRef(null)
   const remoteConversationIdsRef = useRef(new Set())
+  const conversationsRef = useRef([])
+  const storesRef = useRef([])
+  const nudgeSeenRef = useRef(new Set())
+  const nudgeTimerRef = useRef(0)
+  const [realtimeKey, setRealtimeKey] = useState(0)
 
   useEffect(() => {
     remoteConversationIdsRef.current = new Set(
       conversations.map((conversation) => conversation.id),
     )
+    conversationsRef.current = conversations
   }, [conversations])
+
+  useEffect(() => {
+    storesRef.current = stores
+  }, [stores])
 
   useLayoutEffect(() => {
     const theme = getThemeById(themeId)
@@ -360,6 +384,206 @@ export function AppProvider({ children, authUser = null }) {
     }
   }, [markDeliveredForConversations, remoteUserId, showToast])
 
+  const triggerNudge = useCallback(
+    (message) => {
+      if (!message?.id) return
+      if (nudgeSeenRef.current.has(message.id)) return
+
+      nudgeSeenRef.current.add(message.id)
+
+      vibrateNudge()
+      playNudgeSound()
+      shakeScreen()
+
+      window.clearTimeout(nudgeTimerRef.current)
+      nudgeTimerRef.current = window.setTimeout(() => {
+        nudgeSeenRef.current.clear()
+      }, 60_000)
+
+      const senderId = message.senderId ?? message.sender_id
+      const sender = storesRef.current.find((item) => item.id === senderId)
+
+      showToast(
+        sender
+          ? `¡${sender.name} te envió un zumbido!`
+          : '¡Te enviaron un zumbido!',
+      )
+    },
+    [showToast],
+  )
+
+  const refreshRemoteChats = useCallback(
+    async ({ silent = true } = {}) => {
+      if (!remoteUserId) return
+
+      try {
+        const chatData = await fetchDirectConversations(remoteUserId)
+        const knownIds = new Set(
+          conversationsRef.current.flatMap((conversation) =>
+            conversation.messages.map((message) => message.id),
+          ),
+        )
+
+        setStores((previous) => {
+          const byId = new Map(
+            previous.map((contact) => [contact.id, contact]),
+          )
+
+          for (const profile of chatData.profiles) {
+            if (profile.id === remoteUserId) continue
+
+            const contact = mapProfileToContact(profile)
+            if (contact) byId.set(contact.id, contact)
+          }
+
+          return byId.size === previous.length
+            ? previous
+            : [...byId.values()]
+        })
+
+        const incomingNudges = []
+
+        for (const conversation of chatData.conversations) {
+          for (const message of conversation.messages) {
+            if (
+              !knownIds.has(message.id) &&
+              message.senderId !== remoteUserId &&
+              message.kind === 'nudge'
+            ) {
+              incomingNudges.push(message)
+            }
+          }
+        }
+
+        setConversations((previous) => {
+          let changed = false
+          const byId = new Map(
+            previous.map((conversation) => [conversation.id, conversation]),
+          )
+
+          for (const incoming of chatData.conversations) {
+            const existing = byId.get(incoming.id)
+
+            if (!existing) {
+              byId.set(incoming.id, incoming)
+              changed = true
+              continue
+            }
+
+            const existingIds = new Set(
+              existing.messages.map((message) => message.id),
+            )
+            const added = incoming.messages.filter(
+              (message) => !existingIds.has(message.id),
+            )
+
+            if (added.length > 0) {
+              byId.set(incoming.id, {
+                ...existing,
+                ...incoming,
+                messages: [...existing.messages, ...added].sort(
+                  (first, second) =>
+                    new Date(first.sentAt).getTime() -
+                    new Date(second.sentAt).getTime(),
+                ),
+              })
+              changed = true
+            }
+          }
+
+          return changed ? [...byId.values()] : previous
+        })
+
+        for (const message of incomingNudges) triggerNudge(message)
+      } catch (error) {
+        if (!silent) {
+          showToast(
+            error?.message || 'No se pudieron actualizar tus conversaciones.',
+          )
+        }
+      }
+    },
+    [remoteUserId, showToast, triggerNudge],
+  )
+
+  const refreshStatuses = useCallback(async () => {
+    if (!remoteUserId) return
+
+    try {
+      const rows = await fetchStatuses()
+      setStatuses(rows)
+    } catch {
+      // Se reintenta al recuperar el foco o en el siguiente sondeo.
+    }
+  }, [remoteUserId])
+
+  useEffect(() => {
+    if (!remoteUserId) return undefined
+
+    let active = true
+    const initialTimer = window.setTimeout(() => {
+      if (active) refreshStatuses()
+    }, 0)
+
+    const channel = subscribeToStatuses(() => {
+      if (active) refreshStatuses()
+    })
+
+    return () => {
+      active = false
+      window.clearTimeout(initialTimer)
+      unsubscribeFromStatuses(channel)
+    }
+  }, [refreshStatuses, remoteUserId])
+
+  useEffect(() => {
+    if (!remoteUserId) return undefined
+
+    let active = true
+    let appListener = null
+
+    function tick() {
+      if (!active || document.visibilityState !== 'visible') return
+      refreshRemoteChats({ silent: true })
+      refreshStatuses()
+    }
+
+    function handleVisible() {
+      if (document.visibilityState !== 'visible') return
+
+      try {
+        supabase?.realtime?.connect?.()
+      } catch {
+        // El canal se recrea solo si Realtime lo necesita.
+      }
+
+      tick()
+    }
+
+    const timer = window.setInterval(tick, 6000)
+
+    document.addEventListener('visibilitychange', handleVisible)
+    window.addEventListener('focus', handleVisible)
+
+    if (Capacitor.isNativePlatform()) {
+      CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) handleVisible()
+      }).then((handle) => {
+        if (active) appListener = handle
+        else handle.remove()
+      })
+    }
+
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisible)
+      window.removeEventListener('focus', handleVisible)
+      appListener?.remove()
+      window.clearTimeout(nudgeTimerRef.current)
+    }
+  }, [refreshRemoteChats, refreshStatuses, remoteUserId])
+
   useEffect(() => {
     if (!remoteUserId) return undefined
 
@@ -409,6 +633,8 @@ export function AppProvider({ children, authUser = null }) {
       onInsert: (row) => {
         if (row.sender_id !== remoteUserId) {
           markConversationDelivered(row.conversation_id).catch(() => {})
+
+          if (row.kind === 'nudge') triggerNudge(row)
         }
 
         if (!remoteConversationIdsRef.current.has(row.conversation_id)) {
@@ -454,10 +680,17 @@ export function AppProvider({ children, authUser = null }) {
           }),
         )
       },
+      onStatus: (status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          window.setTimeout(() => {
+            setRealtimeKey((previous) => previous + 1)
+          }, 2500)
+        }
+      },
     })
 
     return () => unsubscribeFromMessages(channel)
-  }, [reloadRemoteChats, remoteUserId])
+  }, [realtimeKey, reloadRemoteChats, remoteUserId, triggerNudge])
 
   const selectTab = useCallback(
     (tab) => {
@@ -897,6 +1130,63 @@ export function AppProvider({ children, authUser = null }) {
     [currentUser.id, remoteUserId, showToast],
   )
 
+  const sendNudge = useCallback(
+    async (conversationId) => {
+      if (!conversationId) return false
+
+      if (remoteUserId) {
+        try {
+          const row = await sendNudgeMessage(conversationId, remoteUserId)
+          const message = mapMessage(row)
+
+          setConversations((previous) =>
+            previous.map((conversation) => {
+              if (conversation.id !== conversationId) return conversation
+              if (
+                conversation.messages.some(
+                  (existingMessage) => existingMessage.id === message.id,
+                )
+              ) {
+                return conversation
+              }
+
+              return {
+                ...conversation,
+                messages: [...conversation.messages, message],
+              }
+            }),
+          )
+
+          showToast('Zumbido enviado.')
+          return true
+        } catch (error) {
+          showToast(error?.message || 'No se pudo enviar el zumbido.')
+          return false
+        }
+      }
+
+      const message = {
+        id: createId('msg'),
+        senderId: currentUser.id,
+        text: 'Zumbido',
+        kind: 'nudge',
+        sentAt: new Date().toISOString(),
+        status: 'sent',
+      }
+
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === conversationId
+            ? { ...conversation, messages: [...conversation.messages, message] }
+            : conversation,
+        ),
+      )
+      showToast('Zumbido enviado.')
+      return true
+    },
+    [currentUser.id, remoteUserId, showToast],
+  )
+
   const markChatRead = useCallback(
     (conversationId) => {
       if (!remoteUserId || !conversationId) return
@@ -1029,7 +1319,7 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   const addStatus = useCallback(
-    (rawText) => {
+    async (rawText) => {
       const text = rawText.trim()
 
       if (!text) {
@@ -1037,10 +1327,31 @@ export function AppProvider({ children, authUser = null }) {
         return false
       }
 
+      if (remoteUserId) {
+        try {
+          const status = await createStatus(remoteUserId, text)
+
+          if (status) {
+            setStatuses((previous) =>
+              previous.some((item) => item.id === status.id)
+                ? previous
+                : [status, ...previous],
+            )
+          }
+
+          showToast('Tu estado se publicó correctamente.')
+          return true
+        } catch (error) {
+          showToast(error?.message || 'No se pudo publicar tu estado.')
+          return false
+        }
+      }
+
       const status = {
         id: createId('status'),
         userId: currentUser.id,
         author: currentUser.nombre,
+        name: currentUser.nombre,
         emoji: '🙂',
         accent: '#0b6fd1',
         text,
@@ -1051,7 +1362,7 @@ export function AppProvider({ children, authUser = null }) {
       showToast('Tu estado se publicó correctamente.')
       return true
     },
-    [currentUser, showToast],
+    [currentUser, remoteUserId, showToast],
   )
 
   const value = {
@@ -1090,6 +1401,7 @@ export function AppProvider({ children, authUser = null }) {
     selectTheme,
     selectedStoreId,
     sendMessage,
+    sendNudge,
     shareStatusesInCarousels,
     showActiveUsers,
     showStatusSlider,

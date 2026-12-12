@@ -38,10 +38,10 @@ export default function StatusPage() {
     [statuses],
   )
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault()
 
-    if (addStatus(draft)) setDraft('')
+    if (await addStatus(draft)) setDraft('')
   }
 
   return (

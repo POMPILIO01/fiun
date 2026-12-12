@@ -18,6 +18,20 @@ import { AuthContext } from './auth'
 
 const FORCE_AUTH_KEY = 'fiun-force-auth'
 
+/**
+ * Supabase Realtime solo recibe los cambios que la RLS permite al usuario.
+ * Tras restaurar la sesión desde el almacenamiento hay que pasarle el token
+ * explícitamente; si no, el canal queda conectado como anónimo y los mensajes
+ * parecen llegar solo al volver a abrir la app.
+ */
+function syncRealtimeAuth(nextSession) {
+  try {
+    supabase?.realtime?.setAuth(nextSession?.access_token ?? null)
+  } catch {
+    // Realtime puede no estar disponible; los datos siguen cargando por REST.
+  }
+}
+
 const DEV_AUTH_USER = Object.freeze({
   id: DEV_USER.id,
   email: DEV_USER.email,
@@ -81,7 +95,7 @@ export function AuthProvider({ children }) {
       const { data, error } = await supabase
         .from('profiles')
         .select(
-          'id, username, full_name, avatar_url, status, status_message, last_seen_at',
+          'id, username, full_name, avatar_url, banner_url, status, status_message, last_seen_at',
         )
         .eq('id', userId)
         .maybeSingle()
@@ -123,6 +137,7 @@ export function AuthProvider({ children }) {
       }
 
       const nextSession = data?.session ?? null
+      syncRealtimeAuth(nextSession)
       setSession(nextSession)
       setLoading(false)
 
@@ -136,6 +151,7 @@ export function AuthProvider({ children }) {
       (_event, nextSession) => {
         if (!active) return
 
+        syncRealtimeAuth(nextSession)
         setSession(nextSession ?? null)
 
         if (nextSession?.user) {
@@ -158,6 +174,7 @@ export function AuthProvider({ children }) {
     // scope: 'local' borra la sesión del dispositivo siempre, incluso si no hay
     // conexión. La revocación remota del token es secundaria.
     if (supabase) await supabase.auth.signOut({ scope: 'local' })
+    syncRealtimeAuth(null)
 
     setSession(null)
     setProfile(null)

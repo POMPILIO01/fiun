@@ -16,6 +16,20 @@ Los chats directos usan las tablas `conversations`, `conversation_participants` 
 
 Cada mensaje muestra su estado en tiempo real: **Enviado** en gris, **Recibido** en verde y **Leído** en azul. Los recibos se guardan en `messages.delivered_at` y `messages.read_at` y se actualizan con las funciones `mark_conversation_delivered` y `mark_conversation_read`.
 
+El canal de Realtime recibe el token de la sesión restaurada (`realtime.setAuth`). Además hay un sondeo ligero cada pocos segundos y una recarga al recuperar el foco o volver desde segundo plano, para que los mensajes no dependan de cerrar y abrir la app.
+
+### Zumbidos
+
+Dentro de un chat, el botón del timbre envía un mensaje `kind = 'nudge'`. En el dispositivo que lo recibe, la interfaz vibra, tiembla y reproduce un sonido rítmico sintetizado, además de mostrar el aviso con el nombre de quien lo envía.
+
+## Estados reales
+
+Los estados se guardan en la tabla `statuses` de Supabase (24 horas de duración, con RLS y Realtime). El carrusel de la pantalla principal solo aparece cuando otra persona publicó un estado activo; no se muestran estados de ejemplo fuera del modo de desarrollo.
+
+## Perfil
+
+La tabla `profiles` guarda `avatar_url` y `banner_url`. En **Configuración → Cuenta** se puede subir o cambiar el banner y la foto; ambos quedan en el borrador y se aplican con **Guardar cambios**.
+
 ## Verificación de correo
 
 Los registros con **correo y contraseña** deben confirmar su correo antes de iniciar sesión. El trigger `public.auto_confirm_new_users` sobre `auth.users` solo marca como confirmados a los usuarios que entran con un proveedor OAuth (Google), porque el proveedor ya verificó el correo. La confirmación de correo debe estar activa en Supabase (Authentication → Providers → Email → Confirm email).

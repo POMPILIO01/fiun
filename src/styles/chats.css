@@ -723,6 +723,14 @@
   align-items: flex-end;
 }
 
+.message-bubble--nudge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
 .message-bubble {
   overflow-wrap: anywhere;
   padding: 8px 12px;
@@ -854,6 +862,32 @@
   box-shadow:
     inset 0 1px 2px hsla(var(--ui-h, 210), 92.3%, 20.4%, 0.06),
     0 0 0 3px var(--brand-soft);
+}
+
+.composer__nudge {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border: 1px solid hsl(calc(var(--ui-h, 210) + 28), 80%, 62%);
+  border-radius: 50%;
+  background: linear-gradient(180deg, #fff8e6 0%, #ffe6b8 100%);
+  color: #b26a00;
+  box-shadow: 0 3px 8px -5px rgba(120, 80, 0, 0.5);
+  cursor: pointer;
+  transition:
+    transform 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.composer__nudge:hover {
+  transform: translateY(-1px) rotate(-8deg);
+  box-shadow: 0 6px 12px -6px rgba(120, 80, 0, 0.55);
+}
+
+.composer__nudge:active {
+  transform: scale(0.94);
 }
 
 .composer__send {
@@ -1044,6 +1078,7 @@
     height: 46px;
   }
 
+  .composer__nudge,
   .composer__send {
     width: 46px;
     height: 46px;

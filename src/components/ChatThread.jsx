@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Send } from 'lucide-react'
+import { ArrowLeft, BellRing, Send } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import ContactAvatar from './ContactAvatar'
 import MessageBubble from './MessageBubble'
 import ProfileCover from './ProfileCover'
 
 export default function ChatThread({ conversation, store, onBack }) {
-  const { currentUser, markChatRead, sendMessage } = useApp()
+  const { currentUser, markChatRead, sendMessage, sendNudge } = useApp()
   const [draft, setDraft] = useState('')
   const bodyRef = useRef(null)
 
@@ -152,6 +152,15 @@ export default function ChatThread({ conversation, store, onBack }) {
           autoComplete="off"
           enterKeyHint="send"
         />
+        <button
+          type="button"
+          className="composer__nudge"
+          onClick={() => sendNudge(conversation.id)}
+          aria-label={`Enviar un zumbido a ${store.name}`}
+          title="Enviar zumbido"
+        >
+          <BellRing size={19} aria-hidden="true" />
+        </button>
         <button
           type="submit"
           className="composer__send"

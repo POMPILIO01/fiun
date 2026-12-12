@@ -21,6 +21,7 @@ import {
   presenceLabel,
   updateOwnProfile,
   uploadAvatar,
+  uploadProfileImage,
 } from '../services/social'
 import {
   createBannerImage,
@@ -67,9 +68,11 @@ export default function SettingsPanel({ onClose }) {
     status: profile?.status ?? 'online',
     status_message: profile?.status_message ?? '',
     avatar_url: profile?.avatar_url ?? '',
+    banner_url: profile?.banner_url ?? '',
   })
   const [accountSaving, setAccountSaving] = useState(false)
   const [avatarBusy, setAvatarBusy] = useState(false)
+  const [bannerBusy, setBannerBusy] = useState(false)
   const [cropSource, setCropSource] = useState(null)
   const [cropBusy, setCropBusy] = useState(false)
   const isBusy = Boolean(busyField)
@@ -77,7 +80,9 @@ export default function SettingsPanel({ onClose }) {
   const accountDirty =
     accountDraft.full_name.trim() !== (profile?.full_name ?? '') ||
     accountDraft.status !== (profile?.status ?? 'online') ||
-    (accountDraft.status_message ?? '') !== (profile?.status_message ?? '')
+    (accountDraft.status_message ?? '') !== (profile?.status_message ?? '') ||
+    (accountDraft.avatar_url ?? '') !== (profile?.avatar_url ?? '') ||
+    (accountDraft.banner_url ?? '') !== (profile?.banner_url ?? '')
 
   function updateAccountDraft(patch) {
     setAccountDraft((previous) => ({ ...previous, ...patch }))
@@ -93,6 +98,7 @@ export default function SettingsPanel({ onClose }) {
     try {
       const row = await updateOwnProfile(user.id, {
         avatar_url: accountDraft.avatar_url,
+        banner_url: accountDraft.banner_url,
         full_name: accountDraft.full_name,
         status: accountDraft.status,
         status_message: accountDraft.status_message,
@@ -101,6 +107,7 @@ export default function SettingsPanel({ onClose }) {
       if (row) {
         setAccountDraft({
           avatar_url: row.avatar_url ?? '',
+          banner_url: row.banner_url ?? '',
           full_name: row.full_name ?? '',
           status: row.status ?? 'online',
           status_message: row.status_message ?? '',
@@ -139,15 +146,35 @@ export default function SettingsPanel({ onClose }) {
       )
 
       const url = await uploadAvatar(user.id, dataUrl)
-      await updateOwnProfile(user.id, { avatar_url: url })
 
       setAccountDraft((previous) => ({ ...previous, avatar_url: url }))
-      await refreshProfile()
-      showToast('Tu foto de perfil se subió a Fiun.')
+      showToast('Foto lista. Pulsa Guardar cambios para aplicarla.')
     } catch (error) {
       showToast(error?.message || 'No se pudo subir la foto de perfil.')
     } finally {
       setAvatarBusy(false)
+    }
+  }
+
+  async function handleAccountBanner(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+
+    if (!file || !user?.id || bannerBusy) return
+
+    setBannerBusy(true)
+
+    try {
+      const source = await readImageFile(file)
+      const dataUrl = createBannerImage(source.image)
+      const url = await uploadProfileImage(user.id, dataUrl, 'banner')
+
+      setAccountDraft((previous) => ({ ...previous, banner_url: url }))
+      showToast('Banner listo. Pulsa Guardar cambios para aplicarlo.')
+    } catch (error) {
+      showToast(error?.message || 'No se pudo subir el banner.')
+    } finally {
+      setBannerBusy(false)
     }
   }
 
@@ -330,6 +357,42 @@ export default function SettingsPanel({ onClose }) {
             className="customize-section account-panel"
             aria-label="Tu cuenta de Fiun"
           >
+            <div className="account-banner">
+              {accountDraft.banner_url ? (
+                <img src={accountDraft.banner_url} alt="Tu banner de perfil" />
+              ) : (
+                <span className="account-banner__empty">
+                  Tu banner aparecerá aquí
+                </span>
+              )}
+
+              <label className="account-banner__upload">
+                {bannerBusy ? (
+                  <LoaderCircle
+                    size={14}
+                    className="auth-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <ImagePlus size={14} aria-hidden="true" />
+                )}
+                <span>
+                  {bannerBusy
+                    ? 'Subiendo…'
+                    : accountDraft.banner_url
+                      ? 'Cambiar banner'
+                      : 'Agregar banner'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAccountBanner}
+                  disabled={bannerBusy}
+                  aria-label="Subir banner de perfil"
+                />
+              </label>
+            </div>
+
             <div className="account-hero">
               <span className="account-avatar">
                 {accountDraft.avatar_url ? (

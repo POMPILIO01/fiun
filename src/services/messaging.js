@@ -15,7 +15,7 @@ export const CONVERSATION_COLUMNS = `
   updated_at,
   participants:conversation_participants(
     profile:profiles!conversation_participants_profile_id_fkey(
-      id, username, full_name, avatar_url, status, status_message, last_seen_at
+      id, username, full_name, avatar_url, banner_url, status, status_message, last_seen_at
     )
   )
 `
@@ -38,6 +38,7 @@ export function mapMessage(row) {
     id: row.id,
     senderId: row.sender_id,
     text: row.body,
+    kind: row.kind ?? 'text',
     sentAt: row.created_at,
     status: messageStatus(row),
   }
@@ -56,6 +57,7 @@ export function mapProfileToContact(profile) {
     name,
     username: profile.username ?? null,
     photo: profile.avatar_url ?? '',
+    banner: profile.banner_url ?? '',
     emoji: name.charAt(0).toUpperCase(),
     accent: '#0b6fd1',
     online: status === 'online',
@@ -168,6 +170,24 @@ export async function sendTextMessage(conversationId, senderId, body) {
   return data
 }
 
+/** Envía un zumbido (nudge) que hace vibrar y sonar la app de la otra persona. */
+export async function sendNudgeMessage(conversationId, senderId) {
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from('messages')
+    .insert({
+      conversation_id: conversationId,
+      sender_id: senderId,
+      body: 'Zumbido',
+      kind: 'nudge',
+    })
+    .select(MESSAGE_COLUMNS)
+    .single()
+
+  if (error) throw error
+  return data
+}
+
 /** Marca como recibidos los mensajes que otra persona envió a la conversación. */
 export async function markConversationDelivered(conversationId) {
   const client = requireSupabase()
@@ -200,7 +220,7 @@ export async function deleteConversationRow(conversationId) {
 }
 
 /** Escucha mensajes y recibos en tiempo real para el usuario autenticado. */
-export function subscribeToMessages(userId, { onInsert, onUpdate }) {
+export function subscribeToMessages(userId, { onInsert, onUpdate, onStatus }) {
   if (!supabase || !userId) return null
 
   let channel = supabase.channel(`fiun-messages-${userId}`)
@@ -229,7 +249,9 @@ export function subscribeToMessages(userId, { onInsert, onUpdate }) {
     },
   )
 
-  return channel.subscribe()
+  return channel.subscribe((status, error) => {
+    onStatus?.(status, error)
+  })
 }
 
 export function unsubscribeFromMessages(channel) {

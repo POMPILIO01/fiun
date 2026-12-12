@@ -216,6 +216,67 @@
   padding: 14px;
 }
 
+.account-banner {
+  position: relative;
+  height: 128px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: linear-gradient(
+    135deg,
+    hsl(calc(var(--ui-h, 210) - 5), 90%, 55%),
+    hsl(calc(var(--ui-h, 210) + 18), 85%, 45%)
+  );
+  box-shadow: 0 12px 24px -20px hsla(210, 80%, 25%, 0.6);
+}
+
+.account-banner > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.account-banner__empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.account-banner__upload {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  color: #ffffff;
+  background: rgba(4, 32, 62, 0.72);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  backdrop-filter: blur(3px);
+}
+
+.account-banner__upload:hover {
+  background: rgba(4, 32, 62, 0.88);
+}
+
+.account-banner__upload input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .account-hero {
   display: flex;
   align-items: center;

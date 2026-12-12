@@ -1841,3 +1841,46 @@
   }
 }
 
+
+/* ---------- Zumbido (nudge) ---------- */
+
+@keyframes fiun-nudge-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+
+  12% {
+    transform: translate3d(-7px, 1px, 0) rotate(-0.45deg);
+  }
+
+  25% {
+    transform: translate3d(7px, -1px, 0) rotate(0.45deg);
+  }
+
+  38% {
+    transform: translate3d(-5px, 0, 0) rotate(-0.3deg);
+  }
+
+  50% {
+    transform: translate3d(5px, 1px, 0) rotate(0.3deg);
+  }
+
+  63% {
+    transform: translate3d(-3px, 0, 0) rotate(-0.18deg);
+  }
+
+  76% {
+    transform: translate3d(3px, 0, 0) rotate(0.18deg);
+  }
+}
+
+html.is-nudged .app-shell {
+  animation: fiun-nudge-shake 0.62s cubic-bezier(0.36, 0.07, 0.19, 0.97) 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.is-nudged .app-shell {
+    animation: none;
+  }
+}
