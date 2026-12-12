@@ -150,10 +150,26 @@ export function AuthProvider({ children }) {
   }, [loadProfile])
 
   const signOut = useCallback(async () => {
-    if (supabase) await supabase.auth.signOut()
+    // scope: 'local' borra la sesión del dispositivo siempre, incluso si no hay
+    // conexión. La revocación remota del token es secundaria.
+    if (supabase) await supabase.auth.signOut({ scope: 'local' })
+
     setSession(null)
     setProfile(null)
     setProfileError(null)
+
+    // Con DEV_MODE activo el usuario de prueba entraría solo; tras un cierre
+    // manual de sesión forzamos la pantalla de login hasta que vuelva a entrar
+    // (o pulse "Entrar en modo de prueba").
+    if (DEV_MODE) {
+      try {
+        window.sessionStorage.setItem(FORCE_AUTH_KEY, '1')
+      } catch {
+        // Sin almacenamiento disponible.
+      }
+
+      window.location.reload()
+    }
   }, [])
 
   const enableDevMode = useCallback(() => {
