@@ -1,0 +1,170 @@
+import { supabase } from '../config/supabase'
+
+export const PROFILE_COLUMNS =
+  'id, username, full_name, avatar_url, status, status_message, last_seen_at'
+
+export const PRESENCE_OPTIONS = [
+  { value: 'online', label: 'En línea' },
+  { value: 'ausente', label: 'Ausente' },
+  { value: 'ocupado', label: 'Ocupado' },
+]
+
+const PRESENCE_VALUES = new Set(PRESENCE_OPTIONS.map((option) => option.value))
+
+export function normalizePresence(status) {
+  return PRESENCE_VALUES.has(status) ? status : 'online'
+}
+
+export function presenceLabel(status) {
+  return (
+    PRESENCE_OPTIONS.find((option) => option.value === status)?.label ??
+    'En línea'
+  )
+}
+
+export function presenceDotClass(status) {
+  if (status === 'ausente') return 'is-away'
+  if (status === 'ocupado') return 'is-busy'
+  return 'is-online'
+}
+
+export function normalizeTerm(value) {
+  return String(value ?? '')
+    .replace(/\s+/g, '')
+    .replace(/^@+/, '')
+    .toLowerCase()
+}
+
+export async function searchProfilesByUsername(rawTerm, options = {}) {
+  if (!supabase) return []
+
+  const term = normalizeTerm(rawTerm)
+  if (!term) return []
+
+  const { data, error } = await supabase.rpc('search_profiles', {
+    term,
+    max_results: options.limit ?? 12,
+  })
+
+  if (error) throw error
+
+  return (data ?? []).filter(
+    (profile) => profile?.id && profile.id !== options.excludeId,
+  )
+}
+
+export async function fetchContacts(ownerId) {
+  if (!supabase || !ownerId) return []
+
+  const { data, error } = await supabase
+    .from('contacts')
+    .select(
+      `id, alias, created_at, profile:profiles!contacts_contact_id_fkey(${PROFILE_COLUMNS})`,
+    )
+    .eq('owner_id', ownerId)
+    .order('created_at', { ascending: false })
+
+  if (error) throw error
+
+  return (data ?? []).filter((row) => row.profile)
+}
+
+export async function addContact(ownerId, contactId) {
+  if (!supabase) throw new Error('Supabase no está configurado.')
+
+  const { error } = await supabase
+    .from('contacts')
+    .insert({ owner_id: ownerId, contact_id: contactId })
+
+  if (error) {
+    if (error.code === '23505') return { duplicate: true }
+    throw error
+  }
+
+  return { duplicate: false }
+}
+
+export async function removeContact(ownerId, contactId) {
+  if (!supabase) throw new Error('Supabase no está configurado.')
+
+  const { error } = await supabase
+    .from('contacts')
+    .delete()
+    .eq('owner_id', ownerId)
+    .eq('contact_id', contactId)
+
+  if (error) throw error
+}
+
+function buildProfilePatch(patch) {
+  const payload = {}
+
+  if (patch.full_name !== undefined) {
+    payload.full_name = String(patch.full_name ?? '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .slice(0, 60)
+  }
+
+  if (patch.status !== undefined) {
+    payload.status = normalizePresence(patch.status)
+  }
+
+  if (patch.status_message !== undefined) {
+    payload.status_message =
+      String(patch.status_message ?? '')
+        .trim()
+        .slice(0, 140) || null
+  }
+
+  if (patch.avatar_url !== undefined) {
+    payload.avatar_url = patch.avatar_url || null
+  }
+
+  return payload
+}
+
+export async function updateOwnProfile(userId, patch) {
+  if (!supabase || !userId) {
+    throw new Error('Necesitas iniciar sesión.')
+  }
+
+  const payload = buildProfilePatch(patch)
+  if (Object.keys(payload).length === 0) return null
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .update(payload)
+    .eq('id', userId)
+    .select(PROFILE_COLUMNS)
+    .maybeSingle()
+
+  if (error) throw error
+
+  return data
+}
+
+export async function uploadAvatar(userId, dataUrl) {
+  if (!supabase || !userId) {
+    throw new Error('Necesitas iniciar sesión.')
+  }
+
+  const response = await fetch(dataUrl)
+  const blob = await response.blob()
+
+  if (!blob.size) throw new Error('La imagen está vacía.')
+
+  const extension = blob.type === 'image/png' ? 'png' : 'jpg'
+  const path = `${userId}/avatar-${Date.now()}.${extension}`
+
+  const { error } = await supabase.storage.from('avatars').upload(path, blob, {
+    contentType: blob.type || 'image/jpeg',
+    cacheControl: '3600',
+    upsert: false,
+  })
+
+  if (error) throw error
+
+  const { data } = supabase.storage.from('avatars').getPublicUrl(path)
+  return data.publicUrl
+}

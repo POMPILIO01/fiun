@@ -1,0 +1,215 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react'
+import { DEV_MODE, DEV_USER } from '../config/devAuth'
+import {
+  cleanAuthCallbackUrl,
+  supabase,
+  SUPABASE_CONFIGURED,
+} from '../config/supabase'
+import { AuthContext } from './auth'
+
+const FORCE_AUTH_KEY = 'fiun-force-auth'
+
+const DEV_AUTH_USER = Object.freeze({
+  id: DEV_USER.id,
+  email: DEV_USER.email,
+  user_metadata: { full_name: DEV_USER.nombre },
+})
+
+const DEV_AUTH_PROFILE = Object.freeze({
+  id: DEV_USER.id,
+  username: 'usuario_prueba',
+  full_name: DEV_USER.nombre,
+  email: DEV_USER.email,
+  avatar_url: null,
+  status: 'online',
+})
+
+function readAuthPreference() {
+  if (typeof window === 'undefined') {
+    return { forced: false, disabled: false }
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search)
+
+    if (params.get('auth') === '0' || params.get('dev') === '1') {
+      window.sessionStorage.removeItem(FORCE_AUTH_KEY)
+      return { forced: false, disabled: true }
+    }
+
+    if (params.get('auth') === '1' || params.has('login')) {
+      window.sessionStorage.setItem(FORCE_AUTH_KEY, '1')
+      return { forced: true, disabled: false }
+    }
+
+    return {
+      forced: window.sessionStorage.getItem(FORCE_AUTH_KEY) === '1',
+      disabled: false,
+    }
+  } catch {
+    return { forced: false, disabled: false }
+  }
+}
+
+export function AuthProvider({ children }) {
+  const preference = useMemo(() => readAuthPreference(), [])
+  const [session, setSession] = useState(null)
+  const [profile, setProfile] = useState(null)
+  const [loading, setLoading] = useState(Boolean(supabase))
+  const [profileLoading, setProfileLoading] = useState(false)
+  const [profileError, setProfileError] = useState(null)
+
+  const devMode = DEV_MODE && !preference.forced
+
+  const loadProfile = useCallback(async (userId) => {
+    if (!supabase || !userId) return
+
+    setProfileLoading(true)
+    setProfileError(null)
+
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select(
+          'id, username, full_name, avatar_url, status, status_message, last_seen_at',
+        )
+        .eq('id', userId)
+        .maybeSingle()
+
+      if (error) throw error
+
+      setProfile(data ?? null)
+
+      if (!data) {
+        setProfileError(
+          'No encontramos tu perfil. Vuelve a iniciar sesión para crearlo.',
+        )
+      }
+    } catch (error) {
+      setProfileError(
+        error?.message || 'No se pudo cargar tu perfil. Inténtalo de nuevo.',
+      )
+    } finally {
+      setProfileLoading(false)
+    }
+  }, [])
+
+  const refreshProfile = useCallback(async () => {
+    if (session?.user?.id) await loadProfile(session.user.id)
+  }, [loadProfile, session])
+
+  useEffect(() => {
+    if (!supabase) {
+      return undefined
+    }
+
+    let active = true
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return
+
+      if (error) {
+        setProfileError(error.message)
+      }
+
+      const nextSession = data?.session ?? null
+      setSession(nextSession)
+      setLoading(false)
+
+      if (nextSession?.user) {
+        loadProfile(nextSession.user.id)
+        cleanAuthCallbackUrl()
+      }
+    })
+
+    const { data: subscription } = supabase.auth.onAuthStateChange(
+      (_event, nextSession) => {
+        if (!active) return
+
+        setSession(nextSession ?? null)
+
+        if (nextSession?.user) {
+          loadProfile(nextSession.user.id)
+          cleanAuthCallbackUrl()
+        } else {
+          setProfile(null)
+          setProfileError(null)
+        }
+      },
+    )
+
+    return () => {
+      active = false
+      subscription.subscription.unsubscribe()
+    }
+  }, [loadProfile])
+
+  const signOut = useCallback(async () => {
+    if (supabase) await supabase.auth.signOut()
+    setSession(null)
+    setProfile(null)
+    setProfileError(null)
+  }, [])
+
+  const enableDevMode = useCallback(() => {
+    try {
+      window.sessionStorage.removeItem(FORCE_AUTH_KEY)
+    } catch {
+      // Sin almacenamiento disponible.
+    }
+
+    try {
+      const url = new URL(window.location.href)
+
+      url.searchParams.delete('auth')
+      url.searchParams.delete('login')
+      window.history.replaceState(window.history.state, '', url.toString())
+    } catch {
+      // Sin acceso a la URL.
+    }
+
+    window.location.reload()
+  }, [])
+
+  const user = session?.user ?? (devMode ? DEV_AUTH_USER : null)
+  const effectiveProfile = session?.user
+    ? profile
+    : devMode
+      ? DEV_AUTH_PROFILE
+      : null
+
+  const value = useMemo(
+    () => ({
+      enableDevMode,
+      isDev: !session?.user && devMode,
+      loading,
+      profile: effectiveProfile,
+      profileError,
+      profileLoading,
+      refreshProfile,
+      session,
+      signOut,
+      supabaseAvailable: SUPABASE_CONFIGURED,
+      user,
+    }),
+    [
+      devMode,
+      enableDevMode,
+      effectiveProfile,
+      loading,
+      profileError,
+      profileLoading,
+      refreshProfile,
+      session,
+      signOut,
+      user,
+    ],
+  )
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}

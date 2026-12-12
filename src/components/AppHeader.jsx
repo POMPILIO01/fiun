@@ -1,0 +1,275 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  LogOut,
+  MoreVertical,
+  RefreshCw,
+  Search,
+  Settings,
+  SlidersHorizontal,
+} from 'lucide-react'
+import fiunLogo from '../assets/fiun-logo.png'
+import { APP_CONFIG } from '../config/appConfig'
+import { useApp } from '../context/AppContext'
+import { useAuth } from '../context/auth'
+import { useUpdate } from '../context/update'
+import ContactPickerPanel from './ContactPickerPanel'
+import PersonalizationPanel from './PersonalizationPanel'
+import SettingsPanel from './SettingsPanel'
+
+function HeaderActions({
+  onSearch,
+  onPersonalize,
+  onSettings,
+  onSignOut,
+  sessionLabel,
+  userName,
+}) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef(null)
+  const {
+    available: updateAvailable,
+    postponed: updatePostponed,
+    applyUpdate,
+  } = useUpdate()
+  const updatePending = updateAvailable && updatePostponed
+
+  useEffect(() => {
+    if (!menuOpen) return undefined
+
+    function handlePointerDown(event) {
+      if (!menuRef.current?.contains(event.target)) {
+        setMenuOpen(false)
+      }
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        setMenuOpen(false)
+      }
+    }
+
+    function handlePopState() {
+      setMenuOpen(false)
+    }
+
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('popstate', handlePopState)
+
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('popstate', handlePopState)
+    }
+  }, [menuOpen])
+
+  function handleSearch() {
+    setMenuOpen(false)
+    onSearch()
+  }
+
+  function handlePersonalize() {
+    setMenuOpen(false)
+    onPersonalize()
+  }
+
+  function handleSettings() {
+    setMenuOpen(false)
+    onSettings()
+  }
+
+  function handleSignOut() {
+    setMenuOpen(false)
+    onSignOut?.()
+  }
+
+  function handleUpdate() {
+    setMenuOpen(false)
+    applyUpdate()
+  }
+
+  return (
+    <div className="header-actions">
+      <button
+        type="button"
+        className="header-icon-btn"
+        onClick={handleSearch}
+        aria-label="Buscar contactos"
+        title="Buscar"
+      >
+        <Search size={19} aria-hidden="true" />
+      </button>
+
+      <div className="header-menu-wrap" ref={menuRef}>
+        <button
+          type="button"
+          className={`header-icon-btn ${
+            updatePending ? 'header-icon-btn--update' : ''
+          }`.trim()}
+          onClick={() => setMenuOpen((previous) => !previous)}
+          aria-label={
+            updateAvailable
+              ? 'Abrir menú (actualización disponible)'
+              : 'Abrir menú'
+          }
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          title="Más opciones"
+        >
+          <MoreVertical size={20} aria-hidden="true" />
+          {updatePending && (
+            <span className="header-update-dot" aria-hidden="true" />
+          )}
+        </button>
+
+        {menuOpen && (
+          <div className="header-menu" role="menu">
+            <button
+              type="button"
+              className="header-menu__item header-menu__item--personalize"
+              role="menuitem"
+              onClick={handlePersonalize}
+            >
+              <SlidersHorizontal size={17} aria-hidden="true" />
+              <span className="header-menu__toggle-label">Personalizar</span>
+            </button>
+
+            <button
+              type="button"
+              className="header-menu__item header-menu__item--settings"
+              role="menuitem"
+              onClick={handleSettings}
+            >
+              <Settings size={17} aria-hidden="true" />
+              <span className="header-menu__toggle-label">Configuración</span>
+            </button>
+
+            <div className="header-menu__meta">
+              <span className="header-menu__meta-dot" aria-hidden="true" />
+              {userName} · {sessionLabel}
+            </div>
+
+            {onSignOut && (
+              <button
+                type="button"
+                className="header-menu__item header-menu__item--logout"
+                role="menuitem"
+                onClick={handleSignOut}
+              >
+                <LogOut size={17} aria-hidden="true" />
+                <span className="header-menu__toggle-label">Cerrar sesión</span>
+              </button>
+            )}
+
+            {updateAvailable && (
+              <button
+                type="button"
+                className="header-menu__item header-menu__item--update"
+                role="menuitem"
+                onClick={handleUpdate}
+              >
+                <RefreshCw size={17} aria-hidden="true" />
+                <span className="header-menu__toggle-label">Actualizar</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default function AppHeader() {
+  const {
+    activeConversationId,
+    activeTab,
+    closeSearch,
+    currentUser,
+    openChatForStore,
+    openPanel,
+    openSearch,
+    panel,
+    quickStatusId,
+    searchOpen,
+  } = useApp()
+  const { isDev, signOut } = useAuth()
+
+  const [personalizationOpen, setPersonalizationOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+
+  const isMainChat =
+    activeTab === 'chats' &&
+    !activeConversationId &&
+    !panel &&
+    !searchOpen &&
+    !quickStatusId
+
+  function handlePickContact(storeId) {
+    openChatForStore(storeId)
+  }
+
+  function handleOpenPersonalization() {
+    setSettingsOpen(false)
+    setPersonalizationOpen(true)
+  }
+
+  function handleOpenSettings() {
+    setPersonalizationOpen(false)
+    setSettingsOpen(true)
+  }
+
+  function handleOpenRestrictions() {
+    setPersonalizationOpen(false)
+    openPanel('statusRestrictions')
+  }
+
+  return (
+    <header className="app-header">
+      <div className="app-brand">
+        <span className="app-brand__mark" aria-hidden="true">
+          <img
+            className="app-brand__logo"
+            src={fiunLogo}
+            alt=""
+            draggable="false"
+          />
+        </span>
+        <div className="app-brand__text">
+          <h1>{APP_CONFIG.name}</h1>
+          <p>{APP_CONFIG.tagline}</p>
+        </div>
+      </div>
+
+      {isMainChat && (
+        <HeaderActions
+          onSearch={openSearch}
+          onPersonalize={handleOpenPersonalization}
+          onSettings={handleOpenSettings}
+          onSignOut={isDev ? null : signOut}
+          sessionLabel={isDev ? 'Sesión de prueba' : 'Cuenta conectada'}
+          userName={currentUser.nombre}
+        />
+      )}
+
+      {personalizationOpen && (
+        <PersonalizationPanel
+          onClose={() => setPersonalizationOpen(false)}
+          onOpenRestrictions={handleOpenRestrictions}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsPanel onClose={() => setSettingsOpen(false)} />
+      )}
+
+      {searchOpen && (
+        <ContactPickerPanel
+          title="Buscar"
+          subtitle="Encuentra un contacto y abre su chat"
+          onClose={closeSearch}
+          onPick={handlePickContact}
+        />
+      )}
+    </header>
+  )
+}

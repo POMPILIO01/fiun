@@ -1,0 +1,3 @@
+export const STATUS_TTL_HOURS = 24
+export const STATUS_TTL_MS = STATUS_TTL_HOURS * 60 * 60 * 1000
+export const STATUS_SLIDER_INTERVAL_MS = 4000

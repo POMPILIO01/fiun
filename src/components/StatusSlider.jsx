@@ -1,0 +1,190 @@
+import { useEffect, useState } from 'react'
+import { Eye, Images } from 'lucide-react'
+import { STATUS_SLIDER_INTERVAL_MS } from '../config/statusConfig'
+import { formatChatListTime } from '../utils/format'
+import { formatStatusExpiry } from '../utils/status'
+import ContactAvatar from './ContactAvatar'
+
+function formatStatusAge(isoDate) {
+  if (!isoDate) return ''
+
+  const minutes = Math.max(
+    1,
+    Math.round((Date.now() - new Date(isoDate).getTime()) / 60000),
+  )
+
+  if (minutes < 60) return `Hace ${minutes} min`
+
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `Hace ${hours} h`
+
+  return formatChatListTime(isoDate)
+}
+
+export default function StatusSlider({ statuses, onOpen }) {
+  const [trackIndex, setTrackIndex] = useState(0)
+  const [noTransition, setNoTransition] = useState(false)
+  const count = statuses.length
+  const hasClone = count > 1
+  const slides = hasClone ? [...statuses, statuses[0]] : statuses
+  const activeIndex = count === 0 ? 0 : trackIndex % count
+
+  useEffect(() => {
+    if (count <= 1 || noTransition) return undefined
+
+    const timer = window.setTimeout(() => {
+      setTrackIndex((previous) =>
+        previous >= count ? 0 : previous + 1,
+      )
+    }, STATUS_SLIDER_INTERVAL_MS)
+
+    return () => window.clearTimeout(timer)
+  }, [count, noTransition, trackIndex])
+
+  function handleTransitionEnd(event) {
+    if (event.target !== event.currentTarget) return
+    if (event.propertyName !== 'transform') return
+    if (trackIndex !== count) return
+
+    setNoTransition(true)
+    setTrackIndex(0)
+
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => setNoTransition(false))
+    })
+  }
+
+  function selectSlide(index) {
+    setNoTransition(false)
+    setTrackIndex(index)
+  }
+
+  if (count === 0) return null
+
+  return (
+    <section
+      className="status-slider"
+      role="region"
+      aria-label="Estados de tus contactos"
+      aria-roledescription="carrusel"
+    >
+      <div className="status-slider__frame">
+        <div
+          className={`status-slider__track ${
+            noTransition ? 'is-no-transition' : ''
+          }`}
+          style={{ transform: `translate3d(-${trackIndex * 100}%, 0, 0)` }}
+          onTransitionEnd={handleTransitionEnd}
+        >
+          {slides.map((status, index) => {
+            const isClone = hasClone && index === count
+            const isActive = index === trackIndex
+
+            return (
+              <button
+                key={isClone ? `clone-${status.id}` : status.id}
+                type="button"
+                className={`status-slide ${
+                  status.image ? '' : 'status-slide--text'
+                } ${isActive ? 'is-active' : ''}`}
+                style={
+                  status.image
+                    ? undefined
+                    : { '--status-accent': status.accent ?? '#0b6fd1' }
+                }
+                onClick={() => onOpen(status)}
+                tabIndex={isActive && !isClone ? 0 : -1}
+                aria-label={`Ver estado de ${status.author}`}
+                aria-hidden={isClone || !isActive ? 'true' : undefined}
+              >
+                {status.image ? (
+                  <>
+                    <img
+                      className="status-slide__image"
+                      src={status.image}
+                      alt={status.imageAlt ?? `Estado de ${status.author}`}
+                      draggable="false"
+                    />
+                    <span className="status-slide__shade" aria-hidden="true" />
+                  </>
+                ) : (
+                  <>
+                    <span
+                      className="status-slide__texture"
+                      aria-hidden="true"
+                    />
+                    <span className="status-slide__emoji" aria-hidden="true">
+                      {status.emoji ?? '💬'}
+                    </span>
+                    <span className="status-slide__quote">
+                      <span className="status-slide__quote-text">
+                        {status.text}
+                      </span>
+                    </span>
+                  </>
+                )}
+
+                <span className="status-slider__badge">
+                  <Images size={12} aria-hidden="true" />
+                  Estados
+                </span>
+
+                <span className="status-slide__label">
+                  <ContactAvatar
+                    contact={status}
+                    size="sm"
+                    className="status-slide__avatar"
+                  />
+                  <span className="status-slide__meta">
+                    <strong>{status.author}</strong>
+                    <span>
+                      {formatStatusAge(status.createdAt)} ·{' '}
+                      {formatStatusExpiry(status)}
+                    </span>
+                  </span>
+                </span>
+
+                <span className="status-slide__cta" aria-hidden="true">
+                  <Eye size={14} />
+                  Ver
+                </span>
+              </button>
+            )
+          })}
+        </div>
+
+        {count > 1 && (
+          <div
+            className="status-slider__dots"
+            role="group"
+            aria-label="Elegir estado"
+          >
+            {statuses.map((status, index) => (
+              <button
+                key={status.id}
+                type="button"
+                className={`status-slider__dot ${
+                  index === activeIndex ? 'is-active' : ''
+                }`}
+                onClick={() => selectSlide(index)}
+                aria-label={`Ver estado ${index + 1} de ${count}: ${
+                  status.author
+                }`}
+                aria-current={index === activeIndex ? 'true' : undefined}
+              />
+            ))}
+          </div>
+        )}
+
+        {count > 1 && (
+          <span
+            key={`${trackIndex}-${count}`}
+            className="status-slider__progress"
+            style={{ animationDuration: `${STATUS_SLIDER_INTERVAL_MS}ms` }}
+            aria-hidden="true"
+          />
+        )}
+      </div>
+    </section>
+  )
+}

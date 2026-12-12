@@ -1,0 +1,72 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+const pkg = JSON.parse(
+  readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
+)
+
+// Identificador único de la build en ejecución. Se inyecta en el bundle y se
+// publica en version.json; comparando ambos valores la app sabe si el servidor
+// ya sirve una versión más reciente.
+const buildId =
+  process.env.FIUN_BUILD_ID?.trim() || `${pkg.version}-${Date.now().toString(36)}`
+
+function fiunVersionPlugin() {
+  let outDir = resolve(process.cwd(), 'dist')
+  let isBuild = false
+
+  const payload = () => ({
+    version: pkg.version,
+    buildId,
+    builtAt: new Date().toISOString(),
+  })
+
+  return {
+    name: 'fiun-version',
+    config() {
+      return {
+        define: {
+          __FIUN_VERSION__: JSON.stringify(pkg.version),
+          __FIUN_BUILD_ID__: JSON.stringify(buildId),
+        },
+      }
+    },
+    configResolved(config) {
+      isBuild = config.command === 'build'
+      outDir = resolve(config.root, config.build.outDir)
+    },
+    configureServer(server) {
+      // En desarrollo servimos el mismo version.json que genera la build.
+      server.middlewares.use((req, res, next) => {
+        const pathname = (req.url ?? '').split('?')[0]
+
+        if (pathname !== '/version.json') {
+          next()
+          return
+        }
+
+        res.setHeader('Content-Type', 'application/json; charset=utf-8')
+        res.setHeader('Cache-Control', 'no-store, max-age=0')
+        res.end(JSON.stringify(payload(), null, 2))
+      })
+    },
+    closeBundle() {
+      if (!isBuild) return
+
+      writeFileSync(
+        resolve(outDir, 'version.json'),
+        `${JSON.stringify(payload(), null, 2)}\n`,
+        'utf8',
+      )
+    },
+  }
+}
+
+// https://vite.dev/config/
+export default defineConfig({
+  // Rutas relativas para que los assets funcionen dentro del WebView de Android.
+  base: './',
+  plugins: [react(), fiunVersionPlugin()],
+})

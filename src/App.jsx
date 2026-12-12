@@ -1,0 +1,86 @@
+import { useEffect } from 'react'
+import AppHeader from './components/AppHeader'
+import MainDock from './components/MainDock'
+import SignatureBanner from './components/SignatureBanner'
+import Toast from './components/Toast'
+import UpdateNotice from './components/UpdateNotice'
+import { APP_CONFIG } from './config/appConfig'
+import { useApp } from './context/AppContext'
+import { UpdateProvider } from './context/UpdateContext'
+import ChatsPage from './pages/ChatsPage'
+import StatusPage from './pages/StatusPage'
+import StoresPage from './pages/StoresPage'
+import './App.css'
+import './styles/chats.css'
+import './styles/status-slider.css'
+import './styles/stores.css'
+import './styles/personalization.css'
+import './styles/contacts.css'
+
+function App() {
+  const {
+    activeConversationId,
+    activeTab,
+    dismissToast,
+    panel,
+    quickStatusId,
+    searchOpen,
+    selectedStoreId,
+    signature,
+    toast,
+  } = useApp()
+
+  const showSignature =
+    Boolean(signature?.text) &&
+    activeTab === 'chats' &&
+    !activeConversationId &&
+    !selectedStoreId &&
+    !panel &&
+    !searchOpen &&
+    !quickStatusId
+
+  const showDock =
+    !activeConversationId && !panel && !searchOpen && !quickStatusId
+
+  useEffect(() => {
+    document.title = APP_CONFIG.name
+  }, [])
+
+  return (
+    <UpdateProvider>
+      <div className="app-backdrop">
+        <div
+          className={`app-shell ${showSignature ? 'has-signature' : ''} ${
+            showDock ? 'has-dock' : ''
+          }`.trim()}
+        >
+          <AppHeader />
+
+          {showSignature && <SignatureBanner />}
+
+          <main className="app-main">
+            {activeTab === 'chats' ? (
+              <ChatsPage />
+            ) : activeTab === 'stores' ? (
+              <StoresPage />
+            ) : (
+              <StatusPage />
+            )}
+          </main>
+
+          {showDock && <MainDock />}
+
+          <Toast
+            key={toast?.id ?? 'toast-empty'}
+            toast={toast}
+            onDismiss={dismissToast}
+          />
+
+          <UpdateNotice />
+        </div>
+      </div>
+    </UpdateProvider>
+  )
+}
+
+export default App

@@ -1,0 +1,42 @@
+import { MessageCircle, Store } from 'lucide-react'
+import { useApp } from '../context/AppContext'
+
+const TABS = [
+  { id: 'chats', label: 'Chats', icon: MessageCircle },
+  { id: 'stores', label: 'Tiendas', icon: Store },
+]
+
+export default function BottomNav() {
+  const { activeTab, conversations, selectTab } = useApp()
+
+  return (
+    <nav className="bottom-nav" aria-label="Navegación principal">
+      <div className="bottom-nav__inner">
+        {TABS.map((tab) => {
+          const Icon = tab.icon
+          const isActive = activeTab === tab.id
+
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              className={`bottom-nav__btn ${isActive ? 'is-active' : ''}`}
+              onClick={() => selectTab(tab.id)}
+              aria-current={isActive ? 'page' : undefined}
+            >
+              <span className="bottom-nav__icon">
+                <Icon size={22} strokeWidth={isActive ? 2.4 : 2} aria-hidden="true" />
+                {tab.id === 'chats' && conversations.length > 0 && (
+                  <span className="bottom-nav__badge" aria-label={`${conversations.length} conversaciones`}>
+                    {conversations.length}
+                  </span>
+                )}
+              </span>
+              <span>{tab.label}</span>
+            </button>
+          )
+        })}
+      </div>
+    </nav>
+  )
+}
