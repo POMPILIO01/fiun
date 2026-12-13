@@ -43,11 +43,13 @@ Cuando llega un mensaje de texto se reproduce un bip corto en el dispositivo que
 
 ## Estados reales
 
-Los estados se guardan en la tabla `statuses` de Supabase (24 horas de duración, con RLS y Realtime). Se puede publicar **texto, foto o vídeo de hasta 1 minuto**; las fotos y los vídeos se suben al bucket público `statuses` y el tipo se guarda en `media_type` / `media_duration_ms`. La pestaña **Estados** muestra las publicaciones ordenadas de más reciente a más antigua en un carrusel de globos circulares estilo Windows Live Messenger: el globo que queda al frente se agranda, se puede deslizar o usar las flechas, y al tocarlo se abre la vista rápida. El carrusel de la pantalla principal solo aparece cuando otra persona publicó un estado activo; no se muestran estados de ejemplo fuera del modo de desarrollo.
+Los estados se guardan en la tabla `statuses` de Supabase (24 horas de duración, con RLS y Realtime). Se puede publicar **texto, foto o vídeo de hasta 1 minuto**; las fotos y los vídeos se suben al bucket público `statuses` y el tipo se guarda en `media_type` / `media_duration_ms`. Las fotos se reducen antes de subirlas y los envíos se reintentan ante cortes de red. La pestaña **Estados** muestra arriba, a todo el ancho, los estados propios con su contador de vistas (`status_views`) y debajo un carrusel de globos circulares estilo Windows Live Messenger con los estados de los demás: el globo que queda al frente se agranda, se puede deslizar o usar las flechas, y al tocarlo se abre la vista rápida. El carrusel de la pantalla principal solo aparece cuando otra persona publicó un estado activo; no se muestran estados de ejemplo fuera del modo de desarrollo. Las horas de toda la app se muestran en formato de 12 horas.
+
+Dentro del visor de estados se puede reaccionar con **Me gusta** o **Me divierte** (`status_reactions`), escribir comentarios sin salir del estado (`status_comments`) y, si el estado es propio, consultar quién lo vio (`get_status_viewers`) o eliminarlo antes de que terminen las 24 horas. El temporizador y los vídeos se pausan mientras hay un panel abierto.
 
 ## Perfil
 
-La tabla `profiles` guarda `avatar_url` y `banner_url`. En **Configuración → Cuenta** se puede subir o cambiar el banner y la foto; ambos quedan en el borrador y se aplican con **Guardar cambios**.
+La tabla `profiles` guarda `avatar_url` y `banner_url`. En **Configuración → Cuenta** se puede subir o cambiar el banner y la foto; ambos quedan en el borrador y se aplican con **Guardar cambios**. Dentro de un chat, tocar el banner o la foto de perfil abre la imagen ampliada a pantalla completa.
 
 ## Verificación de correo
 

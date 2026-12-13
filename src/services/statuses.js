@@ -14,12 +14,77 @@ const STATUS_COLUMNS = `
   media_duration_ms,
   background,
   bg_color,
+  views,
   created_at,
   expires_at,
   author:profiles!statuses_profile_id_fkey(
     id, username, full_name, avatar_url
   )
 `
+
+const STATUS_COMMENT_COLUMNS = `
+  id,
+  status_id,
+  author_id,
+  body,
+  created_at,
+  author:profiles!status_comments_author_id_fkey(
+    id, username, full_name, avatar_url
+  )
+`
+
+const STATUS_MEDIA_MAX_BYTES = 50 * 1024 * 1024
+const STATUS_MEDIA_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
+  'video/quicktime',
+])
+
+function wait(ms) {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms)
+  })
+}
+
+function isNetworkError(error) {
+  const message = String(error?.message ?? '').toLowerCase()
+
+  return (
+    message.includes('failed to fetch') ||
+    message.includes('fetch failed') ||
+    message.includes('load failed') ||
+    message.includes('networkerror') ||
+    message.includes('network request failed') ||
+    message.includes('timed out')
+  )
+}
+
+function inferMimeType(file) {
+  const type = String(file?.type ?? '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim()
+
+  if (type) return type
+
+  const extension = getExtension(file)
+
+  if (extension === 'png') return 'image/png'
+  if (extension === 'webp') return 'image/webp'
+  if (extension === 'gif') return 'image/gif'
+  if (extension === 'webm') return 'video/webm'
+  if (extension === 'mov') return 'video/quicktime'
+  if (extension === 'mp4') return 'video/mp4'
+  if (extension === 'ogg' || extension === 'ogv') return 'video/ogg'
+
+  return ''
+}
 
 export function mapStatusRow(row) {
   if (!row?.id || !row.profile_id) return null
@@ -50,6 +115,7 @@ export function mapStatusRow(row) {
     videoDurationMs: row.media_duration_ms ?? null,
     imageAlt: `Estado de ${name}`,
     text: row.body ?? '',
+    views: Math.max(0, Number(row.views) || 0),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
   }
@@ -92,21 +158,225 @@ export async function uploadStatusMedia(userId, file) {
   if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
   if (!file) return ''
 
-  const extension = getExtension(file)
-  const path = `${userId}/${Date.now()}-${Math.random()
-    .toString(36)
-    .slice(2, 8)}.${extension}`
+  const mimeType = inferMimeType(file)
 
-  const { error } = await supabase.storage.from('statuses').upload(path, file, {
-    contentType: file.type || 'application/octet-stream',
-    cacheControl: '3600',
-    upsert: false,
+  if (!STATUS_MEDIA_MIME_TYPES.has(mimeType)) {
+    throw new Error(
+      'Este formato de archivo no es compatible. Usa una foto JPG, PNG, WEBP o GIF, o un vídeo MP4, WEBM o MOV.',
+    )
+  }
+
+  if (file.size > STATUS_MEDIA_MAX_BYTES) {
+    throw new Error(
+      'El archivo supera los 50 MB. Elige una foto o un vídeo más ligero.',
+    )
+  }
+
+  const extension = getExtension(file)
+  let lastError = null
+
+  // Un corte momentáneo de red no debería perder el estado: reintentamos con
+  // una ruta nueva (los envíos fallidos no dejan objetos a medias).
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await wait(600 * attempt)
+
+    const path = `${userId}/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}.${extension}`
+
+    const { error } = await supabase.storage
+      .from('statuses')
+      .upload(path, file, {
+        contentType: mimeType,
+        cacheControl: '3600',
+        upsert: false,
+      })
+
+    if (!error) {
+      const { data } = supabase.storage.from('statuses').getPublicUrl(path)
+      return data.publicUrl
+    }
+
+    lastError = error
+
+    if (!isNetworkError(error)) break
+  }
+
+  if (isNetworkError(lastError)) {
+    throw new Error(
+      'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.',
+    )
+  }
+
+  throw lastError ?? new Error('No se pudo subir el archivo del estado.')
+}
+
+/** Registra que el usuario actual vio un estado y devuelve el total de vistas. */
+export async function registerStatusView(statusId) {
+  if (!supabase || !statusId) return null
+
+  const { data, error } = await supabase.rpc('register_status_view', {
+    p_status_id: statusId,
   })
 
   if (error) throw error
 
-  const { data } = supabase.storage.from('statuses').getPublicUrl(path)
-  return data.publicUrl
+  return Math.max(0, Number(data) || 0)
+}
+
+const STATUS_REACTIONS = new Set(['like', 'funny'])
+
+/** Devuelve los contadores de reacciones y la reacción del usuario actual. */
+export async function fetchStatusReactions(statusId, userId) {
+  if (!supabase || !statusId) {
+    return { like: 0, funny: 0, mine: null }
+  }
+
+  const { data, error } = await supabase
+    .from('status_reactions')
+    .select('reaction, reactor_id')
+    .eq('status_id', statusId)
+
+  if (error) throw error
+
+  const counts = { like: 0, funny: 0, mine: null }
+
+  for (const row of data ?? []) {
+    if (!STATUS_REACTIONS.has(row.reaction)) continue
+
+    counts[row.reaction] += 1
+    if (userId && row.reactor_id === userId) counts.mine = row.reaction
+  }
+
+  return counts
+}
+
+/** Guarda (o quita, con `reaction = null`) la reacción del usuario. */
+export async function saveStatusReaction(statusId, userId, reaction) {
+  if (!supabase || !statusId || !userId) {
+    throw new Error('Necesitas iniciar sesión.')
+  }
+
+  if (reaction === null) {
+    const { error } = await supabase
+      .from('status_reactions')
+      .delete()
+      .eq('status_id', statusId)
+      .eq('reactor_id', userId)
+
+    if (error) throw error
+    return
+  }
+
+  if (!STATUS_REACTIONS.has(reaction)) {
+    throw new Error('Reacción no válida.')
+  }
+
+  const { error } = await supabase.from('status_reactions').upsert(
+    {
+      status_id: statusId,
+      reactor_id: userId,
+      reaction,
+    },
+    { onConflict: 'status_id,reactor_id' },
+  )
+
+  if (error) throw error
+}
+
+function mapStatusCommentRow(row) {
+  if (!row?.id) return null
+
+  const author = row.author ?? null
+  const name =
+    author?.full_name?.trim() || author?.username || 'Usuario de Fiun'
+
+  return {
+    id: row.id,
+    statusId: row.status_id,
+    authorId: row.author_id,
+    author: name,
+    photo: author?.avatar_url ?? '',
+    body: row.body ?? '',
+    createdAt: row.created_at,
+  }
+}
+
+/** Comentarios publicados dentro de un estado, del más antiguo al más nuevo. */
+export async function fetchStatusComments(statusId) {
+  if (!supabase || !statusId) return []
+
+  const { data, error } = await supabase
+    .from('status_comments')
+    .select(STATUS_COMMENT_COLUMNS)
+    .eq('status_id', statusId)
+    .order('created_at', { ascending: true })
+    .limit(120)
+
+  if (error) throw error
+
+  return (data ?? []).map(mapStatusCommentRow).filter(Boolean)
+}
+
+/** Publica un comentario dentro de un estado. */
+export async function createStatusComment(statusId, userId, rawBody) {
+  if (!supabase || !statusId || !userId) {
+    throw new Error('Necesitas iniciar sesión.')
+  }
+
+  const body = String(rawBody ?? '').trim()
+
+  if (!body) throw new Error('Escribe un comentario antes de enviarlo.')
+  if (body.length > 280) {
+    throw new Error('El comentario no puede superar los 280 caracteres.')
+  }
+
+  const { data, error } = await supabase
+    .from('status_comments')
+    .insert({
+      status_id: statusId,
+      author_id: userId,
+      body,
+    })
+    .select(STATUS_COMMENT_COLUMNS)
+    .single()
+
+  if (error) throw error
+
+  return mapStatusCommentRow(data)
+}
+
+/** Lista las personas que vieron un estado propio (solo el autor puede verla). */
+export async function fetchStatusViewers(statusId) {
+  if (!supabase || !statusId) return []
+
+  const { data, error } = await supabase.rpc('get_status_viewers', {
+    p_status_id: statusId,
+  })
+
+  if (error) throw error
+
+  return (data ?? []).map((row) => ({
+    id: row.viewer_id,
+    name: row.full_name?.trim() || row.username || 'Usuario de Fiun',
+    username: row.username ?? '',
+    photo: row.avatar_url ?? '',
+    viewedAt: row.viewed_at,
+  }))
+}
+
+/** Elimina un estado propio antes de que termine su tiempo de vida. */
+export async function deleteStatusRow(statusId) {
+  if (!supabase || !statusId) {
+    throw new Error('Necesitas iniciar sesión.')
+  }
+
+  const { error } = await supabase
+    .from('statuses')
+    .delete()
+    .eq('id', statusId)
+
+  if (error) throw error
 }
 
 /** Publica un estado de texto, foto o vídeo durante 24 horas. */

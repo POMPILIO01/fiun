@@ -1,0 +1,245 @@
+import { useMemo } from 'react'
+import {
+  ChevronRight,
+  Eye,
+  Image as ImageIcon,
+  Play,
+  Plus,
+  Type,
+} from 'lucide-react'
+import { getStatusBackground } from '../config/statusPalettes'
+import { formatChatListTime } from '../utils/format'
+import {
+  formatStatusExpiry,
+  getStatusTextFontSize,
+} from '../utils/status'
+import ContactAvatar from './ContactAvatar'
+
+function statusKind(status) {
+  if (status?.video || status?.mediaType === 'video') {
+    return { icon: Play, label: 'Vídeo' }
+  }
+
+  if (status?.image || status?.mediaType === 'image') {
+    return { icon: ImageIcon, label: 'Foto' }
+  }
+
+  return { icon: Type, label: 'Texto' }
+}
+
+function sortNewestFirst(statuses) {
+  return [...statuses].sort(
+    (first, second) =>
+      new Date(second.createdAt).getTime() -
+      new Date(first.createdAt).getTime(),
+  )
+}
+
+/**
+ * Bloque superior de la pantalla Estados. Ocupa todo el ancho disponible y
+ * muestra lo que la propia persona publicó, con el contador de vistas de cada
+ * estado. Debajo queda el carrusel de estados de los demás.
+ */
+export default function StatusOwnSpotlight({
+  statuses = [],
+  currentUser,
+  onOpen,
+  onCreate,
+}) {
+  const ordered = useMemo(() => sortNewestFirst(statuses), [statuses])
+  const latest = ordered[0] ?? null
+  const views = Math.max(0, Number(latest?.views) || 0)
+  const ownContact = {
+    name: currentUser?.nombre ?? 'Tú',
+    photo: currentUser?.photo ?? '',
+    emoji: '🙂',
+    accent: '#1379d8',
+  }
+
+  if (!latest) {
+    return (
+      <section
+        className="status-own status-own--empty"
+        aria-label="Comparte tu estado"
+      >
+        <button
+          type="button"
+          className="status-own__empty"
+          onClick={onCreate}
+        >
+          <span className="status-own__empty-avatar">
+            <ContactAvatar contact={ownContact} size="lg" />
+            <span className="status-own__empty-plus" aria-hidden="true">
+              <Plus size={15} strokeWidth={3} />
+            </span>
+          </span>
+
+          <span className="status-own__empty-copy">
+            <strong>Comparte lo que estás pensando</strong>
+            <span>
+              Publica una foto, un vídeo o un texto. Se verá aquí durante 24
+              horas.
+            </span>
+          </span>
+
+          <span className="status-own__empty-cta">
+            Crear estado
+            <ChevronRight size={16} aria-hidden="true" />
+          </span>
+        </button>
+      </section>
+    )
+  }
+
+  const latestKind = statusKind(latest)
+  const LatestKindIcon = latestKind.icon
+  const latestBackground = getStatusBackground(latest)
+
+  return (
+    <section
+      className="status-own"
+      aria-label="Tus estados publicados"
+    >
+      <button
+        type="button"
+        className="status-own__hero"
+        style={{ background: latestBackground }}
+        onClick={() => onOpen(latest)}
+        aria-label={`Ver tu estado, ${views} ${
+          views === 1 ? 'vista' : 'vistas'
+        }`}
+      >
+        {latest.image && (
+          <img
+            className="status-own__media"
+            src={latest.image}
+            alt=""
+            aria-hidden="true"
+            draggable="false"
+          />
+        )}
+
+        {latest.video && (
+          <video
+            className="status-own__media"
+            src={latest.video}
+            muted
+            playsInline
+            preload="metadata"
+            aria-hidden="true"
+          />
+        )}
+
+        <span className="status-own__veil" aria-hidden="true" />
+        <span className="status-own__gloss" aria-hidden="true" />
+
+        <span className="status-own__top">
+          <span className="status-own__avatar">
+            <ContactAvatar contact={ownContact} size="md" />
+          </span>
+
+          <span className="status-own__who">
+            <strong>Tú</strong>
+            <span>
+              {formatChatListTime(latest.createdAt)} ·{' '}
+              {formatStatusExpiry(latest)}
+            </span>
+          </span>
+
+          <span
+            className="status-own__views"
+            title={`${views} ${views === 1 ? 'vista' : 'vistas'}`}
+          >
+            <Eye size={14} aria-hidden="true" />
+            <strong>{views}</strong>
+            <span>{views === 1 ? 'vista' : 'vistas'}</span>
+          </span>
+        </span>
+
+        <span className="status-own__content">
+          {latest.text ? (
+            <span
+              className="status-own__text"
+              style={{ fontSize: getStatusTextFontSize(latest.text) }}
+            >
+              {latest.text}
+            </span>
+          ) : (
+            <span className="status-own__kind-pill">
+              <LatestKindIcon size={15} aria-hidden="true" />
+              {latestKind.label}
+            </span>
+          )}
+        </span>
+
+        <span className="status-own__bottom">
+          <span className="status-own__counter">
+            {ordered.length}{' '}
+            {ordered.length === 1
+              ? 'estado publicado'
+              : 'estados publicados'}
+          </span>
+
+          <span className="status-own__open">
+            Ver mi estado
+            <ChevronRight size={15} aria-hidden="true" />
+          </span>
+        </span>
+      </button>
+
+      {ordered.length > 1 && (
+        <div className="status-own__rail" aria-label="Todos tus estados">
+          {ordered.map((status) => {
+            const kind = statusKind(status)
+            const KindIcon = kind.icon
+            const statusViews = Math.max(0, Number(status.views) || 0)
+
+            return (
+              <button
+                key={status.id}
+                type="button"
+                className="status-own__chip"
+                style={{
+                  '--chip-accent': status.accent ?? '#0b6fd1',
+                  '--chip-bg': getStatusBackground(status),
+                }}
+                onClick={() => onOpen(status)}
+                aria-label={`Ver tu estado de ${kind.label.toLowerCase()}, ${statusViews} ${
+                  statusViews === 1 ? 'vista' : 'vistas'
+                }`}
+              >
+                <span className="status-own__chip-preview">
+                  {status.image && (
+                    <img src={status.image} alt="" draggable="false" />
+                  )}
+                  {status.video && (
+                    <video
+                      src={status.video}
+                      muted
+                      playsInline
+                      preload="metadata"
+                    />
+                  )}
+                  {!status.image && !status.video && (
+                    <KindIcon size={18} aria-hidden="true" />
+                  )}
+                  <span className="status-own__chip-type">
+                    <KindIcon size={10} aria-hidden="true" />
+                  </span>
+                </span>
+
+                <span className="status-own__chip-views">
+                  <Eye size={11} aria-hidden="true" />
+                  {statusViews}
+                </span>
+                <span className="status-own__chip-time">
+                  {formatChatListTime(status.createdAt)}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}

@@ -3,8 +3,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Eye,
   Hourglass,
+  Laugh,
+  Loader2,
   MessageCircle,
+  Send,
+  ThumbsUp,
+  Trash2,
+  Users,
   X,
 } from 'lucide-react'
 import { getStatusBackground } from '../config/statusPalettes'
@@ -21,6 +28,20 @@ import UserAvatar from './UserAvatar'
 const TEXT_STATUS_MS = 6200
 const IMAGE_STATUS_MS = 7600
 const VIDEO_FALLBACK_MS = 60000
+const EMPTY_REACTIONS = { like: 0, funny: 0, mine: null }
+
+function getCommentEmoji(name) {
+  return String(name ?? '').trim().charAt(0).toUpperCase() || '💬'
+}
+
+function commentContact(comment) {
+  return {
+    name: comment.author,
+    photo: comment.photo,
+    emoji: getCommentEmoji(comment.author),
+    accent: '#0b6fd1',
+  }
+}
 
 export default function StatusQuickView({
   status,
@@ -28,7 +49,16 @@ export default function StatusQuickView({
   onClose,
   onOpenChat,
 }) {
-  const { currentUser } = useApp()
+  const {
+    addStatusComment,
+    currentUser,
+    deleteStatus,
+    getStatusComments,
+    getStatusReactions,
+    getStatusViewers,
+    markStatusViewed,
+    reactToStatus,
+  } = useApp()
   const viewerList = useMemo(() => {
     const source = Array.isArray(statuses)
       ? statuses.filter((item) => Boolean(item?.id))
@@ -51,9 +81,22 @@ export default function StatusQuickView({
     viewerList.findIndex((item) => item.id === status.id),
   )
   const [index, setIndex] = useState(initialIndex)
+  const [reactions, setReactions] = useState(EMPTY_REACTIONS)
+  const [comments, setComments] = useState([])
+  const [commentDraft, setCommentDraft] = useState('')
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [postingComment, setPostingComment] = useState(false)
+  const [viewersOpen, setViewersOpen] = useState(false)
+  const [viewers, setViewers] = useState([])
+  const [viewersLoading, setViewersLoading] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [reactionBusy, setReactionBusy] = useState(false)
   const closeButtonRef = useRef(null)
   const surfaceRef = useRef(null)
   const touchRef = useRef(null)
+  const commentsListRef = useRef(null)
+  const wasPlayingRef = useRef(false)
 
   const activeIndex = Math.min(index, viewerList.length - 1)
   const activeStatus = viewerList[activeIndex] ?? status
@@ -61,6 +104,8 @@ export default function StatusQuickView({
   const isVideo = Boolean(activeStatus.video)
   const isImage = Boolean(activeStatus.image)
   const isTextOnly = !isVideo && !isImage
+  const views = Math.max(0, Number(activeStatus.views) || 0)
+  const interactionPaused = commentsOpen || viewersOpen || deleteOpen
 
   const duration = useMemo(() => {
     if (isVideo) {
@@ -78,31 +123,122 @@ export default function StatusQuickView({
     closeButtonRef.current?.focus()
   }, [])
 
+  // Cuenta la vista del estado que se está mostrando (solo para otras cuentas).
+  useEffect(() => {
+    if (activeStatus?.id) markStatusViewed(activeStatus.id)
+  }, [activeStatus?.id, markStatusViewed])
+
+  // Carga las interacciones del estado que se está mostrando.
+  useEffect(() => {
+    let active = true
+
+    if (!activeStatus?.id) return undefined
+
+    getStatusReactions(activeStatus.id).then((next) => {
+      if (active) setReactions(next ?? EMPTY_REACTIONS)
+    })
+    getStatusComments(activeStatus.id).then((next) => {
+      if (active) setComments(Array.isArray(next) ? next : [])
+    })
+
+    return () => {
+      active = false
+    }
+  }, [
+    activeStatus?.id,
+    getStatusComments,
+    getStatusReactions,
+  ])
+
+  useEffect(() => {
+    if (!commentsOpen) return
+    const list = commentsListRef.current
+    if (!list) return
+
+    const frame = window.requestAnimationFrame(() => {
+      list.scrollTop = list.scrollHeight
+    })
+
+    return () => window.cancelAnimationFrame(frame)
+  }, [comments.length, commentsOpen])
+
+  const resetInteractions = useCallback(() => {
+    setCommentsOpen(false)
+    setViewersOpen(false)
+    setDeleteOpen(false)
+    setCommentDraft('')
+    setReactions(EMPTY_REACTIONS)
+    setComments([])
+  }, [])
+
   const goNext = useCallback(() => {
+    resetInteractions()
+
     if (activeIndex < viewerList.length - 1) {
       setIndex(activeIndex + 1)
       return
     }
 
     onClose()
-  }, [activeIndex, onClose, viewerList.length])
+  }, [activeIndex, onClose, resetInteractions, viewerList.length])
 
   const goPrev = useCallback(() => {
-    if (activeIndex > 0) setIndex(activeIndex - 1)
-  }, [activeIndex])
+    if (activeIndex <= 0) return
+
+    resetInteractions()
+    setIndex(activeIndex - 1)
+  }, [activeIndex, resetInteractions])
 
   useEffect(() => {
+    if (interactionPaused) return undefined
+
     const timer = window.setTimeout(goNext, duration)
 
     return () => window.clearTimeout(timer)
-  }, [duration, goNext])
+  }, [duration, goNext, interactionPaused])
+
+  // Al abrir comentarios o la lista de vistas, el vídeo se pausa para que no
+  // avance el estado mientras la persona escribe. Se reanuda solo si estaba
+  // reproduciéndose antes de abrir el panel.
+  useEffect(() => {
+    const video = surfaceRef.current?.querySelector('video')
+    if (!video) return
+
+    if (interactionPaused) {
+      wasPlayingRef.current = !video.paused && !video.ended
+      video.pause()
+      return
+    }
+
+    if (wasPlayingRef.current) {
+      wasPlayingRef.current = false
+      video.play?.().catch(() => {})
+    }
+  }, [interactionPaused])
 
   useEffect(() => {
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
+        if (deleteOpen) {
+          setDeleteOpen(false)
+          return
+        }
+
+        if (viewersOpen) {
+          setViewersOpen(false)
+          return
+        }
+
+        if (commentsOpen) {
+          setCommentsOpen(false)
+          return
+        }
+
         onClose()
         return
       }
+
+      if (interactionPaused) return
 
       if (event.key === 'ArrowRight') {
         event.preventDefault()
@@ -117,10 +253,25 @@ export default function StatusQuickView({
 
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [goNext, goPrev, onClose])
+  }, [
+    commentsOpen,
+    deleteOpen,
+    goNext,
+    goPrev,
+    interactionPaused,
+    onClose,
+    viewersOpen,
+  ])
 
   function handleSurfaceClick(event) {
-    if (event.target.closest?.('button, a, input, textarea, video')) return
+    if (interactionPaused) return
+    if (
+      event.target.closest?.(
+        'button, a, input, textarea, video, .status-viewer__sheet',
+      )
+    ) {
+      return
+    }
 
     const rect = surfaceRef.current?.getBoundingClientRect()
     if (!rect) return
@@ -154,7 +305,65 @@ export default function StatusQuickView({
     })
   }
 
+  async function handleOpenViewers() {
+    setViewersOpen(true)
+    setCommentsOpen(false)
+    setViewersLoading(true)
+
+    const list = await getStatusViewers(activeStatus.id)
+    setViewers(Array.isArray(list) ? list : [])
+    setViewersLoading(false)
+  }
+
+  function handleOpenComments() {
+    setCommentsOpen(true)
+    setViewersOpen(false)
+
+    getStatusComments(activeStatus.id).then((next) => {
+      setComments(Array.isArray(next) ? next : [])
+    })
+  }
+
+  async function handleReaction(reaction) {
+    if (isOwn || reactionBusy) return
+
+    setReactionBusy(true)
+    const next = await reactToStatus(activeStatus.id, reaction)
+    if (next) setReactions(next)
+    setReactionBusy(false)
+  }
+
+  async function handleCommentSubmit(event) {
+    event.preventDefault()
+
+    const body = commentDraft.trim()
+    if (!body || postingComment) return
+
+    setPostingComment(true)
+    const comment = await addStatusComment(activeStatus.id, body)
+    if (comment) {
+      setComments((previous) => [...previous, comment])
+      setCommentDraft('')
+    }
+    setPostingComment(false)
+  }
+
+  async function handleDeleteStatus() {
+    if (deleting) return
+
+    setDeleting(true)
+    const removed = await deleteStatus(activeStatus.id)
+    setDeleting(false)
+
+    if (removed) {
+      setDeleteOpen(false)
+      onClose()
+    }
+  }
+
   function handleTouchStart(event) {
+    if (interactionPaused) return
+
     const touch = event.touches[0]
     if (!touch) return
 
@@ -166,6 +375,8 @@ export default function StatusQuickView({
   }
 
   function handleTouchEnd(event) {
+    if (interactionPaused) return
+
     const start = touchRef.current
     touchRef.current = null
 
@@ -193,7 +404,7 @@ export default function StatusQuickView({
     <div
       className={`status-viewer ${isTextOnly ? 'is-text' : 'is-media'} ${
         isVideo ? 'is-video' : ''
-      }`.trim()}
+      } ${interactionPaused ? 'is-paused' : ''}`.trim()}
       role="dialog"
       aria-modal="true"
       aria-label={`Estado de ${activeStatus.author}`}
@@ -272,6 +483,24 @@ export default function StatusQuickView({
               </span>
               <Hourglass size={11} aria-hidden="true" />
               {formatStatusExpiry(activeStatus)}
+              {isOwn && (
+                <>
+                  <span className="status-viewer__dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    className="status-viewer__views-link"
+                    onClick={handleOpenViewers}
+                    aria-label={`Ver quién vio tu estado, ${views} ${
+                      views === 1 ? 'vista' : 'vistas'
+                    }`}
+                  >
+                    <Eye size={11} aria-hidden="true" />
+                    {views} {views === 1 ? 'vista' : 'vistas'}
+                  </button>
+                </>
+              )}
               {viewerList.length > 1 && (
                 <>
                   <span className="status-viewer__dot" aria-hidden="true">
@@ -333,7 +562,9 @@ export default function StatusQuickView({
                     video.volume = 1
                     video.play?.().catch(() => {})
                   }}
-                  onEnded={goNext}
+                  onEnded={() => {
+                    if (!interactionPaused) goNext()
+                  }}
                 />
               ) : (
                 <img
@@ -378,31 +609,347 @@ export default function StatusQuickView({
       )}
 
       <footer className="status-viewer__bottom">
-        {!isOwn && activeStatus.storeId ? (
+        <div className="status-viewer__actions">
           <button
             type="button"
-            className="status-viewer__chat"
-            onClick={openChatWithAuthor}
+            className={`status-viewer__reaction ${
+              reactions.mine === 'like' ? 'is-active' : ''
+            }`.trim()}
+            onClick={() => handleReaction('like')}
+            disabled={isOwn || reactionBusy}
+            aria-pressed={reactions.mine === 'like'}
+            aria-label={`Me gusta, ${reactions.like} ${
+              reactions.like === 1 ? 'reacción' : 'reacciones'
+            }`}
           >
-            <MessageCircle size={18} aria-hidden="true" />
-            <span>Abrir chat</span>
-            <span className="status-viewer__chat-hint">
-              Responde a {activeStatus.author}
-            </span>
+            <ThumbsUp
+              size={17}
+              fill={reactions.mine === 'like' ? 'currentColor' : 'none'}
+              aria-hidden="true"
+            />
+            <span>Me gusta</span>
+            <em>{reactions.like}</em>
           </button>
-        ) : (
-          <span className="status-viewer__own-note">
-            <Clock3 size={14} aria-hidden="true" />
-            {isOwn
-              ? `Tu estado · ${formatStatusExpiry(activeStatus)}`
-              : `Estado de ${activeStatus.author}`}
-          </span>
-        )}
+
+          <button
+            type="button"
+            className={`status-viewer__reaction ${
+              reactions.mine === 'funny' ? 'is-active' : ''
+            }`.trim()}
+            onClick={() => handleReaction('funny')}
+            disabled={isOwn || reactionBusy}
+            aria-pressed={reactions.mine === 'funny'}
+            aria-label={`Me divierte, ${reactions.funny} ${
+              reactions.funny === 1 ? 'reacción' : 'reacciones'
+            }`}
+          >
+            <Laugh
+              size={17}
+              fill={reactions.mine === 'funny' ? 'currentColor' : 'none'}
+              aria-hidden="true"
+            />
+            <span>Me divierte</span>
+            <em>{reactions.funny}</em>
+          </button>
+
+          <button
+            type="button"
+            className={`status-viewer__reaction status-viewer__reaction--comments ${
+              commentsOpen ? 'is-active' : ''
+            }`.trim()}
+            onClick={handleOpenComments}
+            aria-label={`Ver y escribir comentarios, ${comments.length} ${
+              comments.length === 1 ? 'comentario' : 'comentarios'
+            }`}
+          >
+            <MessageCircle size={17} aria-hidden="true" />
+            <span>Comentarios</span>
+            <em>{comments.length}</em>
+          </button>
+
+          {isOwn && (
+            <button
+              type="button"
+              className="status-viewer__reaction status-viewer__reaction--viewers"
+              onClick={handleOpenViewers}
+              aria-label={`Ver quién vio tu estado, ${views} ${
+                views === 1 ? 'vista' : 'vistas'
+              }`}
+            >
+              <Users size={17} aria-hidden="true" />
+              <span>Vistas</span>
+              <em>{views}</em>
+            </button>
+          )}
+        </div>
+
+        <div className="status-viewer__secondary">
+          {isOwn ? (
+            <>
+              <span className="status-viewer__own-note">
+                <Clock3 size={14} aria-hidden="true" />
+                Tu estado · {formatStatusExpiry(activeStatus)}
+              </span>
+
+              <button
+                type="button"
+                className="status-viewer__delete"
+                onClick={() => setDeleteOpen(true)}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+                Eliminar estado
+              </button>
+            </>
+          ) : activeStatus.storeId ? (
+            <button
+              type="button"
+              className="status-viewer__chat"
+              onClick={openChatWithAuthor}
+            >
+              <MessageCircle size={18} aria-hidden="true" />
+              <span>Abrir chat</span>
+              <span className="status-viewer__chat-hint">
+                Responde a {activeStatus.author}
+              </span>
+            </button>
+          ) : (
+            <span className="status-viewer__own-note">
+              Estado de {activeStatus.author}
+            </span>
+          )}
+        </div>
 
         <span className="status-viewer__gesture-hint">
           Toca para avanzar · Desliza hacia abajo para cerrar
         </span>
       </footer>
+
+      {commentsOpen && (
+        <div
+          className="status-viewer__sheet-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setCommentsOpen(false)
+          }}
+        >
+          <section
+            className="status-viewer__sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Comentarios del estado de ${activeStatus.author}`}
+          >
+            <header className="status-viewer__sheet-head">
+              <div>
+                <h3>Comentarios</h3>
+                <p>
+                  {comments.length === 0
+                    ? `Sé la primera persona en comentar a ${activeStatus.author}`
+                    : `${comments.length} ${
+                        comments.length === 1 ? 'comentario' : 'comentarios'
+                      } en este estado`}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="status-viewer__sheet-close"
+                onClick={() => setCommentsOpen(false)}
+                aria-label="Cerrar comentarios"
+              >
+                <X size={20} aria-hidden="true" />
+              </button>
+            </header>
+
+            <div className="status-viewer__sheet-body" ref={commentsListRef}>
+              {comments.length === 0 ? (
+                <div className="status-viewer__sheet-empty">
+                  <MessageCircle size={26} aria-hidden="true" />
+                  <strong>Aún no hay comentarios</strong>
+                  <span>Escribe el primero aquí abajo.</span>
+                </div>
+              ) : (
+                <div className="status-viewer__comment-list">
+                  {comments.map((comment) => (
+                    <article className="status-comment" key={comment.id}>
+                      <ContactAvatar
+                        contact={commentContact(comment)}
+                        size="sm"
+                      />
+                      <div className="status-comment__body">
+                        <header>
+                          <strong>{comment.author}</strong>
+                          <time dateTime={comment.createdAt}>
+                            {formatChatListTime(comment.createdAt)}
+                          </time>
+                        </header>
+                        <p>{comment.body}</p>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <form
+              className="status-viewer__comment-form"
+              onSubmit={handleCommentSubmit}
+            >
+              <label className="sr-only" htmlFor="status-comment-input">
+                Comentar el estado de {activeStatus.author}
+              </label>
+              <input
+                id="status-comment-input"
+                type="text"
+                value={commentDraft}
+                onChange={(event) => setCommentDraft(event.target.value)}
+                placeholder={`Comenta el estado de ${activeStatus.author}…`}
+                maxLength={280}
+                autoComplete="off"
+                enterKeyHint="send"
+              />
+              <button
+                type="submit"
+                className="status-viewer__comment-send"
+                disabled={!commentDraft.trim() || postingComment}
+                aria-label="Enviar comentario"
+              >
+                {postingComment ? (
+                  <Loader2
+                    size={18}
+                    className="status-viewer__spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Send size={18} aria-hidden="true" />
+                )}
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {viewersOpen && (
+        <div
+          className="status-viewer__sheet-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setViewersOpen(false)
+          }}
+        >
+          <section
+            className="status-viewer__sheet status-viewer__sheet--viewers"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Personas que vieron tu estado"
+          >
+            <header className="status-viewer__sheet-head">
+              <div>
+                <h3>Vistas del estado</h3>
+                <p>
+                  {views} {views === 1 ? 'persona la vio' : 'personas la vieron'}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="status-viewer__sheet-close"
+                onClick={() => setViewersOpen(false)}
+                aria-label="Cerrar la lista de vistas"
+              >
+                <X size={20} aria-hidden="true" />
+              </button>
+            </header>
+
+            <div className="status-viewer__sheet-body">
+              {viewersLoading ? (
+                <div className="status-viewer__sheet-empty">
+                  <Loader2
+                    size={24}
+                    className="status-viewer__spin"
+                    aria-hidden="true"
+                  />
+                  <span>Cargando vistas…</span>
+                </div>
+              ) : viewers.length === 0 ? (
+                <div className="status-viewer__sheet-empty">
+                  <Eye size={26} aria-hidden="true" />
+                  <strong>Todavía nadie la ha visto</strong>
+                  <span>Las vistas aparecerán aquí con nombre y foto.</span>
+                </div>
+              ) : (
+                <ul className="status-viewer__viewer-list">
+                  {viewers.map((viewer) => (
+                    <li className="status-viewer__viewer" key={viewer.id}>
+                      <ContactAvatar
+                        contact={{
+                          name: viewer.name,
+                          photo: viewer.photo,
+                          emoji: getCommentEmoji(viewer.name),
+                        }}
+                        size="sm"
+                      />
+                      <span>
+                        <strong>{viewer.name}</strong>
+                        {viewer.username && <small>@{viewer.username}</small>}
+                      </span>
+                      <time dateTime={viewer.viewedAt}>
+                        {formatChatListTime(viewer.viewedAt)}
+                      </time>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {deleteOpen && (
+        <div
+          className="status-viewer__confirm-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setDeleteOpen(false)
+          }}
+        >
+          <section
+            className="status-viewer__confirm"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="status-delete-title"
+          >
+            <span className="status-viewer__confirm-icon" aria-hidden="true">
+              <Trash2 size={22} />
+            </span>
+            <h3 id="status-delete-title">¿Eliminar este estado?</h3>
+            <p>
+              Desaparecerá para todos ahora mismo y no se puede recuperar.
+            </p>
+            <div className="status-viewer__confirm-actions">
+              <button
+                type="button"
+                className="status-viewer__confirm-cancel"
+                onClick={() => setDeleteOpen(false)}
+                disabled={deleting}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="status-viewer__confirm-delete"
+                onClick={handleDeleteStatus}
+                disabled={deleting}
+              >
+                {deleting ? (
+                  <Loader2
+                    size={16}
+                    className="status-viewer__spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Trash2 size={16} aria-hidden="true" />
+                )}
+                {deleting ? 'Eliminando…' : 'Sí, eliminar'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

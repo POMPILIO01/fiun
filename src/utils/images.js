@@ -207,3 +207,80 @@ export function createBannerImage(
 
   return canvas.toDataURL('image/jpeg', quality)
 }
+
+export const STATUS_IMAGE_MAX_SIDE = 1920
+export const STATUS_IMAGE_QUALITY = 0.86
+
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob?.size) resolve(blob)
+        else reject(new Error('No se pudo procesar la imagen.'))
+      },
+      type,
+      quality,
+    )
+  })
+}
+
+/**
+ * Reduce y convierte la foto de un estado a JPEG antes de subirla. Así una
+ * foto de 12 MB del teléfono viaja como ~600 KB y la publicación no se corta
+ * por la red ni por el tamaño del archivo.
+ */
+export async function prepareStatusImage(
+  file,
+  { maxSide = STATUS_IMAGE_MAX_SIDE, quality = STATUS_IMAGE_QUALITY } = {},
+) {
+  if (!file) return file
+  if (!String(file.type ?? '').startsWith('image/')) return file
+
+  const objectUrl = URL.createObjectURL(file)
+
+  try {
+    const image = await loadImage(objectUrl).catch(() => null)
+    if (!image) return file
+
+    const naturalWidth = image.naturalWidth || image.width
+    const naturalHeight = image.naturalHeight || image.height
+
+    if (!naturalWidth || !naturalHeight) return file
+
+    const isGif = String(file.type).includes('gif')
+    // Los GIF animados se conservan tal cual para no perder la animación.
+    if (isGif) return file
+
+    const scale = Math.min(
+      1,
+      maxSide / Math.max(naturalWidth, naturalHeight),
+    )
+    const width = Math.max(1, Math.round(naturalWidth * scale))
+    const height = Math.max(1, Math.round(naturalHeight * scale))
+
+    // Si ya es pequeña y ligera, no hace falta recomprimirla.
+    if (scale === 1 && file.size <= 900 * 1024) return file
+
+    const { canvas, context } = createCanvas(width, height)
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, width, height)
+    context.drawImage(image, 0, 0, width, height)
+
+    const blob = await canvasToBlob(canvas, 'image/jpeg', quality).catch(
+      () => null,
+    )
+    if (!blob?.size) return file
+
+    // Nunca subimos algo más pesado que el original.
+    if (blob.size >= file.size) return file
+
+    const baseName = String(file.name ?? 'estado').replace(/\.[^.]+$/, '')
+
+    return new File([blob], `${baseName || 'estado'}.jpg`, {
+      type: 'image/jpeg',
+      lastModified: Date.now(),
+    })
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+}

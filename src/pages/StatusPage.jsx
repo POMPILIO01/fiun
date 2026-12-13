@@ -1,13 +1,19 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import StatusBubbleCarousel from '../components/StatusBubbleCarousel'
 import StatusComposer from '../components/StatusComposer'
+import StatusOwnSpotlight from '../components/StatusOwnSpotlight'
 import StatusPencilIcon from '../components/StatusPencilIcon'
 import StatusQuickView from '../components/StatusQuickView'
 import { useApp } from '../context/AppContext'
+import {
+  getStatusAuthorId,
+  isStatusActive,
+} from '../utils/status'
 
 export default function StatusPage() {
   const {
     closeQuickStatus,
+    currentUser,
     openChatForStore,
     openQuickStatus,
     quickStatusId,
@@ -15,15 +21,40 @@ export default function StatusPage() {
     statuses,
   } = useApp()
   const [composerOpen, setComposerOpen] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
 
-  const sortedStatuses = useMemo(
+  // Mantiene fuera del bloque superior los estados que ya cumplieron 24 h.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const activeStatuses = useMemo(
     () =>
-      [...statuses].sort(
-        (first, second) =>
-          new Date(second.createdAt).getTime() -
-          new Date(first.createdAt).getTime(),
+      [...statuses]
+        .filter((status) => isStatusActive(status, now))
+        .sort(
+          (first, second) =>
+            new Date(second.createdAt).getTime() -
+            new Date(first.createdAt).getTime(),
+        ),
+    [now, statuses],
+  )
+
+  const ownStatuses = useMemo(
+    () =>
+      activeStatuses.filter(
+        (status) => getStatusAuthorId(status) === currentUser.id,
       ),
-    [statuses],
+    [activeStatuses, currentUser.id],
+  )
+
+  const otherStatuses = useMemo(
+    () =>
+      activeStatuses.filter(
+        (status) => getStatusAuthorId(status) !== currentUser.id,
+      ),
+    [activeStatuses, currentUser.id],
   )
 
   const quickStatus =
@@ -38,7 +69,7 @@ export default function StatusPage() {
         </div>
 
         <div className="status-page__head-actions">
-          <span className="chat-pane__count">{sortedStatuses.length}</span>
+          <span className="chat-pane__count">{activeStatuses.length}</span>
           <button
             type="button"
             className="status-create-btn"
@@ -54,12 +85,19 @@ export default function StatusPage() {
 
       <div className="status-page__scroll">
         <div className="status-page__content">
-          {sortedStatuses.length > 0 ? (
+          <StatusOwnSpotlight
+            statuses={ownStatuses}
+            currentUser={currentUser}
+            onOpen={openQuickStatus}
+            onCreate={() => setComposerOpen(true)}
+          />
+
+          {otherStatuses.length > 0 ? (
             <StatusBubbleCarousel
-              key={`${sortedStatuses[0]?.id ?? 'status-bubbles'}-${
+              key={`${otherStatuses[0]?.id ?? 'status-bubbles'}-${
                 seenStatusIds.size
               }`}
-              statuses={sortedStatuses}
+              statuses={otherStatuses}
               seenStatusIds={seenStatusIds}
               onOpen={openQuickStatus}
             />
@@ -68,10 +106,15 @@ export default function StatusPage() {
               <span className="status-empty__icon" aria-hidden="true">
                 ✨
               </span>
-              <h3>Todavía no hay estados</h3>
+              <h3>
+                {ownStatuses.length > 0
+                  ? 'Aún no hay estados de tus contactos'
+                  : 'Todavía no hay estados'}
+              </h3>
               <p>
-                Cuando tus contactos publiquen algo, aparecerá aquí como un
-                círculo flotante.
+                {ownStatuses.length > 0
+                  ? 'Tu estado ya está publicado arriba. Cuando tus contactos compartan algo, aparecerá aquí como un círculo flotante.'
+                  : 'Cuando tus contactos publiquen algo, aparecerá aquí como un círculo flotante.'}
               </p>
               <button
                 type="button"
@@ -97,7 +140,7 @@ export default function StatusPage() {
         <StatusQuickView
           key={quickStatus.id}
           status={quickStatus}
-          statuses={sortedStatuses}
+          statuses={activeStatuses}
           onClose={closeQuickStatus}
           onOpenChat={(storeId) => {
             openChatForStore(storeId)

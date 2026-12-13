@@ -1,6 +1,7 @@
 const timeFormatter = new Intl.DateTimeFormat('es', {
-  hour: '2-digit',
+  hour: 'numeric',
   minute: '2-digit',
+  hour12: true,
 })
 
 const weekdayFormatter = new Intl.DateTimeFormat('es', { weekday: 'short' })
@@ -35,7 +36,12 @@ function capitalize(text) {
 
 export function formatTime(isoDate) {
   if (!isoDate) return ''
-  return timeFormatter.format(new Date(isoDate))
+
+  // Formato de 12 horas compacto: «8:57 p.m.» en lugar de «20:57».
+  return timeFormatter
+    .format(new Date(isoDate))
+    .replace(/\s*p\.\s*m\./i, ' p.m.')
+    .replace(/\s*a\.\s*m\./i, ' a.m.')
 }
 
 export function formatChatListTime(isoDate) {

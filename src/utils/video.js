@@ -332,8 +332,15 @@ async function recordClip({
     recorder.onstop = () => resolve()
   })
 
-  const start = clamp(startSeconds, 0, Math.max(0, video.duration - 0.1))
-  const clip = Math.min(clipSeconds, Math.max(0.5, video.duration - start))
+  const start = Number.isFinite(video.duration) && video.duration > 0
+    ? clamp(startSeconds, 0, Math.max(0, video.duration - 0.1))
+    : 0
+  // Si el WebView no expone la duración, grabamos hasta el máximo permitido
+  // (o hasta que el vídeo termine). Así nunca subimos un original enorme.
+  const clip =
+    Number.isFinite(video.duration) && video.duration > 0
+      ? Math.min(clipSeconds, Math.max(0.5, video.duration - start))
+      : clipSeconds
   const end = start + clip
 
   if (start > 0.05) await waitForSeek(video, start)
@@ -440,10 +447,12 @@ export async function prepareStatusVideo(
   const info = await readVideoInfo(url)
   URL.revokeObjectURL(url)
 
-  if (!info.duration || info.duration <= 0) {
-    // Sin metadatos de duración no podemos recortar, pero subir el original
-    // conserva siempre su audio y evita bloquear la publicación.
-    if (file.size <= STATUS_VIDEO_DIRECT_MAX_BYTES) {
+  const durationUnknown = !info.duration || info.duration <= 0
+  const needsShrink = file.size > maxBytes
+
+  if (durationUnknown) {
+    if (!needsShrink) {
+      // Ya es ligero: se sube tal cual conservando su audio original.
       return {
         file,
         durationMs: null,
@@ -453,15 +462,28 @@ export async function prepareStatusVideo(
       }
     }
 
-    throw new Error(
-      'No se pudo leer la duración y el vídeo supera el tamaño máximo para subirlo sin comprimir.',
-    )
+    if (!canPrepareStatusVideo()) {
+      if (file.size <= STATUS_VIDEO_DIRECT_MAX_BYTES) {
+        return {
+          file,
+          durationMs: null,
+          bytes: file.size,
+          processed: false,
+          audioPreserved: true,
+        }
+      }
+
+      throw new Error(
+        'Este dispositivo no puede comprimir el vídeo. Elige uno de 1 minuto y menos de 15 MB.',
+      )
+    }
   }
 
-  const clipSeconds = Math.min(maxSeconds, Math.max(0.5, info.duration - startSeconds))
-  const needsTrim = info.duration > maxSeconds + 0.6
-  const needsShrink = file.size > maxBytes
-  const skipped = !needsTrim && !needsShrink
+  const clipSeconds = durationUnknown
+    ? maxSeconds
+    : Math.min(maxSeconds, Math.max(0.5, info.duration - startSeconds))
+  const needsTrim = !durationUnknown && info.duration > maxSeconds + 0.6
+  const skipped = !durationUnknown && !needsTrim && !needsShrink
 
   if (skipped) {
     return {
@@ -478,7 +500,8 @@ export async function prepareStatusVideo(
   }
 
   const mimeType = pickVideoMimeType()
-  const sourceBitsPerSecond = (file.size * 8) / Math.max(1, info.duration)
+  const sourceBitsPerSecond =
+    (file.size * 8) / Math.max(1, durationUnknown ? maxSeconds : info.duration)
   const attempts = [0.78, 0.52, 0.34]
   let lastResult = null
 

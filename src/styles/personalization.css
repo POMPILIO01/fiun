@@ -719,6 +719,161 @@
   border-radius: inherit;
 }
 
+/* Ampliar banner y foto de perfil desde el chat */
+.profile-cover__zoom {
+  position: absolute;
+  cursor: zoom-in;
+}
+
+.profile-cover__zoom--banner {
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.profile-cover__zoom-hint {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  background: rgba(4, 16, 30, 0.46);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  opacity: 0.82;
+  backdrop-filter: blur(8px);
+  transition: background 160ms ease, opacity 160ms ease, transform 160ms ease;
+}
+
+.profile-cover__zoom:hover .profile-cover__zoom-hint,
+.profile-cover__zoom:focus-visible .profile-cover__zoom-hint {
+  background: rgba(4, 16, 30, 0.68);
+  opacity: 1;
+  transform: translateY(-1px);
+}
+
+.profile-cover__avatar-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  cursor: zoom-in;
+}
+
+.profile-cover__avatar-open:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+}
+
+/* Visor de fotos ampliadas */
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: calc(18px + env(safe-area-inset-top, 0px)) 18px
+    calc(18px + env(safe-area-inset-bottom, 0px));
+  background:
+    radial-gradient(circle at 50% 38%, rgba(23, 52, 82, 0.42), transparent 58%),
+    rgba(2, 8, 16, 0.94);
+  backdrop-filter: blur(8px);
+  animation: image-lightbox-in 180ms ease;
+}
+
+.image-lightbox__close {
+  position: absolute;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  right: 14px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  border-radius: 50%;
+  background: rgba(5, 16, 30, 0.58);
+  color: #ffffff;
+  backdrop-filter: blur(10px);
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.image-lightbox__close:hover {
+  background: rgba(255, 255, 255, 0.24);
+  transform: scale(1.04);
+}
+
+.image-lightbox__frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: min(1100px, 94vw);
+  max-height: calc(100dvh - 150px);
+  margin: 0;
+}
+
+.image-lightbox__image {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: calc(100dvh - 170px);
+  border-radius: 16px;
+  background: #06111e;
+  object-fit: contain;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 38px 100px -34px rgba(0, 0, 0, 0.98);
+}
+
+.image-lightbox__caption {
+  max-width: min(720px, 88vw);
+  color: rgba(232, 244, 255, 0.86);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.image-lightbox__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(230, 243, 255, 0.62);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+}
+
+@keyframes image-lightbox-in {
+  from {
+    opacity: 0;
+    transform: scale(1.015);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-lightbox {
+    animation: none;
+  }
+}
+
 .customize-section.profile-editor {
   padding: 0;
   overflow: hidden;

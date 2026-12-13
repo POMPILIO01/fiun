@@ -12,14 +12,14 @@ import ContactAvatar from './ContactAvatar'
 
 function BubbleTypeIcon({ status }) {
   if (status.mediaType === 'video' || status.video) {
-    return <Play size={10} fill="currentColor" aria-hidden="true" />
+    return <Play size={12} fill="currentColor" aria-hidden="true" />
   }
 
   if (status.mediaType === 'image' || status.image) {
-    return <ImageIcon size={10} aria-hidden="true" />
+    return <ImageIcon size={12} aria-hidden="true" />
   }
 
-  return <Type size={10} aria-hidden="true" />
+  return <Type size={12} aria-hidden="true" />
 }
 
 function isVideoStatus(status) {
@@ -95,8 +95,8 @@ export default function StatusBubbleCarousel({
 
     const center = scroller.scrollLeft + scroller.clientWidth / 2
     const range = Math.min(
-      360,
-      Math.max(236, scroller.clientWidth * 0.68),
+      430,
+      Math.max(280, scroller.clientWidth * 0.72),
     )
     let nearestId = null
     let nearestDistance = Number.POSITIVE_INFINITY
@@ -109,7 +109,7 @@ export default function StatusBubbleCarousel({
 
       element.style.setProperty(
         '--bubble-scale',
-        (0.56 + eased * 0.5).toFixed(3),
+        (0.6 + eased * 0.46).toFixed(3),
       )
       element.style.setProperty('--bubble-light', eased.toFixed(3))
 

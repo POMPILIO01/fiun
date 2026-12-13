@@ -58,7 +58,14 @@ import {
 import { fetchContacts } from '../services/social'
 import {
   createStatus,
+  createStatusComment,
+  deleteStatusRow,
+  fetchStatusComments,
+  fetchStatusReactions,
   fetchStatuses,
+  fetchStatusViewers,
+  registerStatusView,
+  saveStatusReaction,
   subscribeToStatuses,
   unsubscribeFromStatuses,
   uploadStatusMedia,
@@ -237,6 +244,11 @@ export function AppProvider({ children, authUser = null }) {
   const [statuses, setStatuses] = useState(() =>
     isRemoteChat ? [] : INITIAL_STATUSES,
   )
+  // En modo de prueba las reacciones, comentarios y vistas viven en memoria
+  // para poder probar toda la experiencia sin base de datos.
+  const [, setLocalStatusReactions] = useState({})
+  const [, setLocalStatusComments] = useState({})
+  const [, setLocalStatusViewers] = useState({})
   const [seenStatusIds, setSeenStatusIds] = useState(getInitialSeenStatusIds)
   const [showStatusSlider, setShowStatusSlider] = useState(true)
   const [showActiveUsers, setShowActiveUsers] = useState(true)
@@ -266,6 +278,10 @@ export function AppProvider({ children, authUser = null }) {
   const remoteConversationIdsRef = useRef(new Set())
   const conversationsRef = useRef([])
   const storesRef = useRef([])
+  const viewedStatusIdsRef = useRef(new Set())
+  const localStatusReactionsRef = useRef({})
+  const localStatusCommentsRef = useRef({})
+  const localStatusViewersRef = useRef({})
   const nudgeSeenRef = useRef(new Set())
   const nudgeTimerRef = useRef(0)
   const nudgeBannerTimerRef = useRef(0)
@@ -1076,6 +1092,275 @@ export function AppProvider({ children, authUser = null }) {
     if (currentNavigationRef.current.quickStatusId) goBack()
   }, [goBack])
 
+  /** Suma una vista real al estado (una por persona) y refresca el contador. */
+  const markStatusViewed = useCallback(
+    (statusId) => {
+      if (!statusId) return
+      if (viewedStatusIdsRef.current.has(statusId)) return
+
+      const record = statuses.find((item) => item.id === statusId)
+      if (!record) return
+
+      const authorId = getStatusAuthorId(record)
+      const currentUserId = remoteUserId ?? currentUser.id
+
+      // Las vistas propias no cuentan.
+      if (authorId === currentUserId) {
+        viewedStatusIdsRef.current.add(statusId)
+        return
+      }
+
+      viewedStatusIdsRef.current.add(statusId)
+
+      if (!remoteUserId) {
+        setStatuses((previous) =>
+          previous.map((item) =>
+            item.id === statusId
+              ? { ...item, views: Math.max(0, Number(item.views) || 0) + 1 }
+              : item,
+          ),
+        )
+
+        const viewer = {
+          id: currentUser.id,
+          name: currentUser.nombre,
+          username: currentUser.username ?? '',
+          photo: currentUser.photo ?? '',
+          viewedAt: new Date().toISOString(),
+        }
+        const nextViewers = {
+          ...localStatusViewersRef.current,
+          [statusId]: [
+            viewer,
+            ...(localStatusViewersRef.current[statusId] ?? []).filter(
+              (item) => item.id !== viewer.id,
+            ),
+          ],
+        }
+
+        localStatusViewersRef.current = nextViewers
+        setLocalStatusViewers(nextViewers)
+        return
+      }
+
+      registerStatusView(statusId)
+        .then((count) => {
+          if (typeof count !== 'number') return
+
+          setStatuses((previous) => {
+            let changed = false
+            const next = previous.map((item) => {
+              if (item.id !== statusId) return item
+              if ((item.views ?? 0) >= count) return item
+
+              changed = true
+              return { ...item, views: count }
+            })
+
+            return changed ? next : previous
+          })
+        })
+        .catch(() => {
+          // Si falla la red, permitimos volver a intentarlo al reabrir.
+          viewedStatusIdsRef.current.delete(statusId)
+        })
+    },
+    [currentUser, remoteUserId, statuses],
+  )
+
+  /** Contadores de «me gusta» / «me divierte» y la reacción de esta cuenta. */
+  const getStatusReactions = useCallback(
+    async (statusId) => {
+      if (!statusId) return { like: 0, funny: 0, mine: null }
+
+      if (remoteUserId) {
+        try {
+          return await fetchStatusReactions(statusId, remoteUserId)
+        } catch {
+          return { like: 0, funny: 0, mine: null }
+        }
+      }
+
+      return (
+        localStatusReactionsRef.current[statusId] ?? {
+          like: 0,
+          funny: 0,
+          mine: null,
+        }
+      )
+    },
+    [remoteUserId],
+  )
+
+  /** Cambia o quita la reacción del usuario y devuelve los contadores nuevos. */
+  const reactToStatus = useCallback(
+    async (statusId, reaction) => {
+      if (!statusId) return null
+
+      if (remoteUserId) {
+        try {
+          const current = await fetchStatusReactions(statusId, remoteUserId)
+          const nextReaction = current.mine === reaction ? null : reaction
+
+          await saveStatusReaction(statusId, remoteUserId, nextReaction)
+          return await fetchStatusReactions(statusId, remoteUserId)
+        } catch (error) {
+          showToast(error?.message || 'No se pudo guardar tu reacción.')
+          return null
+        }
+      }
+
+      const current = localStatusReactionsRef.current[statusId] ?? {
+        like: 0,
+        funny: 0,
+        mine: null,
+      }
+      const next = {
+        like: Math.max(0, Number(current.like) || 0),
+        funny: Math.max(0, Number(current.funny) || 0),
+        mine: current.mine ?? null,
+      }
+
+      if (next.mine === reaction) {
+        next[reaction] = Math.max(0, next[reaction] - 1)
+        next.mine = null
+      } else {
+        if (next.mine) next[next.mine] = Math.max(0, next[next.mine] - 1)
+        next[reaction] += 1
+        next.mine = reaction
+      }
+
+      const map = { ...localStatusReactionsRef.current, [statusId]: next }
+      localStatusReactionsRef.current = map
+      setLocalStatusReactions(map)
+      return next
+    },
+    [remoteUserId, showToast],
+  )
+
+  const getStatusComments = useCallback(
+    async (statusId) => {
+      if (!statusId) return []
+
+      if (remoteUserId) {
+        try {
+          return await fetchStatusComments(statusId)
+        } catch {
+          return []
+        }
+      }
+
+      return localStatusCommentsRef.current[statusId] ?? []
+    },
+    [remoteUserId],
+  )
+
+  const addStatusComment = useCallback(
+    async (statusId, rawText) => {
+      const body = String(rawText ?? '').trim()
+      if (!statusId || !body) return null
+
+      if (remoteUserId) {
+        try {
+          return await createStatusComment(statusId, remoteUserId, body)
+        } catch (error) {
+          showToast(error?.message || 'No se pudo enviar tu comentario.')
+          return null
+        }
+      }
+
+      const comment = {
+        id: createId('status_comment'),
+        statusId,
+        authorId: currentUser.id,
+        author: currentUser.nombre,
+        photo: currentUser.photo ?? '',
+        body,
+        createdAt: new Date().toISOString(),
+      }
+      const next = {
+        ...localStatusCommentsRef.current,
+        [statusId]: [...(localStatusCommentsRef.current[statusId] ?? []), comment],
+      }
+
+      localStatusCommentsRef.current = next
+      setLocalStatusComments(next)
+      return comment
+    },
+    [currentUser, remoteUserId, showToast],
+  )
+
+  const getStatusViewers = useCallback(
+    async (statusId) => {
+      if (!statusId) return []
+
+      if (remoteUserId) {
+        try {
+          return await fetchStatusViewers(statusId)
+        } catch {
+          return []
+        }
+      }
+
+      return localStatusViewersRef.current[statusId] ?? []
+    },
+    [remoteUserId],
+  )
+
+  const deleteStatus = useCallback(
+    async (statusId) => {
+      const record = statuses.find((item) => item.id === statusId)
+      if (!record) return false
+
+      if (getStatusAuthorId(record) !== currentUser.id) {
+        showToast('Solo puedes eliminar tus propios estados.')
+        return false
+      }
+
+      if (remoteUserId) {
+        try {
+          await deleteStatusRow(statusId)
+        } catch (error) {
+          showToast(error?.message || 'No se pudo eliminar el estado.')
+          return false
+        }
+      }
+
+      setStatuses((previous) =>
+        previous.filter((item) => item.id !== statusId),
+      )
+      setLocalStatusReactions((previous) => {
+        const next = { ...previous }
+        delete next[statusId]
+        return next
+      })
+      setLocalStatusComments((previous) => {
+        const next = { ...previous }
+        delete next[statusId]
+        return next
+      })
+      setLocalStatusViewers((previous) => {
+        const next = { ...previous }
+        delete next[statusId]
+        return next
+      })
+
+      const reactions = { ...localStatusReactionsRef.current }
+      const comments = { ...localStatusCommentsRef.current }
+      const viewers = { ...localStatusViewersRef.current }
+      delete reactions[statusId]
+      delete comments[statusId]
+      delete viewers[statusId]
+      localStatusReactionsRef.current = reactions
+      localStatusCommentsRef.current = comments
+      localStatusViewersRef.current = viewers
+
+      showToast('Tu estado se eliminó.')
+      return true
+    },
+    [currentUser.id, remoteUserId, showToast, statuses],
+  )
+
   const toggleStatusSlider = useCallback(() => {
     const next = !showStatusSlider
     setShowStatusSlider(next)
@@ -1696,7 +1981,17 @@ export function AppProvider({ children, authUser = null }) {
           showToast('Tu estado se publicó correctamente.')
           return true
         } catch (error) {
-          showToast(error?.message || 'No se pudo publicar tu estado.')
+          const message = String(error?.message ?? '')
+          const networkError =
+            /failed to fetch|fetch failed|load failed|network request failed/i.test(
+              message,
+            )
+
+          showToast(
+            networkError
+              ? 'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.'
+              : message || 'No se pudo publicar tu estado.',
+          )
           return false
         }
       }
@@ -1730,6 +2025,7 @@ export function AppProvider({ children, authUser = null }) {
     activeTab,
     addReview,
     addStatus,
+    addStatusComment,
     closePanel,
     closeQuickStatus,
     closeSearch,
@@ -1738,13 +2034,18 @@ export function AppProvider({ children, authUser = null }) {
     createContactChat,
     currentUser,
     deleteConversation,
+    deleteStatus,
     dismissNudgeNotice,
     dismissToast,
     followedStoreIds,
+    getStatusComments,
+    getStatusReactions,
+    getStatusViewers,
     goBack,
     hasChattedWithStore,
     hasReviewedStore,
     markChatRead,
+    markStatusViewed,
     nudgeNotice,
     nudgesEnabled,
     openChatForStore,
@@ -1754,6 +2055,7 @@ export function AppProvider({ children, authUser = null }) {
     openStoreProfile,
     panel,
     quickStatusId,
+    reactToStatus,
     reviewsByStore,
     removeSignature,
     restrictedCarouselAuthorIds,

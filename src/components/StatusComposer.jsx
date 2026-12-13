@@ -14,6 +14,7 @@ import {
   normalizeStatusBackground,
 } from '../config/statusPalettes'
 import { useApp } from '../context/AppContext'
+import { prepareStatusImage } from '../utils/images'
 import { getStatusTextFontSize } from '../utils/status'
 import {
   prepareStatusVideo,
@@ -164,7 +165,21 @@ export default function StatusComposer({ onClose }) {
     }
 
     resetMedia()
-    setMedia({ file, type: 'image', url, durationMs: null })
+    let imageFile = file
+
+    try {
+      imageFile = await prepareStatusImage(file)
+    } catch {
+      // Si el teléfono no puede recomprimir la foto, subimos el original.
+      imageFile = file
+    }
+
+    setMedia({
+      file: imageFile,
+      type: 'image',
+      url,
+      durationMs: null,
+    })
   }
 
   function handleFileInput(event) {
