@@ -163,7 +163,8 @@ El APK se compila en CI y el archivo `google-services.json` está ignorado por
 Git. El workflow lo reconstruye desde el secreto del repositorio.
 
 - Automático: el script ejecuta
-  `gh secret set GOOGLE_SERVICES_JSON --repo POMPILIO01/fiun --body-file android/app/google-services.json`.
+  `gh secret set GOOGLE_SERVICES_JSON --repo POMPILIO01/fiun` y le pasa el
+  contenido de `android/app/google-services.json` por entrada estándar.
 - Manual: <https://github.com/POMPILIO01/fiun/settings/secrets/actions> →
   **New repository secret** → nombre `GOOGLE_SERVICES_JSON` → pega el contenido
   completo de `android/app/google-services.json`.

@@ -356,16 +356,12 @@ if (skipGithub) {
   } else {
     const result = spawnSync(
       'gh',
-      [
-        'secret',
-        'set',
-        GITHUB_SECRET,
-        '--repo',
-        repo,
-        '--body-file',
-        googleServicesTarget,
-      ],
-      { cwd: ROOT, stdio: 'inherit' },
+      ['secret', 'set', GITHUB_SECRET, '--repo', repo],
+      {
+        cwd: ROOT,
+        stdio: ['pipe', 'inherit', 'inherit'],
+        input: readFileSync(googleServicesTarget),
+      },
     )
 
     if (result.status === 0) {
