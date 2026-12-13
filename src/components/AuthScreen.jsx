@@ -16,6 +16,10 @@ import {
 } from 'lucide-react'
 import fiunLogo from '../assets/fiun-logo.png'
 import { DEV_MODE } from '../config/devAuth'
+import {
+  markNewAccountAppearance,
+  resetStoredAppearance,
+} from '../config/themes'
 import { getAuthRedirectUrl, supabase } from '../config/supabase'
 import { normalizeUsername, USERNAME_PATTERN } from '../config/username'
 import { useAuth } from '../context/auth'
@@ -253,6 +257,11 @@ export default function AuthScreen() {
         })
 
         if (signUpError) throw signUpError
+
+        // Una cuenta recién creada arranca con el color nativo de Fiun, sin
+        // heredar el tema que hubiera elegido otra cuenta en este dispositivo.
+        resetStoredAppearance()
+        markNewAccountAppearance(data.user?.id)
 
         if (!data.session) {
           setNotice({

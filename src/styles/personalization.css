@@ -1631,3 +1631,839 @@
   font-size: 10.5px;
   line-height: 1.45;
 }
+
+/* ---------- Eliminar cuenta ---------- */
+
+.customize-option--danger {
+  border-color: #f0c4bf;
+}
+
+/* La opción de eliminar cuenta siempre cierra el menú de Configuración. */
+.customize-option--last {
+  margin-top: 3px;
+}
+
+.customize-option--danger .customize-option__icon {
+  background: #ffedeb;
+  color: #b93a2e;
+}
+
+.customize-option--danger:hover {
+  border-color: #e5a39b;
+  background: #fff7f6;
+}
+
+.account-danger {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.account-danger__hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.account-danger__icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border: 1px solid #f0b8b3;
+  border-radius: 14px;
+  background: #ffedeb;
+  color: #b93a2e;
+}
+
+.account-danger__hero h3 {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.account-danger__hero p {
+  margin-top: 4px;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.account-danger__list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-danger__list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.account-danger__list svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: #b93a2e;
+}
+
+.account-danger__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 11px;
+  border: 1px solid #f0d3a8;
+  border-radius: 12px;
+  background: #fff6e8;
+  color: #7a4a00;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.account-danger__notice svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.account-danger__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.account-danger__actions .btn {
+  min-height: 42px;
+}
+
+.account-panel .account-danger--embedded {
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.account-delete {
+  position: relative;
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.account-delete__close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: #ffffff;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.account-delete__close:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: hsl(calc(var(--ui-h, 210) - 6), 100%, 97%);
+  color: var(--text);
+}
+
+.account-delete__close:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.account-delete__security {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.account-delete__security span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border: 1px solid #cfe6fb;
+  border-radius: 999px;
+  background: #eef7ff;
+  color: var(--brand-strong);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.account-delete__error {
+  margin-top: 10px;
+  color: #b3261e;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.account-delete .veto-confirm__actions {
+  flex-wrap: wrap;
+}
+
+.account-delete .veto-confirm__accept {
+  flex: 1 1 180px;
+}
+
+.account-delete__link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: var(--brand-strong);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.account-delete__link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.account-delete__link:disabled {
+  opacity: 0.55;
+  cursor: default;
+  text-decoration: none;
+}
+
+.account-delete__code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px dashed #d6a7a1;
+  border-radius: 14px;
+  background: #fff7f6;
+}
+
+.account-delete__code span {
+  color: #9b3a30;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.account-delete__code strong {
+  color: #8f2b21;
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.22em;
+  line-height: 1.1;
+}
+
+.account-delete__code small {
+  max-width: 260px;
+  color: #7b4a44;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.account-delete__code--email {
+  border-color: #cfe6fb;
+  background: #eef7ff;
+}
+
+.account-delete__code--email svg {
+  color: var(--brand-strong);
+}
+
+.account-delete__code--email span {
+  color: var(--brand-strong);
+}
+
+.account-delete__code--email strong {
+  max-width: 100%;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.account-delete__code--email small {
+  max-width: 280px;
+  color: var(--text-soft);
+  text-align: center;
+}
+
+.account-delete__field {
+  margin-top: 14px;
+  text-align: left;
+}
+
+.account-delete__field input {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  letter-spacing: 0.3em;
+  text-align: center;
+}
+
+.account-delete__field--password input {
+  font-size: 15px;
+  font-variant-numeric: normal;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-align: left;
+}
+
+.account-delete__divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--text-faint);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.account-delete__divider::before,
+.account-delete__divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.account-delete__fingerprint {
+  margin-top: 10px;
+  min-height: 42px;
+}
+
+/* ---------- Contraseña y bloqueo del dispositivo ---------- */
+
+.customize-option__icon.is-locked {
+  background: linear-gradient(180deg, #e4f8ec 0%, #cdf1dc 100%);
+  color: #157a44;
+}
+
+.account-lock {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.account-lock__hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.account-lock__icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--brand-strong);
+  transition: background 180ms ease, color 180ms ease,
+    border-color 180ms ease;
+}
+
+.account-lock__icon.is-armed {
+  border-color: #b9e4cb;
+  background: #e4f8ec;
+  color: #157a44;
+}
+
+.account-lock__hero h3 {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.account-lock__hero p {
+  margin-top: 4px;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.account-lock__status {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text-soft);
+}
+
+.account-lock__status.is-armed {
+  border-color: #bfe6cf;
+  background: #edfaf2;
+  color: #157a44;
+}
+
+.account-lock__status > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.account-lock__status div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.account-lock__status strong {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.account-lock__status.is-armed strong {
+  color: #157a44;
+}
+
+.account-lock__status span {
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.account-lock__method {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.account-lock__method-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.account-lock__method-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--brand);
+  box-shadow: var(--shadow-sm);
+}
+
+.account-lock__method-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.account-lock__method-body strong {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.account-lock__method-body span {
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.account-lock__method-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.account-lock__method-actions .btn {
+  min-height: 38px;
+}
+
+.account-lock__remove {
+  color: #a93a30;
+}
+
+.account-lock__remove:hover:not(:disabled) {
+  border-color: #e5a39b;
+  background: #fff7f6;
+}
+
+.account-lock__form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: -4px;
+  padding: 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.account-lock__pin-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.account-lock__pin-fields .customize-field {
+  margin-top: 0;
+}
+
+.account-lock__pin-fields input {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+.account-lock__form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.account-lock__error {
+  color: #b3261e;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.account-lock__switch {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  cursor: pointer;
+}
+
+.account-lock__switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Huella: una sola línea con el interruptor a la derecha. Apagado en gris,
+   activo en verde y con el botón a la derecha. */
+.account-lock__method--biometric .account-lock__method-head {
+  gap: 12px;
+}
+
+.account-lock__biometric-line {
+  display: block;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.account-lock__switch .toggle-switch {
+  background: #c7d0da;
+  box-shadow: inset 0 1px 3px rgba(16, 32, 48, 0.28);
+}
+
+.account-lock__switch.is-on .toggle-switch {
+  background: linear-gradient(180deg, #46d16b 0%, #22a84a 100%);
+  box-shadow: inset 0 1px 3px rgba(8, 60, 26, 0.28);
+}
+
+.account-lock__switch.is-on .toggle-switch::after {
+  transform: translateX(16px);
+}
+
+.account-lock__now {
+  width: 100%;
+  min-height: 42px;
+  border-style: dashed;
+}
+
+.account-lock__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.account-lock__note svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.account-delete__warning {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #f0d3a8;
+  border-radius: 10px;
+  background: #fff6e8;
+  color: #7a4a00;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.account-delete__pin {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- Pantalla de desbloqueo ---------- */
+
+.app-lock-gate {
+  display: contents;
+}
+
+.app-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: max(20px, env(safe-area-inset-top, 0px)) 20px
+    max(20px, env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background:
+    radial-gradient(
+      900px 520px at 10% -12%,
+      rgba(255, 255, 255, 0.9),
+      transparent 62%
+    ),
+    radial-gradient(
+      780px 520px at 108% 112%,
+      hsla(calc(var(--ui-h, 210) - 2.2), 73.6%, 56.9%, 0.32),
+      transparent 64%
+    ),
+    linear-gradient(
+      158deg,
+      hsl(calc(var(--ui-h, 210) - 5.5), 100%, 95.7%) 0%,
+      hsl(calc(var(--ui-h, 210) - 2), 100%, 91.2%) 52%,
+      hsl(calc(var(--ui-h, 210) - 0.9), 100%, 86.3%) 100%
+    );
+  animation: overlay-in 160ms ease;
+}
+
+.app-lock__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(380px, 100%);
+  padding: 26px 22px 20px;
+  border: 1px solid hsl(calc(var(--ui-h, 210) - 2.8), 64.1%, 77.1%);
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+}
+
+.app-lock__mark {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background:
+    radial-gradient(
+      120% 120% at 30% 0%,
+      rgba(255, 255, 255, 0.95),
+      transparent 65%
+    ),
+    var(--brand-soft);
+  box-shadow:
+    var(--shadow-sm),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.app-lock__mark img {
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+}
+
+.app-lock__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 14px;
+  padding: 5px 10px;
+  border: 1px solid #cfe6fb;
+  border-radius: 999px;
+  background: #eef7ff;
+  color: var(--brand-strong);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.app-lock__card h1 {
+  margin-top: 10px;
+  color: var(--text);
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.app-lock__copy {
+  max-width: 280px;
+  margin-top: 5px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.app-lock__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 14px;
+}
+
+.app-lock__label {
+  color: var(--text-soft);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.app-lock__pin {
+  width: 100%;
+  height: 54px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  outline: none;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  letter-spacing: 0.45em;
+  text-align: center;
+  transition: border-color 160ms ease, box-shadow 160ms ease,
+    background 160ms ease;
+}
+
+.app-lock__pin::placeholder {
+  color: var(--text-faint);
+  letter-spacing: 0.35em;
+}
+
+.app-lock__pin:focus {
+  border-color: var(--brand);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+.app-lock__pin.has-error {
+  border-color: #e08b82;
+  background: #fff7f6;
+}
+
+.app-lock__submit {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.app-lock__biometric {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  margin-top: 10px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface-2);
+  color: var(--brand-strong);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.app-lock__biometric:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+
+.app-lock__biometric:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.app-lock__error {
+  max-width: 300px;
+  margin-top: 10px;
+  color: #b3261e;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.app-lock__hint {
+  margin-top: 14px;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+@media (max-width: 420px) {
+  .account-lock__pin-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-lock {
+    padding-inline: 14px;
+  }
+
+  .app-lock__card {
+    padding: 22px 16px 18px;
+    border-radius: 20px;
+  }
+}

@@ -306,80 +306,10 @@ final class FiunNudgePlayer {
         stopAlarmTrack();
 
         try {
-            // Mismo diseño que src/utils/nudgeSound.js: base de sierra y
-            // cuadrada (92/138/184 Hz), seno subgrave, ráfaga de pulsos a
-            // 32 Hz + 64 Hz, caída final y saturación suave. Dura ~0,65 s.
+            // Mismo diseño que src/utils/nudgeSound.js. El sonido elegido se
+            // guarda en SharedPreferences, así también vale con la app cerrada.
+            NudgeClip clip = synthesizeNudge(context);
             final int sampleRate = 44100;
-            final double seconds = 0.65;
-            final int sampleCount = (int) (sampleRate * seconds);
-            final short[] buffer = new short[sampleCount];
-            double lowPhase = 0;
-            double midPhase = 0;
-            double highPhase = 0;
-            double rumblePhase = 0;
-
-            for (int index = 0; index < sampleCount; index += 1) {
-                double time = index / (double) sampleRate;
-                double progress = time / seconds;
-                double lowFrequency = 92.0;
-                double midFrequency = 138.0;
-                double highFrequency = 184.0;
-                double rumbleFrequency = 58.0;
-
-                if (progress > 0.78) {
-                    double drop = (progress - 0.78) / 0.22;
-                    lowFrequency *= 1 - 0.13 * drop;
-                    midFrequency *= 1 - 0.12 * drop;
-                    highFrequency *= 1 - 0.13 * drop;
-                    rumbleFrequency *= 1 - 0.1 * drop;
-                }
-
-                lowPhase += (2 * Math.PI * lowFrequency) / sampleRate;
-                midPhase += (2 * Math.PI * midFrequency) / sampleRate;
-                highPhase += (2 * Math.PI * highFrequency) / sampleRate;
-                rumblePhase += (2 * Math.PI * rumbleFrequency) / sampleRate;
-
-                // Sierra y cuadrada con armónicos ricos, como en Web Audio.
-                double lowWave =
-                    2 * ((lowPhase / (2 * Math.PI)) % 1.0) - 1;
-                double midWave = Math.sin(midPhase) >= 0 ? 1.0 : -1.0;
-                double highWave =
-                    2 * ((highPhase / (2 * Math.PI)) % 1.0) - 1;
-                double rumbleWave = Math.sin(rumblePhase);
-
-                double pulse =
-                    Math.sin(2 * Math.PI * 32 * time) >= 0 ? 1.0 : 0.22;
-                double grit =
-                    Math.sin(2 * Math.PI * 64 * time) >= 0 ? 1.0 : 0.55;
-                double modulation = pulse * (0.82 + 0.18 * grit);
-
-                double attack = Math.min(1.0, time / 0.012);
-                double release = Math.min(
-                    1.0,
-                    (seconds - time) / 0.12
-                );
-                double envelope = Math.max(
-                    0.0,
-                    Math.min(attack, release)
-                );
-
-                double tone =
-                    (lowWave * 0.68 +
-                        midWave * 0.46 +
-                        highWave * 0.34 +
-                        rumbleWave * 0.38) *
-                    modulation *
-                    envelope;
-
-                // Saturación tipo válvula: fuerte, compacta y sin cortes.
-                double drive = 2.4;
-                double sample =
-                    (Math.tanh(tone * drive) / Math.tanh(drive)) * 0.98;
-
-                buffer[index] = (short) (
-                    Math.max(-1, Math.min(1, sample)) * Short.MAX_VALUE
-                );
-            }
 
             AudioTrack track = new AudioTrack.Builder()
                 .setAudioAttributes(
@@ -395,11 +325,11 @@ final class FiunNudgePlayer {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(buffer.length * 2)
+                .setBufferSizeInBytes(clip.samples.length * 2)
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build();
 
-            track.write(buffer, 0, buffer.length);
+            track.write(clip.samples, 0, clip.samples.length);
             track.setVolume(1f);
             track.play();
 
@@ -407,7 +337,7 @@ final class FiunNudgePlayer {
 
             handler.postDelayed(() -> {
                 if (alarmTrack == track) stopAlarmTrack();
-            }, 900);
+            }, (long) Math.ceil((clip.seconds + 0.25) * 1000));
         } catch (Exception ignored) {
             try {
                 if (toneGenerator == null) {
@@ -425,6 +355,246 @@ final class FiunNudgePlayer {
                 // El dispositivo puede no tener generador de tonos.
             }
         }
+    }
+
+    /** Muestras del zumbido y su duración total. */
+    private static final class NudgeClip {
+
+        final short[] samples;
+        final double seconds;
+
+        NudgeClip(short[] samples, double seconds) {
+            this.samples = samples;
+            this.seconds = seconds;
+        }
+    }
+
+    /**
+     * Sintetiza el sonido elegido por el usuario. Cada preset cambia la
+     * afinación, la velocidad de la ráfaga de pulsos y la saturación, pero
+     * todos mantienen el carácter fuerte del zumbido clásico.
+     */
+    private static NudgeClip synthesizeNudge(Context context) {
+        String sound = prefs(context).getString("nudgeSound", "classic");
+        if (sound == null) sound = "classic";
+
+        double seconds = 0.65;
+        double drive = 2.4;
+        double pulseRate = 32;
+        double pulseMin = 0.22;
+        double gritRate = 64;
+        double gritMin = 0.55;
+        double sweepRate = 0;
+        double sweepDepth = 0;
+        // Cada voz: { forma (0 sierra, 1 cuadrada, 2 seno), desde, hasta, ganancia }.
+        double[][] voices;
+
+        switch (sound) {
+            case "thunder":
+                seconds = 0.85;
+                drive = 2.9;
+                pulseRate = 22;
+                pulseMin = 0.18;
+                gritRate = 44;
+                voices = new double[][] {
+                    { 0, 60, 48, 0.82 },
+                    { 1, 90, 76, 0.52 },
+                    { 0, 126, 102, 0.3 },
+                    { 2, 40, 33, 0.55 },
+                };
+                break;
+            case "metal":
+                seconds = 0.55;
+                drive = 3.4;
+                pulseRate = 52;
+                pulseMin = 0.18;
+                gritRate = 104;
+                gritMin = 0.45;
+                voices = new double[][] {
+                    { 0, 152, 118, 0.5 },
+                    { 1, 228, 176, 0.58 },
+                    { 0, 336, 252, 0.36 },
+                    { 2, 76, 64, 0.3 },
+                };
+                break;
+            case "alarm":
+                seconds = 0.9;
+                drive = 2.1;
+                pulseRate = 16;
+                pulseMin = 0.25;
+                gritRate = 32;
+                voices = new double[][] {
+                    { 1, 660, 620, 0.36 },
+                    { 1, 880, 820, 0.3 },
+                    { 0, 1320, 1180, 0.14 },
+                    { 2, 110, 96, 0.42 },
+                };
+                break;
+            case "siren":
+                seconds = 0.95;
+                drive = 2.7;
+                pulseRate = 28;
+                pulseMin = 0.2;
+                gritRate = 56;
+                sweepRate = 3.2;
+                sweepDepth = 0.42;
+                voices = new double[][] {
+                    { 0, 250, 460, 0.45 },
+                    { 1, 380, 620, 0.3 },
+                    { 2, 92, 120, 0.46 },
+                };
+                break;
+            case "nudge2000":
+                seconds = 0.7;
+                drive = 3.0;
+                pulseRate = 44;
+                pulseMin = 0.18;
+                gritRate = 88;
+                gritMin = 0.5;
+                voices = new double[][] {
+                    { 0, 130, 105, 0.6 },
+                    { 1, 196, 160, 0.5 },
+                    { 0, 262, 214, 0.34 },
+                    { 2, 66, 58, 0.3 },
+                };
+                break;
+            case "bell":
+                seconds = 1.0;
+                drive = 2.0;
+                pulseRate = 8;
+                pulseMin = 0.55;
+                gritRate = 16;
+                gritMin = 0.72;
+                voices = new double[][] {
+                    { 2, 880, 830, 0.4 },
+                    { 2, 1320, 1240, 0.26 },
+                    { 1, 1760, 1660, 0.12 },
+                    { 2, 440, 415, 0.32 },
+                };
+                break;
+            case "klaxon":
+                seconds = 0.85;
+                drive = 2.4;
+                pulseRate = 12;
+                pulseMin = 0.2;
+                gritRate = 24;
+                gritMin = 0.62;
+                sweepRate = 2.0;
+                sweepDepth = 0.12;
+                voices = new double[][] {
+                    { 1, 440, 392, 0.34 },
+                    { 1, 554, 494, 0.3 },
+                    { 0, 220, 196, 0.3 },
+                    { 2, 110, 98, 0.2 },
+                };
+                break;
+            case "desk":
+                seconds = 0.5;
+                drive = 3.2;
+                pulseRate = 18;
+                pulseMin = 0.3;
+                gritRate = 36;
+                gritMin = 0.5;
+                voices = new double[][] {
+                    { 0, 48, 38, 0.9 },
+                    { 1, 72, 58, 0.55 },
+                    { 0, 96, 76, 0.3 },
+                    { 2, 32, 27, 0.6 },
+                };
+                break;
+            case "turbine":
+                seconds = 1.0;
+                drive = 2.8;
+                pulseRate = 26;
+                pulseMin = 0.18;
+                gritRate = 52;
+                sweepRate = 2.2;
+                sweepDepth = 0.28;
+                voices = new double[][] {
+                    { 0, 160, 520, 0.45 },
+                    { 1, 240, 780, 0.28 },
+                    { 2, 60, 150, 0.4 },
+                };
+                break;
+            default:
+                voices = new double[][] {
+                    { 0, 92, 80, 0.68 },
+                    { 1, 138, 121, 0.46 },
+                    { 0, 184, 160, 0.34 },
+                    { 2, 58, 52, 0.38 },
+                };
+                break;
+        }
+
+        final int sampleRate = 44100;
+        final int sampleCount = (int) (sampleRate * seconds);
+        final short[] buffer = new short[sampleCount];
+        final double[] phases = new double[voices.length];
+        final double twoPi = 2 * Math.PI;
+        final double driveDivisor = Math.tanh(drive);
+
+        for (int index = 0; index < sampleCount; index += 1) {
+            double time = index / (double) sampleRate;
+            double progress = time / seconds;
+            double sweep = sweepRate > 0
+                ? 1 + sweepDepth * Math.sin(twoPi * sweepRate * time)
+                : 1;
+            double tone = 0;
+
+            for (int voice = 0; voice < voices.length; voice += 1) {
+                double from = voices[voice][1];
+                double to = voices[voice][2];
+                double frequency = from;
+
+                if (progress > 0.78) {
+                    frequency +=
+                        (to - from) * ((progress - 0.78) / 0.22);
+                }
+
+                phases[voice] +=
+                    (twoPi * frequency * sweep) / sampleRate;
+
+                double wave;
+                int shape = (int) voices[voice][0];
+
+                if (shape == 1) {
+                    wave = Math.sin(phases[voice]) >= 0 ? 1.0 : -1.0;
+                } else if (shape == 2) {
+                    wave = Math.sin(phases[voice]);
+                } else {
+                    wave =
+                        2 *
+                        ((phases[voice] / twoPi) % 1.0) -
+                        1;
+                }
+
+                tone += wave * voices[voice][3];
+            }
+
+            double pulse = Math.sin(twoPi * pulseRate * time) >= 0
+                ? 1.0
+                : pulseMin;
+            double grit = Math.sin(twoPi * gritRate * time) >= 0
+                ? 1.0
+                : gritMin;
+            double modulation = pulse * (0.82 + 0.18 * grit);
+
+            double attack = Math.min(1.0, time / 0.012);
+            double release = Math.min(1.0, (seconds - time) / 0.12);
+            double envelope = Math.max(0.0, Math.min(attack, release));
+
+            // Saturación tipo válvula: fuerte, compacta y sin cortes.
+            double sample =
+                (Math.tanh(tone * modulation * envelope * drive) /
+                    driveDivisor) *
+                0.98;
+
+            buffer[index] = (short) (
+                Math.max(-1, Math.min(1, sample)) * Short.MAX_VALUE
+            );
+        }
+
+        return new NudgeClip(buffer, seconds);
     }
 
     private static Vibrator getVibrator(Context context) {

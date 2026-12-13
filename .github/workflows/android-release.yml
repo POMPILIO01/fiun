@@ -53,8 +53,12 @@ jobs:
         run: |
           BASE_VERSION=$(node -p "require('./package.json').version")
           BASE_MINOR=${BASE_VERSION%.*}
-          VERSION="${BASE_MINOR}.${{ github.run_number }}"
-          CODE=$((20000 + ${{ github.run_number }}))
+          # Las builds locales de prueba ya avanzaron hasta la 1.14.42, así que
+          # la numeración publicada continúa desde la 1.14.43 (run 30 + 13) para
+          # que el APK siempre se instale como una actualización.
+          PATCH=$(( ${{ github.run_number }} + 13 ))
+          VERSION="${BASE_MINOR}.${PATCH}"
+          CODE=$((20000 + PATCH))
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
 

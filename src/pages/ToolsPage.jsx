@@ -1,23 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   ArrowLeft,
-  BatteryCharging,
   BellRing,
   CheckCircle2,
   ChevronRight,
+  Music2,
+  Play,
   ShieldOff,
-  Smartphone,
+  Volume2,
   Wrench,
 } from 'lucide-react'
+import Sheet from '../components/Sheet'
 import StatusCarouselRestrictions from '../components/StatusCarouselRestrictions'
 import { useApp } from '../context/AppContext'
 import {
-  getPriorityStatus,
   isNativeApp,
-  notifyNativeNudge,
-  requestBatteryOptimization,
-  requestNotificationPermission,
-  setPriorityService,
+  playNativeNudgeFeedback,
+  setNudgeSound as setNativeNudgeSound,
 } from '../services/nativeAlerts'
 import {
   getNudgeNotificationPermission,
@@ -26,60 +25,17 @@ import {
   shakeScreen,
   vibrateNudge,
 } from '../utils/nudge'
-
-const PERMISSION_ROWS = [
-  {
-    key: 'notifications',
-    icon: BellRing,
-    title: 'Notificaciones',
-    description: 'Muestra el aviso superior sin abrir Fiun.',
-    action: requestNotificationPermission,
-  },
-  {
-    key: 'battery',
-    icon: BatteryCharging,
-    title: 'Batería sin restricciones',
-    description: 'Android no suspende Fiun cuando está en segundo plano.',
-    action: requestBatteryOptimization,
-  },
-]
-
-function PermissionRow({ row, enabled, busy, onAllow }) {
-  const Icon = row.icon
-
-  return (
-    <li className={`tool-permission ${enabled ? 'is-enabled' : ''}`}>
-      <span className="tool-permission__icon" aria-hidden="true">
-        <Icon size={16} />
-      </span>
-
-      <span className="tool-permission__body">
-        <strong>{row.title}</strong>
-        <span>{row.description}</span>
-      </span>
-
-      {enabled ? (
-        <span className="tool-permission__state">
-          <CheckCircle2 size={15} aria-hidden="true" />
-          Activo
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm"
-          onClick={onAllow}
-          disabled={busy}
-        >
-          Permitir
-        </button>
-      )}
-    </li>
-  )
-}
+import {
+  NUDGE_SOUND_PRESETS,
+  getNudgeSoundPreset,
+  getNudgeSoundPresetId,
+  setNudgeSoundPresetId,
+} from '../utils/nudgeSound'
 
 export default function ToolsPage() {
   const {
     closePanel,
+    goBack,
     nudgesEnabled,
     openPanel,
     panel,
@@ -87,73 +43,39 @@ export default function ToolsPage() {
     toggleNudges,
   } = useApp()
 
-  const [priorityStatus, setPriorityStatus] = useState(null)
-  const [permissionBusy, setPermissionBusy] = useState(false)
   const [webPermission, setWebPermission] = useState(
     getNudgeNotificationPermission,
   )
+  const [nudgeSoundId, setNudgeSoundId] = useState(getNudgeSoundPresetId)
+  const [soundPickerOpen, setSoundPickerOpen] = useState(false)
 
   const showingNudges = panel === 'nudgeOptions'
-
-  async function refreshPriorityStatus() {
-    if (!isNativeApp) return
-    setPriorityStatus(await getPriorityStatus())
-  }
-
-  useEffect(() => {
-    if (!isNativeApp) return undefined
-
-    let active = true
-
-    getPriorityStatus()
-      .then((status) => {
-        if (active) setPriorityStatus(status)
-      })
-      .catch(() => {})
-
-    return () => {
-      active = false
-    }
-  }, [])
-
-  async function handlePermission(action) {
-    if (!isNativeApp || permissionBusy) return
-
-    setPermissionBusy(true)
-
-    try {
-      await action()
-      await refreshPriorityStatus()
-    } finally {
-      setPermissionBusy(false)
-    }
-  }
-
-  async function handleServiceToggle() {
-    if (!isNativeApp || permissionBusy) return
-
-    setPermissionBusy(true)
-
-    try {
-      setPriorityStatus(await setPriorityService(!priorityStatus?.service))
-    } finally {
-      setPermissionBusy(false)
-    }
-  }
+  const activeSound = getNudgeSoundPreset(nudgeSoundId)
 
   async function handleWebPermission() {
     const result = await requestNudgeNotificationPermission()
     setWebPermission(result)
   }
 
+  function handlePickSound(presetId) {
+    const applied = setNudgeSoundPresetId(presetId)
+
+    setNudgeSoundId(applied)
+    playNudgeSound(applied)
+
+    if (isNativeApp) setNativeNudgeSound(applied)
+  }
+
   function handleTestNudge() {
+    // Igual que un zumbido recibido: toda la pantalla tiembla ~0,65 s y suena
+    // el zumbido clásico de Windows Live Messenger, sin abrir avisos.
     if (isNativeApp) {
-      notifyNativeNudge('Fiun')
-      return
+      playNativeNudgeFeedback()
+    } else {
+      vibrateNudge()
+      playNudgeSound()
     }
 
-    vibrateNudge()
-    playNudgeSound()
     shakeScreen()
   }
 
@@ -169,23 +91,21 @@ export default function ToolsPage() {
     <div className="tools-page">
       <header className="chat-pane__head tools-head">
         <div className="tools-head__main">
-          {showingNudges && (
-            <button
-              type="button"
-              className="tools-head__back"
-              onClick={closePanel}
-              aria-label="Volver a Herramientas"
-              title="Volver"
-            >
-              <ArrowLeft size={19} aria-hidden="true" />
-            </button>
-          )}
+          <button
+            type="button"
+            className="tools-head__back"
+            onClick={goBack}
+            aria-label={showingNudges ? 'Volver a Herramientas' : 'Volver'}
+            title="Volver"
+          >
+            <ArrowLeft size={19} aria-hidden="true" />
+          </button>
 
           <div className="tools-head__copy">
             <h2>{showingNudges ? 'Zumbidos' : 'Herramientas'}</h2>
             <p>
               {showingNudges
-                ? 'Sonido, vibración y permisos'
+                ? 'Sonido, vibración y prueba'
                 : 'Opciones de Fiun'}
             </p>
           </div>
@@ -224,7 +144,7 @@ export default function ToolsPage() {
                   <h3 id="tool-nudges-title">Zumbidos de Fiun</h3>
                   <p>
                     {nudgesEnabled
-                      ? 'Suenan al máximo, vibran ~0,65 s y muestran el aviso superior sin abrir Fiun, aunque el teléfono esté bloqueado.'
+                      ? 'Suenan al máximo, vibran y muestran el aviso superior sin abrir Fiun, aunque el teléfono esté bloqueado.'
                       : 'Fiun no sonará ni vibrará cuando alguien te envíe un zumbido.'}
                   </p>
                 </div>
@@ -278,62 +198,27 @@ export default function ToolsPage() {
               )}
             </section>
 
-            {isNativeApp && (
-              <section
-                className="tool-card"
-                aria-labelledby="tool-permissions-title"
+            <section
+              className="tool-card tool-card--sound"
+              aria-labelledby="tool-sound-title"
+            >
+              <button
+                type="button"
+                className="tool-link"
+                onClick={() => setSoundPickerOpen(true)}
               >
-                <div className="tool-card__head">
-                  <span className="tool-card__icon" aria-hidden="true">
-                    <Smartphone size={20} />
-                  </span>
-                  <div className="tool-card__copy">
-                    <h3 id="tool-permissions-title">Permisos del zumbido</h3>
-                    <p>
-                      Concédelos una vez: Android los conserva al instalar una
-                      actualización encima de Fiun.
-                    </p>
-                  </div>
-                </div>
-
-                <ul className="tool-permissions">
-                  {PERMISSION_ROWS.map((row) => (
-                    <PermissionRow
-                      key={row.key}
-                      row={row}
-                      enabled={Boolean(priorityStatus?.[row.key])}
-                      busy={permissionBusy}
-                      onAllow={() => handlePermission(row.action)}
-                    />
-                  ))}
-                </ul>
-
-                <p className="tool-permissions-note">
-                  Fiun no se abre sobre la pantalla de bloqueo ni encima de
-                  otras apps: solo muestra el aviso superior.
-                </p>
-
-                <button
-                  type="button"
-                  className="btn btn--primary btn--wide"
-                  onClick={handleServiceToggle}
-                  disabled={permissionBusy}
-                >
-                  {priorityStatus?.service
-                    ? 'Desactivar servicio en segundo plano'
-                    : 'Activar servicio en segundo plano'}
-                </button>
-
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--wide"
-                  onClick={refreshPriorityStatus}
-                  disabled={permissionBusy}
-                >
-                  Volver a comprobar permisos
-                </button>
-              </section>
-            )}
+                <span className="tool-card__icon" aria-hidden="true">
+                  <Music2 size={20} />
+                </span>
+                <span className="tool-card__copy">
+                  <h3 id="tool-sound-title">Elegir sonido de zumbido</h3>
+                  <p>
+                    {activeSound.name} · {activeSound.description}
+                  </p>
+                </span>
+                <ChevronRight size={19} aria-hidden="true" />
+              </button>
+            </section>
           </div>
         ) : (
           <div className="tools-page__content">
@@ -353,7 +238,7 @@ export default function ToolsPage() {
                   <h3 id="tool-nudges-entry-title">Zumbidos</h3>
                   <p>
                     {nudgesEnabled
-                      ? 'Activados. Toca para ajustar el sonido, la vibración y los permisos.'
+                      ? 'Activados. Toca para ajustar el sonido y la vibración.'
                       : 'Desactivados. Toca para activarlos y ajustar sus opciones.'}
                   </p>
                 </span>
@@ -391,6 +276,87 @@ export default function ToolsPage() {
 
       {panel === 'statusRestrictions' && (
         <StatusCarouselRestrictions onClose={closePanel} />
+      )}
+
+      {soundPickerOpen && (
+        <Sheet
+          title="Elegir sonido de zumbido"
+          subtitle="Inspirados en Windows Live Messenger"
+          onClose={() => setSoundPickerOpen(false)}
+          className="sheet--nudge-sound"
+        >
+          <div className="nudge-sound-picker">
+            <div className="nudge-sound-picker__messenger">
+              <span className="nudge-sound-picker__logo" aria-hidden="true">
+                <BellRing size={17} />
+              </span>
+              <span className="nudge-sound-picker__brand">
+                <strong>Windows Live Messenger</strong>
+                <span>Sonidos de zumbido · elige tu favorito</span>
+              </span>
+              <span className="nudge-sound-picker__status">En línea</span>
+            </div>
+
+            <ul
+              className="nudge-sound-list"
+              role="radiogroup"
+              aria-label="Sonidos de zumbido"
+            >
+              {NUDGE_SOUND_PRESETS.map((preset, index) => {
+                const selected = preset.id === nudgeSoundId
+
+                return (
+                  <li key={preset.id}>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`nudge-sound-option ${
+                        selected ? 'is-selected' : ''
+                      }`}
+                      onClick={() => handlePickSound(preset.id)}
+                    >
+                      <span
+                        className="nudge-sound-option__index"
+                        aria-hidden="true"
+                      >
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+
+                      <span className="nudge-sound-option__copy">
+                        <strong>{preset.name}</strong>
+                        <span>{preset.description}</span>
+                      </span>
+
+                      <span
+                        className="nudge-sound-option__action"
+                        aria-hidden="true"
+                      >
+                        {selected ? (
+                          <>
+                            <CheckCircle2 size={15} />
+                            Elegido
+                          </>
+                        ) : (
+                          <>
+                            <Play size={13} fill="currentColor" />
+                            Escuchar
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+
+            <p className="nudge-sound-picker__hint">
+              <Volume2 size={14} aria-hidden="true" />
+              Toca un sonido para escucharlo y guardarlo. Se usará en los
+              zumbidos que recibas.
+            </p>
+          </div>
+        </Sheet>
       )}
     </div>
   )

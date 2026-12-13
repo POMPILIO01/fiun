@@ -19,7 +19,10 @@ import {
   SIGNATURE_STORAGE_KEY,
 } from '../config/signature'
 import {
+  applyColorMode,
+  DARK_MODE_STORAGE_KEY,
   DEFAULT_THEME_ID,
+  getStoredDarkMode,
   getThemeById,
   THEME_PRESETS,
   THEME_STORAGE_KEY,
@@ -28,8 +31,19 @@ import {
   DEFAULT_STATUS_BG_COLOR,
   normalizeStatusBackground,
 } from '../config/statusPalettes'
+import {
+  normalizeChatDecoration,
+  readChatDecorations,
+  writeChatDecorations,
+} from '../config/chatDecorations'
 import { supabase } from '../config/supabase'
 import { INITIAL_CONVERSATIONS } from '../data/conversations'
+import {
+  DEV_FOLLOW_CONTACTS,
+  DEV_FOLLOW_CONVERSATIONS,
+  DEV_FOLLOW_REQUESTS,
+  DEV_FOLLOW_STATES,
+} from '../data/follows'
 import { INITIAL_REVIEWS } from '../data/reviews'
 import { INITIAL_STATUSES } from '../data/statuses'
 import { STORES } from '../data/stores'
@@ -55,21 +69,20 @@ import {
   isNativeApp,
   notifyNativeNudge,
   playNativeNudgeFeedback,
+  setNudgeSound as setNativeNudgeSound,
   setNudgesEnabled as setNativeNudgesEnabled,
 } from '../services/nativeAlerts'
 import {
-  activityNotificationMessage,
-  fetchActivityNotification,
-  subscribeToActivityNotifications,
-  unsubscribeFromActivityNotifications,
-} from '../services/notifications'
-import {
   CONNECTION,
+  acceptFollowAgain,
+  blockUser,
+  deleteFollowForever,
   fetchFollowGraph,
   requestFollow,
   respondFollowRequest,
   subscribeToFollows,
   unfollowUser,
+  unblockUser,
   unsubscribeFromFollows,
 } from '../services/follows'
 import {
@@ -87,12 +100,12 @@ import {
   uploadStatusMedia,
 } from '../services/statuses'
 import { normalizeText } from '../utils/format'
+import { getNudgeSoundPresetId } from '../utils/nudgeSound'
 import { getStatusAuthorId } from '../utils/status'
 import {
   playNudgeSound,
   playReceiveBeep,
   shakeScreen,
-  showActivityNotification,
   showMessageNotification,
   showNudgeNotification,
   vibrateNudge,
@@ -125,6 +138,56 @@ function getInitialNudgesEnabled() {
     return window.localStorage.getItem(NUDGE_STORAGE_KEY) !== '0'
   } catch {
     return true
+  }
+}
+
+const BLOCKED_STORAGE_PREFIX = 'fiun-blocked-contacts'
+
+function normalizeBlockedContact(raw) {
+  if (!raw || typeof raw.id !== 'string' || !raw.id) return null
+
+  const name = String(raw.name ?? '').trim() || 'Contacto bloqueado'
+
+  return {
+    id: raw.id,
+    name,
+    photo: typeof raw.photo === 'string' ? raw.photo : '',
+    emoji:
+      typeof raw.emoji === 'string' && raw.emoji
+        ? raw.emoji
+        : name.charAt(0).toUpperCase(),
+    accent:
+      typeof raw.accent === 'string' && raw.accent ? raw.accent : '#0b6fd1',
+  }
+}
+
+function getInitialBlockedUsers(userId) {
+  if (!userId) return []
+
+  try {
+    const stored = JSON.parse(
+      window.localStorage.getItem(`${BLOCKED_STORAGE_PREFIX}-${userId}`) ??
+        '[]',
+    )
+
+    return Array.isArray(stored)
+      ? stored.map(normalizeBlockedContact).filter(Boolean)
+      : []
+  } catch {
+    return []
+  }
+}
+
+function saveBlockedUsers(userId, users) {
+  if (!userId) return
+
+  try {
+    window.localStorage.setItem(
+      `${BLOCKED_STORAGE_PREFIX}-${userId}`,
+      JSON.stringify(users),
+    )
+  } catch {
+    // El almacenamiento puede no estar disponible.
   }
 }
 
@@ -266,11 +329,16 @@ export function AppProvider({ children, authUser = null }) {
   }, [auth.profile, auth.isDev, authUser, localCurrentUser])
 
   const [themeId, setThemeId] = useState(getInitialThemeId)
+  const [darkMode, setDarkMode] = useState(getStoredDarkMode)
   const [signature, setSignature] = useState(getInitialSignature)
   const [activeTab, setActiveTab] = useState('chats')
-  const [stores, setStores] = useState(() => (isRemoteChat ? [] : STORES))
+  const [stores, setStores] = useState(() =>
+    isRemoteChat ? [] : [...STORES, ...DEV_FOLLOW_CONTACTS],
+  )
   const [conversations, setConversations] = useState(() =>
-    isRemoteChat ? [] : INITIAL_CONVERSATIONS,
+    isRemoteChat
+      ? []
+      : [...INITIAL_CONVERSATIONS, ...DEV_FOLLOW_CONVERSATIONS],
   )
   const [activeConversationId, setActiveConversationId] = useState(null)
   const [selectedStoreId, setSelectedStoreId] = useState(null)
@@ -298,10 +366,25 @@ export function AppProvider({ children, authUser = null }) {
   const [quickStatusId, setQuickStatusId] = useState(null)
   const [toast, setToast] = useState(null)
   const [nudgeNotice, setNudgeNotice] = useState(null)
-  const [followStates, setFollowStates] = useState(() => new Map())
-  const [followRequests, setFollowRequests] = useState([])
+  const [followStates, setFollowStates] = useState(() =>
+    isRemoteChat ? new Map() : new Map(DEV_FOLLOW_STATES),
+  )
+  const [followRequests, setFollowRequests] = useState(() =>
+    isRemoteChat ? [] : DEV_FOLLOW_REQUESTS,
+  )
   const [followContacts, setFollowContacts] = useState([])
   const [followNotice, setFollowNotice] = useState(null)
+  const [blockedUsers, setBlockedUsers] = useState(() =>
+    isRemoteChat ? [] : getInitialBlockedUsers(localCurrentUser.id),
+  )
+  const [chatDecorations, setChatDecorations] = useState(() =>
+    readChatDecorations(currentUser.id),
+  )
+
+  const blockedUserIds = useMemo(
+    () => new Set(blockedUsers.map((contact) => contact.id)),
+    [blockedUsers],
+  )
 
   useEffect(() => {
     try {
@@ -333,9 +416,9 @@ export function AppProvider({ children, authUser = null }) {
   const nativeAppActiveRef = useRef(true)
   const messageSoundRef = useRef(new Set())
   const messageSoundTimerRef = useRef(0)
-  const activitySeenRef = useRef(new Set())
   const followSignatureRef = useRef('')
   const followSeenRef = useRef(new Set())
+  const blockedUserIdsRef = useRef(new Set())
   const chatOriginRef = useRef(null)
   const [realtimeKey, setRealtimeKey] = useState(0)
 
@@ -349,6 +432,10 @@ export function AppProvider({ children, authUser = null }) {
   useEffect(() => {
     storesRef.current = stores
   }, [stores])
+
+  useEffect(() => {
+    blockedUserIdsRef.current = blockedUserIds
+  }, [blockedUserIds])
 
   useLayoutEffect(() => {
     const theme = getThemeById(themeId)
@@ -368,10 +455,14 @@ export function AppProvider({ children, authUser = null }) {
       String(theme.panelScrim ?? 0),
     )
 
+    applyColorMode(darkMode)
+
     const themeColorMeta = document.querySelector('meta[name="theme-color"]')
     themeColorMeta?.setAttribute(
       'content',
-      `hsl(${theme.hue}, 90%, 38%)`,
+      darkMode
+        ? `hsl(${theme.hue}, 30%, 12%)`
+        : `hsl(${theme.hue}, 90%, 38%)`,
     )
 
     try {
@@ -379,7 +470,7 @@ export function AppProvider({ children, authUser = null }) {
     } catch {
       // El almacenamiento puede no estar disponible.
     }
-  }, [themeId])
+  }, [darkMode, themeId])
 
   useEffect(() => {
     currentNavigationRef.current = normalizeNavigation({
@@ -522,30 +613,60 @@ export function AppProvider({ children, authUser = null }) {
    * Guarda el grafo de seguimiento y avisa si alguien nuevo quiere seguirte.
    * Se evita aplicar el mismo estado dos veces para no re-renderizar de más.
    */
-  const applyFollowGraph = useCallback((graph) => {
-    if (!graph) return
+  const applyFollowGraph = useCallback(
+    (graph) => {
+      if (!graph) return
 
-    const signature = graph.edges
-      .map((edge) => `${edge.id}:${edge.status}`)
-      .sort()
-      .join('|')
+      const blockedIds = graph.blockedIds ?? new Set()
+      const blockedList = (graph.blocked ?? [])
+        .filter((row) => row?.id && row.id !== remoteUserId)
+        .map((row) => {
+          const contact = row.profile ? mapProfileToContact(row.profile) : null
+          return normalizeBlockedContact(
+            contact ?? { id: row.id, name: 'Contacto bloqueado' },
+          )
+        })
+        .filter(Boolean)
 
-    if (signature === followSignatureRef.current) return
-    followSignatureRef.current = signature
+      const requests = graph.requests.filter(
+        (request) => !blockedIds.has(request.profile?.id),
+      )
 
-    setFollowStates(graph.stateByUserId)
-    setFollowRequests(graph.requests)
-    setFollowContacts(graph.accepted)
+      const signature = `${graph.edges
+        .map((edge) => `${edge.id}:${edge.status}`)
+        .sort()
+        .join('|')}||${[...blockedIds].sort().join(',')}`
 
-    const unseen = graph.requests.find(
-      (request) => !followSeenRef.current.has(request.id),
-    )
+      if (signature === followSignatureRef.current) return
+      followSignatureRef.current = signature
 
-    if (unseen) {
-      followSeenRef.current.add(unseen.id)
-      setFollowNotice(unseen)
-    }
-  }, [])
+      setFollowStates(graph.stateByUserId)
+      setFollowRequests(requests)
+      setFollowContacts(
+        graph.accepted.filter((profile) => !blockedIds.has(profile?.id)),
+      )
+      setBlockedUsers((previous) => {
+        const byId = new Map(
+          previous.map((contact) => [contact.id, contact]),
+        )
+
+        return blockedList.map((contact) => {
+          if (contact.name !== 'Contacto bloqueado') return contact
+          return byId.get(contact.id) ?? contact
+        })
+      })
+
+      const unseen = requests.find(
+        (request) => !followSeenRef.current.has(request.id),
+      )
+
+      if (unseen) {
+        followSeenRef.current.add(unseen.id)
+        setFollowNotice(unseen)
+      }
+    },
+    [remoteUserId],
+  )
 
   const refreshFollows = useCallback(async () => {
     if (!remoteUserId) return null
@@ -579,6 +700,12 @@ export function AppProvider({ children, authUser = null }) {
     if (!isNativeApp) return
     setNativeNudgesEnabled(nudgesEnabled)
   }, [nudgesEnabled])
+
+  // El servicio nativo también necesita conocer el sonido elegido.
+  useEffect(() => {
+    if (!isNativeApp) return
+    setNativeNudgeSound(getNudgeSoundPresetId())
+  }, [])
 
   const markDeliveredForConversations = useCallback(
     (list) => {
@@ -633,8 +760,9 @@ export function AppProvider({ children, authUser = null }) {
     const senderId = message.senderId ?? message.sender_id
 
     // Un zumbido enviado desde esta misma cuenta nunca debe sonar en el
-    // teléfono que lo envía.
+    // teléfono que lo envía, y uno de alguien bloqueado no se avisa.
     if (senderId && senderId === remoteUserId) return
+    if (senderId && blockedUserIdsRef.current.has(senderId)) return
 
     nudgeSeenRef.current.add(message.id)
 
@@ -702,6 +830,10 @@ export function AppProvider({ children, authUser = null }) {
     const conversationId = isObject
       ? message.conversationId ?? message.conversation_id
       : null
+
+    // Los mensajes de contactos bloqueados no generan aviso ni sonido.
+    if (senderId && blockedUserIdsRef.current.has(senderId)) return
+
     const sender = storesRef.current.find((item) => item.id === senderId)
     const senderName = sender?.name?.trim() || 'Alguien'
     const kind = isObject ? message.kind : 'text'
@@ -819,7 +951,8 @@ export function AppProvider({ children, authUser = null }) {
           for (const message of conversation.messages) {
             if (
               knownIds.has(message.id) ||
-              message.senderId === remoteUserId
+              message.senderId === remoteUserId ||
+              blockedUserIdsRef.current.has(message.senderId)
             ) {
               continue
             }
@@ -1057,6 +1190,9 @@ export function AppProvider({ children, authUser = null }) {
 
     const channel = subscribeToMessages(remoteUserId, {
       onInsert: (row) => {
+        // Un contacto bloqueado no puede reactivar la conversación con avisos.
+        if (blockedUserIdsRef.current.has(row.sender_id)) return
+
         if (row.sender_id !== remoteUserId) {
           markConversationDelivered(row.conversation_id).catch(() => {})
 
@@ -1125,72 +1261,6 @@ export function AppProvider({ children, authUser = null }) {
     triggerNudge,
   ])
 
-  // Avisos cuando alguien reacciona o comenta uno de tus estados.
-  useEffect(() => {
-    if (!remoteUserId) return undefined
-
-    const channel = subscribeToActivityNotifications(remoteUserId, {
-      onInsert: (row) => {
-        if (!row?.id || activitySeenRef.current.has(row.id)) return
-
-        activitySeenRef.current.add(row.id)
-        if (activitySeenRef.current.size > 200) {
-          activitySeenRef.current.clear()
-        }
-
-        fetchActivityNotification(row.id)
-          .then((notification) => {
-            if (!notification) return
-
-            const message = activityNotificationMessage(notification)
-            const appVisible = isNativeApp
-              ? nativeAppActiveRef.current &&
-                document.visibilityState === 'visible'
-              : document.visibilityState === 'visible' &&
-                document.hasFocus()
-
-            // En Android con la app cerrada el servicio nativo muestra el
-            // aviso; evitamos duplicarlo desde la WebView.
-            if (isNativeApp && !appVisible) return
-
-            playReceiveBeep()
-
-            if (appVisible) {
-              showToast(message)
-              return
-            }
-
-            const title =
-              notification.kind === 'status_comment'
-                ? 'Nuevo comentario en tu estado'
-                : 'Nueva reacción en tu estado'
-
-            if (
-              showActivityNotification(
-                title,
-                message,
-                `fiun-activity-${notification.statusId ?? notification.id}`,
-              )
-            ) {
-              wakeScreenForNudge()
-            }
-          })
-          .catch(() => {
-            // Si falla la consulta, el servicio nativo lo reintenta.
-          })
-      },
-      onStatus: (status) => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          window.setTimeout(() => {
-            setRealtimeKey((previous) => previous + 1)
-          }, 2500)
-        }
-      },
-    })
-
-    return () => unsubscribeFromActivityNotifications(channel)
-  }, [remoteUserId, realtimeKey, showToast])
-
   const selectTab = useCallback(
     (tab) => {
       const nextTab =
@@ -1224,6 +1294,27 @@ export function AppProvider({ children, authUser = null }) {
     },
     [navigateTo],
   )
+
+  // Herramientas es una pantalla secundaria (no está en la barra inferior), así
+  // que se abre encima del chat para que el botón Atrás y el gesto del sistema
+  // devuelvan a la pantalla anterior en lugar de quedarse atrapados.
+  const openTools = useCallback(() => {
+    const current = currentNavigationRef.current
+    const alreadyOpen =
+      current.activeTab === 'tools' &&
+      !current.activeConversationId &&
+      !current.selectedStoreId &&
+      !current.panel &&
+      !current.searchOpen &&
+      !current.quickStatusId
+
+    if (alreadyOpen) return
+
+    navigateTo({
+      ...BASE_NAVIGATION,
+      activeTab: 'tools',
+    })
+  }, [navigateTo])
 
   const selectConversation = useCallback(
     (conversationId) => {
@@ -1623,6 +1714,21 @@ export function AppProvider({ children, authUser = null }) {
     },
     [showToast],
   )
+
+  const toggleDarkMode = useCallback(() => {
+    const next = !darkMode
+
+    setDarkMode(next)
+    applyColorMode(next)
+
+    try {
+      window.localStorage.setItem(DARK_MODE_STORAGE_KEY, next ? '1' : '0')
+    } catch {
+      // El almacenamiento puede no estar disponible.
+    }
+
+    showToast(next ? 'Modo oscuro activado' : 'Modo claro activado')
+  }, [darkMode, showToast])
 
   const saveSignature = useCallback(
     (nextSignature) => {
@@ -2245,7 +2351,45 @@ export function AppProvider({ children, authUser = null }) {
         profile?.full_name?.trim() ||
         (profile?.username ? `@${profile.username}` : 'Esa persona')
 
-      if (!remoteUserId) return
+      if (!remoteUserId) {
+        const stateEntry = [...followStates.entries()].find(
+          ([, value]) => value?.requestId === requestId,
+        )
+        const profileId = request?.profile?.id ?? stateEntry?.[0]
+        if (!profileId) return
+
+        const store = stores.find((item) => item.id === profileId)
+        const resolvedName =
+          name === 'Esa persona' && store?.name ? store.name : name
+
+        setFollowNotice(null)
+        setFollowRequests((previous) =>
+          previous.filter((item) => item.id !== requestId),
+        )
+        setFollowStates((previous) => {
+          const next = new Map(previous)
+          const current = next.get(profileId)
+
+          next.set(profileId, {
+            ...(current ?? {}),
+            state: CONNECTION.accepted,
+            requestId: null,
+            direction: 'in',
+          })
+          return next
+        })
+        setStores((previous) =>
+          previous.map((item) =>
+            item.id === profileId
+              ? { ...item, connection: CONNECTION.accepted }
+              : item,
+          ),
+        )
+        showToast(
+          `Ahora ${resolvedName} y tú pueden chatear, enviarse zumbidos y ver sus estados.`,
+        )
+        return
+      }
 
       try {
         await respondFollowRequest(requestId, true)
@@ -2265,6 +2409,79 @@ export function AppProvider({ children, authUser = null }) {
     },
     [
       followRequests,
+      followStates,
+      refreshFollows,
+      refreshStatuses,
+      reloadRemoteChats,
+      remoteUserId,
+      showToast,
+      stores,
+    ],
+  )
+
+  /**
+   * Acepta una relación vetada desde su ficha, incluso si antes se rechazó.
+   * Se usa en «Vetados» y en el hilo para poder arrepentirse.
+   */
+  const acceptFollowFromStore = useCallback(
+    async (storeId) => {
+      if (!storeId || storeId === currentUser.id) return false
+
+      const store = storesRef.current.find((item) => item.id === storeId)
+      const profile = followStates.get(storeId)?.profile ?? null
+      const name =
+        store?.name ||
+        profile?.full_name?.trim() ||
+        (profile?.username ? `@${profile.username}` : 'Esa persona')
+
+      if (!remoteUserId) {
+        setFollowNotice(null)
+        setFollowRequests((previous) =>
+          previous.filter((item) => item.profile?.id !== storeId),
+        )
+        setFollowStates((previous) => {
+          const next = new Map(previous)
+          const current = next.get(storeId)
+
+          next.set(storeId, {
+            ...(current ?? {}),
+            state: CONNECTION.accepted,
+            requestId: null,
+            direction: 'in',
+          })
+          return next
+        })
+        setStores((previous) =>
+          previous.map((item) =>
+            item.id === storeId
+              ? { ...item, connection: CONNECTION.accepted }
+              : item,
+          ),
+        )
+        showToast(
+          `Ahora ${name} y tú pueden chatear, enviarse zumbidos y ver sus estados.`,
+        )
+        return true
+      }
+
+      try {
+        await acceptFollowAgain(storeId)
+        setFollowNotice(null)
+        await refreshFollows()
+        reloadRemoteChats()
+        refreshStatuses()
+        showToast(
+          `Ahora ${name} y tú pueden chatear, enviarse zumbidos y ver sus estados.`,
+        )
+        return true
+      } catch (error) {
+        showToast(error?.message || 'No se pudo aceptar la solicitud.')
+        return false
+      }
+    },
+    [
+      currentUser.id,
+      followStates,
       refreshFollows,
       refreshStatuses,
       reloadRemoteChats,
@@ -2281,7 +2498,35 @@ export function AppProvider({ children, authUser = null }) {
         profile?.full_name?.trim() ||
         (profile?.username ? `@${profile.username}` : 'Esa persona')
 
-      if (!remoteUserId) return
+      if (!remoteUserId) {
+        if (!request) return
+
+        setFollowNotice(null)
+        setFollowRequests((previous) =>
+          previous.filter((item) => item.id !== requestId),
+        )
+        setFollowStates((previous) => {
+          const next = new Map(previous)
+          const current = next.get(profile.id)
+
+          next.set(profile.id, {
+            ...(current ?? {}),
+            state: CONNECTION.rejected,
+            requestId: current?.requestId ?? requestId,
+            direction: 'in',
+          })
+          return next
+        })
+        setStores((previous) =>
+          previous.map((item) =>
+            item.id === profile.id
+              ? { ...item, connection: CONNECTION.rejected }
+              : item,
+          ),
+        )
+        showToast(`Solicitud de ${name} eliminada.`)
+        return
+      }
 
       try {
         await respondFollowRequest(requestId, false)
@@ -2297,6 +2542,66 @@ export function AppProvider({ children, authUser = null }) {
       }
     },
     [followRequests, refreshFollows, reloadRemoteChats, remoteUserId, showToast],
+  )
+
+  /**
+   * Elimina una relación vetada para siempre. Se usa en «Vetados» cuando ya no
+   * se quiere recuperar una solicitud rechazada.
+   */
+  const deleteFollowPermanently = useCallback(
+    async (storeId) => {
+      if (!storeId || storeId === currentUser.id) return false
+
+      const store = storesRef.current.find((item) => item.id === storeId)
+      const profile = followStates.get(storeId)?.profile ?? null
+      const name =
+        store?.name ||
+        profile?.full_name?.trim() ||
+        (profile?.username ? `@${profile.username}` : 'Esa persona')
+
+      if (!remoteUserId) {
+        setFollowNotice(null)
+        setFollowRequests((previous) =>
+          previous.filter((item) => item.profile?.id !== storeId),
+        )
+        setFollowStates((previous) => {
+          const next = new Map(previous)
+          next.delete(storeId)
+          return next
+        })
+        setStores((previous) =>
+          previous.map((item) =>
+            item.id === storeId
+              ? { ...item, connection: CONNECTION.none }
+              : item,
+          ),
+        )
+        showToast(`Solicitud de ${name} eliminada definitivamente.`)
+        return true
+      }
+
+      try {
+        await deleteFollowForever(storeId)
+        setFollowNotice(null)
+        await refreshFollows()
+        reloadRemoteChats()
+        showToast(`Solicitud de ${name} eliminada definitivamente.`)
+        return true
+      } catch (error) {
+        showToast(
+          error?.message || 'No se pudo eliminar la solicitud definitivamente.',
+        )
+        return false
+      }
+    },
+    [
+      currentUser.id,
+      followStates,
+      refreshFollows,
+      reloadRemoteChats,
+      remoteUserId,
+      showToast,
+    ],
   )
 
   const unfollowConnection = useCallback(
@@ -2338,6 +2643,165 @@ export function AppProvider({ children, authUser = null }) {
       return followStates.get(userId)?.state ?? CONNECTION.none
     },
     [followStates, remoteUserId],
+  )
+
+  const isBlocked = useCallback(
+    (userId) => Boolean(userId) && blockedUserIds.has(userId),
+    [blockedUserIds],
+  )
+
+  /** Bloquea a un contacto: corta la conexión y le impide volver a solicitar. */
+  const blockContact = useCallback(
+    async (contactOrId) => {
+      const storeId =
+        typeof contactOrId === 'string' ? contactOrId : contactOrId?.id
+      if (!storeId || storeId === currentUser.id) return false
+
+      const known = storesRef.current.find((item) => item.id === storeId)
+      const source =
+        known ?? (typeof contactOrId === 'object' ? contactOrId : null)
+      const contact = normalizeBlockedContact(source ?? { id: storeId })
+      const name = contact?.name ?? 'Este contacto'
+
+      if (blockedUserIdsRef.current.has(storeId)) {
+        showToast(`${name} ya está bloqueado.`)
+        return true
+      }
+
+      if (remoteUserId) {
+        try {
+          await blockUser(storeId)
+        } catch (error) {
+          showToast(
+            error?.message || 'No se pudo bloquear a este contacto.',
+          )
+          return false
+        }
+      }
+
+      setBlockedUsers((previous) => {
+        const next = previous.some((item) => item.id === storeId)
+          ? previous
+          : [...previous, contact]
+        blockedUserIdsRef.current = new Set(next.map((item) => item.id))
+        saveBlockedUsers(currentUser.id, next)
+        return next
+      })
+      setFollowRequests((previous) =>
+        previous.filter((request) => request.profile?.id !== storeId),
+      )
+      setFollowStates((previous) => {
+        if (!previous.has(storeId)) return previous
+        const next = new Map(previous)
+        next.delete(storeId)
+        return next
+      })
+
+      if (remoteUserId) {
+        await refreshFollows()
+        reloadRemoteChats()
+        refreshStatuses()
+      }
+
+      showToast(
+        `${name} fue bloqueado. Ya no podrá enviarte solicitudes de seguimiento.`,
+      )
+      return true
+    },
+    [
+      currentUser.id,
+      refreshFollows,
+      refreshStatuses,
+      reloadRemoteChats,
+      remoteUserId,
+      showToast,
+    ],
+  )
+
+  const unblockContact = useCallback(
+    async (contactOrId) => {
+      const storeId =
+        typeof contactOrId === 'string' ? contactOrId : contactOrId?.id
+      if (!storeId) return false
+
+      const known = blockedUsers.find((item) => item.id === storeId)
+      const name = known?.name ?? 'Este contacto'
+
+      if (remoteUserId) {
+        try {
+          await unblockUser(storeId)
+        } catch (error) {
+          showToast(
+            error?.message || 'No se pudo desbloquear a este contacto.',
+          )
+          return false
+        }
+      }
+
+      setBlockedUsers((previous) => {
+        const next = previous.filter((item) => item.id !== storeId)
+        blockedUserIdsRef.current = new Set(next.map((item) => item.id))
+        saveBlockedUsers(currentUser.id, next)
+        return next
+      })
+
+      if (remoteUserId) {
+        await refreshFollows()
+        reloadRemoteChats()
+      }
+
+      showToast(
+        `${name} fue desbloqueado. Ya puede volver a enviarte una solicitud.`,
+      )
+      return true
+    },
+    [
+      blockedUsers,
+      currentUser.id,
+      refreshFollows,
+      reloadRemoteChats,
+      remoteUserId,
+      showToast,
+    ],
+  )
+
+  /** Color o cinta de un chat concreto, guardado en este dispositivo. */
+  const decorateChat = useCallback(
+    (storeId, patch) => {
+      if (!storeId) return
+
+      setChatDecorations((previous) => {
+        const current = previous[storeId] ?? {
+          colorId: 'original',
+          stickerId: null,
+        }
+        const decoration = normalizeChatDecoration({ ...current, ...patch })
+        const next = { ...previous }
+
+        if (decoration) next[storeId] = decoration
+        else delete next[storeId]
+
+        writeChatDecorations(currentUser.id, next)
+        return next
+      })
+    },
+    [currentUser.id],
+  )
+
+  const clearChatDecoration = useCallback(
+    (storeId) => {
+      if (!storeId) return
+
+      setChatDecorations((previous) => {
+        if (!previous[storeId]) return previous
+
+        const next = { ...previous }
+        delete next[storeId]
+        writeChatDecorations(currentUser.id, next)
+        return next
+      })
+    },
+    [currentUser.id],
   )
 
   const toggleFollow = useCallback(
@@ -2518,12 +2982,18 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   const value = {
+    acceptFollowFromStore,
     acceptFollowRequest,
     activeConversationId,
     activeTab,
     addReview,
     addStatus,
     addStatusComment,
+    blockedUserIds,
+    blockedUsers,
+    blockContact,
+    chatDecorations,
+    clearChatDecoration,
     closePanel,
     closeQuickStatus,
     closeSearch,
@@ -2532,7 +3002,10 @@ export function AppProvider({ children, authUser = null }) {
     conversations,
     createContactChat,
     currentUser,
+    darkMode,
+    decorateChat,
     deleteConversation,
+    deleteFollowPermanently,
     deleteStatus,
     dismissFollowNotice,
     dismissNudgeNotice,
@@ -2549,6 +3022,7 @@ export function AppProvider({ children, authUser = null }) {
     goBack,
     hasChattedWithStore,
     hasReviewedStore,
+    isBlocked,
     markChatRead,
     markStatusViewed,
     nudgeNotice,
@@ -2558,6 +3032,7 @@ export function AppProvider({ children, authUser = null }) {
     openQuickStatus,
     openSearch,
     openStoreProfile,
+    openTools,
     panel,
     quickStatusId,
     reactToStatus,
@@ -2587,10 +3062,12 @@ export function AppProvider({ children, authUser = null }) {
     toast,
     toggleActiveUsers,
     toggleCarouselRestriction,
+    toggleDarkMode,
     toggleFollow,
     toggleNudges,
     toggleShareStatuses,
     toggleStatusSlider,
+    unblockContact,
     unfollowConnection,
     updateProfile,
   }

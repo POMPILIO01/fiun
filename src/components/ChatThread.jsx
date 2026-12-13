@@ -28,6 +28,7 @@ function vetoedBody(message) {
 
 export default function ChatThread({ conversation, store, onBack }) {
   const {
+    acceptFollowFromStore,
     acceptFollowRequest,
     currentUser,
     followStates,
@@ -46,6 +47,9 @@ export default function ChatThread({ conversation, store, onBack }) {
   const connected = connection === 'accepted'
   const followState = followStates.get(store.id) ?? null
   const requestId = followState?.requestId ?? null
+  const canAcceptRelation =
+    connection === 'pending_in' ||
+    (connection === 'rejected' && followState?.direction !== 'out')
 
   const peerMessages = conversation.messages.filter(
     (message) => message.senderId !== currentUser.id,
@@ -63,7 +67,9 @@ export default function ChatThread({ conversation, store, onBack }) {
       : connection === 'pending_in'
         ? `${store.name} quiere seguirte.`
         : connection === 'rejected'
-          ? `${store.name} no aceptó tu solicitud.`
+          ? followState?.direction === 'in'
+            ? `Eliminaste la solicitud de ${store.name}.`
+            : `${store.name} no aceptó tu solicitud.`
           : `Aún no sigues a ${store.name}.`
 
   const voice = useVoiceRecorder({
@@ -170,8 +176,12 @@ export default function ChatThread({ conversation, store, onBack }) {
   }
 
   async function handleAcceptRequest() {
-    if (!requestId) return
-    await acceptFollowRequest(requestId)
+    if (connection === 'pending_in' && requestId) {
+      await acceptFollowRequest(requestId)
+      return
+    }
+
+    await acceptFollowFromStore(store.id)
   }
 
   async function handleRejectRequest() {
@@ -255,9 +265,9 @@ export default function ChatThread({ conversation, store, onBack }) {
         <div className="thread-lockbar" role="status">
           <ShieldAlert size={15} aria-hidden="true" />
           <span>{lockText}</span>
-          {connection === 'pending_in' && requestId && (
+          {canAcceptRelation && (
             <button type="button" onClick={handleAcceptRequest}>
-              Aceptar
+              {connection === 'rejected' ? 'Aceptar de nuevo' : 'Aceptar'}
             </button>
           )}
         </div>
@@ -476,7 +486,9 @@ export default function ChatThread({ conversation, store, onBack }) {
                 : connection === 'pending_out'
                   ? `Tu solicitud sigue pendiente. Cuando ${store.name} la acepte, estos mensajes se unirán al chat.`
                   : connection === 'rejected'
-                    ? `${store.name} no aceptó tu solicitud. Puedes volver a pedirle seguir desde Contactos.`
+                    ? followState?.direction === 'in'
+                      ? `Eliminaste la solicitud de ${store.name}. Puedes aceptarla de nuevo para recuperar el chat.`
+                      : `${store.name} no aceptó tu solicitud. Puedes volver a pedirle seguir desde Contactos.`
                     : `Sigue a ${store.name} para desbloquear el chat completo.`}
             </p>
 

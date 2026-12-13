@@ -1,5 +1,10 @@
+import { useMemo } from 'react'
 import { MessageCircle, Store, Wrench } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import {
+  connectionForStore,
+  isVetoedConnection,
+} from '../utils/chat'
 
 const TABS = [
   { id: 'chats', label: 'Chats', icon: MessageCircle },
@@ -8,7 +13,27 @@ const TABS = [
 ]
 
 export default function BottomNav() {
-  const { activeTab, conversations, selectTab } = useApp()
+  const {
+    activeTab,
+    blockedUserIds,
+    conversations,
+    followStates,
+    selectTab,
+    stores,
+  } = useApp()
+
+  const chatCount = useMemo(
+    () =>
+      conversations.filter((conversation) => {
+        if (blockedUserIds.has(conversation.storeId)) return false
+
+        const store = stores.find((item) => item.id === conversation.storeId)
+        if (!store) return false
+
+        return !isVetoedConnection(connectionForStore(store, followStates))
+      }).length,
+    [blockedUserIds, conversations, followStates, stores],
+  )
 
   return (
     <nav className="bottom-nav" aria-label="Navegación principal">
@@ -27,9 +52,12 @@ export default function BottomNav() {
             >
               <span className="bottom-nav__icon">
                 <Icon size={22} strokeWidth={isActive ? 2.4 : 2} aria-hidden="true" />
-                {tab.id === 'chats' && conversations.length > 0 && (
-                  <span className="bottom-nav__badge" aria-label={`${conversations.length} conversaciones`}>
-                    {conversations.length}
+                {tab.id === 'chats' && chatCount > 0 && (
+                  <span
+                    className="bottom-nav__badge"
+                    aria-label={`${chatCount} conversaciones`}
+                  >
+                    {chatCount}
                   </span>
                 )}
               </span>

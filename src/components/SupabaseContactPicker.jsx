@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  Ban,
   Check,
   Clock,
   LoaderCircle,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
+import { useLongPress } from '../hooks/useLongPress'
 import { mapProfileToContact } from '../services/messaging'
 import {
   normalizeTerm,
@@ -62,30 +64,44 @@ function SearchResult({
   requestId,
   pending,
   pendingRequest,
+  blocked,
   onFollow,
   onAccept,
   onChat,
+  onLongPress,
 }) {
+  const { isPressing, handlers } = useLongPress(() =>
+    onLongPress?.(profileToContact(profile)),
+  )
   const name = profile.full_name || `@${profile.username}`
 
   return (
-    <li className="contact-result">
-      <ContactAvatar contact={profileToContact(profile)} size="md" />
+    <li
+      className={`contact-result ${isPressing ? 'is-pressing' : ''}`.trim()}
+    >
+      <div className="contact-result__person" {...handlers}>
+        <ContactAvatar contact={profileToContact(profile)} size="md" />
 
-      <span className="contact-result__body">
-        <span className="contact-result__name">{name}</span>
-        <span className="contact-result__meta">
-          @{profile.username} · <Presence status={profile.status} />
-        </span>
-        {profile.status_message && (
-          <span className="contact-result__note">
-            {profile.status_message}
+        <span className="contact-result__body">
+          <span className="contact-result__name">{name}</span>
+          <span className="contact-result__meta">
+            @{profile.username} · <Presence status={profile.status} />
           </span>
-        )}
-      </span>
+          {profile.status_message && (
+            <span className="contact-result__note">
+              {profile.status_message}
+            </span>
+          )}
+        </span>
+      </div>
 
       <span className="contact-result__actions">
-        {state === 'accepted' ? (
+        {blocked ? (
+          <span className="contact-result__blocked">
+            <Ban size={14} aria-hidden="true" />
+            Bloqueado
+          </span>
+        ) : state === 'accepted' ? (
           <span className="contact-result__saved">
             <Check size={14} aria-hidden="true" />
             Siguiendo
@@ -133,38 +149,49 @@ function SearchResult({
           </button>
         )}
 
-        <button
-          type="button"
-          className="contact-result__chat"
-          onClick={() => onChat(profile)}
-          aria-label={`Abrir chat con ${name}`}
-          title={`Abrir chat con ${name}`}
-        >
-          <MessageCircle size={16} aria-hidden="true" />
-        </button>
+        {!blocked && (
+          <button
+            type="button"
+            className="contact-result__chat"
+            onClick={() => onChat(profile)}
+            aria-label={`Abrir chat con ${name}`}
+            title={`Abrir chat con ${name}`}
+          >
+            <MessageCircle size={16} aria-hidden="true" />
+          </button>
+        )}
       </span>
     </li>
   )
 }
 
-function SavedContact({ profile, onChat }) {
+function SavedContact({ profile, onChat, onLongPress }) {
+  const { isPressing, handlers } = useLongPress(() =>
+    onLongPress?.(profileToContact(profile)),
+  )
   const name = profile.full_name || `@${profile.username}`
 
   return (
-    <li className="contact-result contact-result--saved">
-      <ContactAvatar contact={profileToContact(profile)} size="md" />
+    <li
+      className={`contact-result contact-result--saved ${
+        isPressing ? 'is-pressing' : ''
+      }`.trim()}
+    >
+      <div className="contact-result__person" {...handlers}>
+        <ContactAvatar contact={profileToContact(profile)} size="md" />
 
-      <span className="contact-result__body">
-        <span className="contact-result__name">{name}</span>
-        <span className="contact-result__meta">
-          @{profile.username} · <Presence status={profile.status} />
-        </span>
-        {profile.status_message && (
-          <span className="contact-result__note">
-            {profile.status_message}
+        <span className="contact-result__body">
+          <span className="contact-result__name">{name}</span>
+          <span className="contact-result__meta">
+            @{profile.username} · <Presence status={profile.status} />
           </span>
-        )}
-      </span>
+          {profile.status_message && (
+            <span className="contact-result__note">
+              {profile.status_message}
+            </span>
+          )}
+        </span>
+      </div>
 
       <button
         type="button"
@@ -233,13 +260,18 @@ function FollowRequestRow({
   )
 }
 
-export default function SupabaseContactPicker({ onClose, onPick }) {
+export default function SupabaseContactPicker({
+  onClose,
+  onPick,
+  onContactLongPress,
+}) {
   const {
     acceptFollowRequest,
     followContacts,
     followRequests,
     followStates,
     followUser,
+    isBlocked,
     refreshFollows,
     rejectFollowRequest,
     showToast,
@@ -458,9 +490,11 @@ export default function SupabaseContactPicker({ onClose, onPick }) {
                       pendingRequestId === requestIdOf(profile.id) &&
                       Boolean(requestIdOf(profile.id))
                     }
+                    blocked={isBlocked(profile.id)}
                     onFollow={handleFollow}
                     onAccept={handleAccept}
                     onChat={openChat}
+                    onLongPress={onContactLongPress}
                   />
                 ))}
               </ul>
@@ -529,6 +563,7 @@ export default function SupabaseContactPicker({ onClose, onPick }) {
                     key={profile.id}
                     profile={profile}
                     onChat={openChat}
+                    onLongPress={onContactLongPress}
                   />
                 ))}
               </ul>

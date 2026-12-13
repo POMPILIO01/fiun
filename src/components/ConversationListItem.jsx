@@ -1,27 +1,28 @@
-import { useEffect, useRef, useState } from 'react'
 import ContactAvatar from './ContactAvatar'
+import { getChatColor, getChatSticker } from '../config/chatDecorations'
 import { formatChatListTime } from '../utils/format'
 import { getLastMessage } from '../utils/chat'
-
-const LONG_PRESS_DURATION = 500
-const LONG_PRESS_TOLERANCE = 10
+import { useLongPress } from '../hooks/useLongPress'
 
 export default function ConversationListItem({
   conversation,
   store,
   isActive,
   currentUserId,
+  decoration,
   onSelect,
   onLongPress,
 }) {
-  const longPressTimer = useRef(null)
-  const pressStart = useRef({ x: 0, y: 0 })
-  const longPressTriggered = useRef(false)
-  const suppressClickUntil = useRef(0)
-  const [isPressing, setIsPressing] = useState(false)
+  const { isPressing, shouldSuppressClick, handlers } = useLongPress(
+    onLongPress ? () => onLongPress(conversation) : null,
+  )
 
   const lastMessage = getLastMessage(conversation)
   const isOwnLastMessage = lastMessage?.senderId === currentUserId
+  const unreadCount = conversation.messages.filter(
+    (message) =>
+      message.senderId !== currentUserId && message.status !== 'read',
+  ).length
   const isNudge = lastMessage?.kind === 'nudge'
   const isAudio = lastMessage?.kind === 'audio'
   const preview = lastMessage
@@ -34,75 +35,24 @@ export default function ConversationListItem({
         }`
     : 'Inicia la conversación'
 
-  useEffect(
-    () => () => {
-      if (longPressTimer.current) window.clearTimeout(longPressTimer.current)
-    },
-    [],
+  const color = getChatColor(decoration?.colorId)
+  const sticker = getChatSticker(decoration?.stickerId)
+  const hasColor = Boolean(
+    decoration?.colorId && decoration.colorId !== 'original',
   )
-
-  function clearLongPressTimer() {
-    if (longPressTimer.current) {
-      window.clearTimeout(longPressTimer.current)
-      longPressTimer.current = null
-    }
-  }
-
-  function cancelPress() {
-    clearLongPressTimer()
-    setIsPressing(false)
-  }
-
-  function handlePointerDown(event) {
-    if (!onLongPress || event.button !== 0) return
-
-    pressStart.current = { x: event.clientX, y: event.clientY }
-    longPressTriggered.current = false
-    setIsPressing(true)
-    clearLongPressTimer()
-
-    longPressTimer.current = window.setTimeout(() => {
-      longPressTimer.current = null
-      longPressTriggered.current = true
-      suppressClickUntil.current = Date.now() + 600
-      setIsPressing(false)
-      onLongPress(conversation)
-    }, LONG_PRESS_DURATION)
-  }
-
-  function handlePointerMove(event) {
-    if (!longPressTimer.current) return
-
-    const distance = Math.hypot(
-      event.clientX - pressStart.current.x,
-      event.clientY - pressStart.current.y,
-    )
-
-    if (distance > LONG_PRESS_TOLERANCE) cancelPress()
-  }
-
-  function handlePointerUp() {
-    cancelPress()
-  }
+  const decorationStyle = hasColor
+    ? {
+        '--chat-deco-top': color.top,
+        '--chat-deco-bottom': color.bottom,
+        '--chat-deco-border': color.border,
+        '--chat-deco-accent': color.accent,
+      }
+    : undefined
 
   function handleClick() {
-    if (Date.now() < suppressClickUntil.current) return
+    if (shouldSuppressClick()) return
 
     onSelect()
-  }
-
-  function handleContextMenu(event) {
-    if (!onLongPress) return
-
-    event.preventDefault()
-
-    if (longPressTriggered.current) return
-
-    clearLongPressTimer()
-    longPressTriggered.current = true
-    suppressClickUntil.current = Date.now() + 600
-    setIsPressing(false)
-    onLongPress(conversation)
   }
 
   return (
@@ -111,18 +61,26 @@ export default function ConversationListItem({
         type="button"
         className={`chat-item ${isActive ? 'is-active' : ''} ${
           isPressing ? 'is-pressing' : ''
-        }`}
+        } ${hasColor ? 'has-color' : ''} ${
+          sticker ? 'has-sticker' : ''
+        }`.trim()}
+        style={decorationStyle}
         onClick={handleClick}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={cancelPress}
-        onPointerLeave={cancelPress}
-        onContextMenu={handleContextMenu}
+        {...handlers}
         aria-current={isActive ? 'true' : undefined}
         aria-label={`${store.name}. Mantén presionado para más opciones.`}
-        title="Mantén presionado para más opciones"
+        title="Mantén presionado para decorar o eliminar"
       >
+        {sticker && (
+          <span
+            className="chat-item__sticker"
+            aria-hidden="true"
+            title={sticker.label}
+          >
+            {sticker.value}
+          </span>
+        )}
+
         <span className="chat-item__info">
           <span className="chat-item__top">
             <span className="chat-item__name">{store.name}</span>
@@ -146,6 +104,18 @@ export default function ConversationListItem({
             }`}
             aria-label={store.online ? 'En línea' : 'Desconectado'}
           />
+          {unreadCount > 0 && (
+            <span
+              className="chat-item__unread"
+              aria-label={`${unreadCount} ${
+                unreadCount === 1
+                  ? 'mensaje sin leer'
+                  : 'mensajes sin leer'
+              }`}
+            >
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
         </span>
       </button>
     </li>

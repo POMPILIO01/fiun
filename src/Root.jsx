@@ -1,4 +1,5 @@
 import App from './App'
+import AppLockGate from './components/AppLockGate'
 import AuthScreen from './components/AuthScreen'
 import AuthSplash from './components/AuthSplash'
 import UsernameScreen from './components/UsernameScreen'
@@ -39,7 +40,9 @@ export default function Root() {
 
   return (
     <AppProvider authUser={auth.user}>
-      <App />
+      <AppLockGate key={auth.user.id} userId={auth.user.id}>
+        <App />
+      </AppLockGate>
     </AppProvider>
   )
 }

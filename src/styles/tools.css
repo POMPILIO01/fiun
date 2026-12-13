@@ -20,8 +20,8 @@
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 38px;
-  height: 38px;
+  width: 42px;
+  height: 42px;
   border: 1px solid hsl(calc(var(--ui-h, 210) - 3.7), 73.7%, 80.6%);
   border-radius: 12px;
   background: #ffffff;
@@ -339,3 +339,266 @@
     font-size: 9.5px;
   }
 }
+
+/* ---------- Selector de sonido de zumbido (MSN) ---------- */
+
+.tool-card--sound .tool-card__icon {
+  background: linear-gradient(180deg, #e3f3ff 0%, #c9e6ff 100%);
+  color: #0b6cc4;
+}
+
+.sheet--nudge-sound {
+  border-color: #8ec6f5;
+  background: linear-gradient(180deg, #f8fcff 0%, #e8f3ff 100%);
+  box-shadow: 0 30px 80px -20px rgba(4, 38, 78, 0.62);
+}
+
+.sheet--nudge-sound .sheet__head {
+  border-bottom-color: #0a5bb0;
+  background:
+    radial-gradient(
+      120% 160% at 14% -40%,
+      rgba(255, 255, 255, 0.38),
+      transparent 60%
+    ),
+    linear-gradient(180deg, #62bdff 0%, #1e88e5 54%, #0b5fc0 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.sheet--nudge-sound .sheet__heading h2 {
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 2px rgba(0, 40, 90, 0.45);
+}
+
+.sheet--nudge-sound .sheet__heading p {
+  color: #e2f1ff;
+}
+
+.nudge-sound-picker {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+  background:
+    radial-gradient(
+      circle at 100% 0,
+      rgba(72, 164, 255, 0.18),
+      transparent 46%
+    ),
+    linear-gradient(180deg, #f9fcff 0%, #e8f3ff 100%);
+}
+
+.nudge-sound-picker__messenger {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid #9ecdf5;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #ffffff 0%, #e5f3ff 100%);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 4px 12px -10px #0b4c8f;
+}
+
+.nudge-sound-picker__logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #67c2ff 0%, #0b74d6 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 4px 8px -6px #063d75;
+}
+
+.nudge-sound-picker__brand {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.nudge-sound-picker__brand strong {
+  overflow: hidden;
+  color: #0b4c8f;
+  font-size: 12.5px;
+  font-weight: 850;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nudge-sound-picker__brand span {
+  overflow: hidden;
+  color: #5b7fa3;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nudge-sound-picker__status {
+  flex: none;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #eef7ef;
+  color: #2b7a3d;
+  font-size: 9.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.nudge-sound-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nudge-sound-option {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid #cde6fb;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #ffffff 0%, #f3f9ff 100%);
+  text-align: left;
+  box-shadow: 0 2px 6px -4px #0b4c8f;
+  transition: border-color 150ms ease, background 150ms ease,
+    box-shadow 150ms ease, transform 150ms ease;
+}
+
+.nudge-sound-option:hover {
+  border-color: #9ccdf5;
+  background: #f0f8ff;
+}
+
+.nudge-sound-option:active {
+  transform: scale(0.99);
+}
+
+.nudge-sound-option.is-selected {
+  border-color: #4aa3ee;
+  background:
+    radial-gradient(
+      120% 150% at 100% -20%,
+      rgba(72, 164, 255, 0.18),
+      transparent 62%
+    ),
+    linear-gradient(180deg, #eef8ff 0%, #d9edff 100%);
+  box-shadow:
+    inset 3px 0 0 #1e88e5,
+    0 4px 12px -8px rgba(11, 92, 192, 0.7);
+}
+
+.nudge-sound-option__index {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #67c2ff 0%, #0b74d6 100%);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 3px 7px -5px #063d75;
+}
+
+.nudge-sound-option__copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nudge-sound-option__copy strong {
+  color: #0b3f75;
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.nudge-sound-option__copy > span {
+  color: #5b7fa3;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.nudge-sound-option__action {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #e8f4ff;
+  color: #0b6cc4;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.nudge-sound-option:hover .nudge-sound-option__action {
+  background: #d8edff;
+}
+
+.nudge-sound-option.is-selected .nudge-sound-option__action {
+  background: #e6f7ec;
+  color: #237a3c;
+}
+
+.nudge-sound-picker__hint {
+  display: flex;
+  align-items: flex-start;
+  flex-shrink: 0;
+  gap: 6px;
+  margin: 2px 2px 0;
+  color: #5b7fa3;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.nudge-sound-picker__hint svg {
+  flex: none;
+  margin-top: 1px;
+  color: #0b74d6;
+}
+
+@media (max-width: 380px) {
+  .nudge-sound-picker {
+    padding: 10px 10px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .nudge-sound-option {
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .nudge-sound-option__action {
+    padding: 4px 6px;
+    font-size: 9px;
+  }
+
+  .nudge-sound-picker__status {
+    display: none;
+  }
+}
+

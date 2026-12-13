@@ -1,18 +1,223 @@
 /**
- * Sonido de zumbido sintetizado para Fiun.
+ * Sonidos de zumbido sintetizados para Fiun.
  *
- * Reproduce por código (sin archivos de audio ni dependencias) un zumbido
- * mecánico y agresivo de ~0,65 s inspirado en el "nudge" de los mensajeros
- * clásicos: una base grave de sierra y cuadrada, una ráfaga rápida de pulsos a
- * 32 Hz, armónicos altos para que se oiga nítido en el altavoz del teléfono y
- * una saturación suave que lo mantiene fuerte sin distorsionar.
+ * Todo se genera por código (sin archivos de audio ni dependencias) con un
+ * diseño inspirado en el "nudge" de los mensajeros clásicos: una base grave de
+ * sierra y cuadrada, una ráfaga rápida de pulsos, armónicos altos para que se
+ * oiga nítido en el altavoz del teléfono y una saturación suave que lo mantiene
+ * fuerte sin distorsionar. Hay varios sabores para que cada usuario elija el
+ * que más le guste.
  */
+
+export const NUDGE_SOUND_PRESETS = [
+  {
+    id: 'classic',
+    name: 'Clásico MSN',
+    description: 'El «brrr» original del zumbido de Windows Live Messenger.',
+  },
+  {
+    id: 'thunder',
+    name: 'Trueno profundo',
+    description: 'Graves potentes que hacen vibrar el altavoz.',
+  },
+  {
+    id: 'metal',
+    name: 'Sacudida metálica',
+    description: 'Un golpe seco, brillante y muy agresivo.',
+  },
+  {
+    id: 'alarm',
+    name: 'Alarma Messenger',
+    description: 'Timbre doble de los mensajeros de escritorio.',
+  },
+  {
+    id: 'siren',
+    name: 'Sirena retro',
+    description: 'Barrido de sirena imposible de ignorar.',
+  },
+  {
+    id: 'nudge2000',
+    name: 'Nudge 2000',
+    description: 'El clásico, más agudo y eléctrico.',
+  },
+  {
+    id: 'bell',
+    name: 'Campana de alerta',
+    description: 'Campanilla metálica de mensajería.',
+  },
+  {
+    id: 'klaxon',
+    name: 'Claxon retro',
+    description: 'Bocina de dos tonos que no pasa desapercibida.',
+  },
+  {
+    id: 'desk',
+    name: 'Golpe de escritorio',
+    description: 'Un batacazo grave que retumba en la mesa.',
+  },
+  {
+    id: 'turbine',
+    name: 'Turbina',
+    description: 'Motor que sube de revoluciones.',
+  },
+]
+
+const DEFAULT_PRESET_ID = 'classic'
+const PRESET_STORAGE_KEY = 'fiun-nudge-sound'
+
+/**
+ * Parámetros de síntesis. Cada voz es un oscilador; la ráfaga de pulsos crea
+ * el "brrr" mecánico y el barrido opcional añade el vaivén de la sirena.
+ */
+const PRESET_SYNTH = {
+  classic: {
+    duration: 0.65,
+    drive: 2.4,
+    highpass: 70,
+    lowpass: 4200,
+    toneGain: 0.62,
+    pulse: { base: 0.55, rate: 32, depth: 0.45, gritRate: 64, gritDepth: 0.18 },
+    voices: [
+      { type: 'sawtooth', from: 92, to: 80, gain: 0.68 },
+      { type: 'square', from: 138, to: 121, gain: 0.46 },
+      { type: 'sawtooth', from: 184, to: 160, gain: 0.34, detune: 7 },
+      { type: 'sine', from: 58, to: 52, gain: 0.38 },
+    ],
+  },
+  thunder: {
+    duration: 0.85,
+    drive: 2.9,
+    highpass: 45,
+    lowpass: 3000,
+    toneGain: 0.68,
+    pulse: { base: 0.58, rate: 22, depth: 0.5, gritRate: 44, gritDepth: 0.22 },
+    voices: [
+      { type: 'sawtooth', from: 60, to: 48, gain: 0.82 },
+      { type: 'square', from: 90, to: 76, gain: 0.52 },
+      { type: 'sawtooth', from: 126, to: 102, gain: 0.3, detune: -8 },
+      { type: 'sine', from: 40, to: 33, gain: 0.55 },
+    ],
+  },
+  metal: {
+    duration: 0.55,
+    drive: 3.4,
+    highpass: 120,
+    lowpass: 6800,
+    toneGain: 0.58,
+    pulse: { base: 0.5, rate: 52, depth: 0.5, gritRate: 104, gritDepth: 0.3 },
+    voices: [
+      { type: 'sawtooth', from: 152, to: 118, gain: 0.5 },
+      { type: 'square', from: 228, to: 176, gain: 0.58 },
+      { type: 'sawtooth', from: 336, to: 252, gain: 0.36, detune: 12 },
+      { type: 'sine', from: 76, to: 64, gain: 0.3 },
+    ],
+  },
+  alarm: {
+    duration: 0.9,
+    drive: 2.1,
+    highpass: 110,
+    lowpass: 5600,
+    toneGain: 0.55,
+    pulse: { base: 0.5, rate: 16, depth: 0.42, gritRate: 32, gritDepth: 0.16 },
+    voices: [
+      { type: 'square', from: 660, to: 620, gain: 0.36 },
+      { type: 'square', from: 880, to: 820, gain: 0.3, detune: 4 },
+      { type: 'sawtooth', from: 1320, to: 1180, gain: 0.14 },
+      { type: 'sine', from: 110, to: 96, gain: 0.42 },
+    ],
+  },
+  siren: {
+    duration: 0.95,
+    drive: 2.7,
+    highpass: 90,
+    lowpass: 5200,
+    toneGain: 0.6,
+    pulse: { base: 0.56, rate: 28, depth: 0.46, gritRate: 56, gritDepth: 0.2 },
+    sweep: { rate: 3.2, depth: 0.42 },
+    voices: [
+      { type: 'sawtooth', from: 250, to: 460, gain: 0.45 },
+      { type: 'square', from: 380, to: 620, gain: 0.3, detune: 9 },
+      { type: 'sine', from: 92, to: 120, gain: 0.46 },
+    ],
+  },
+  nudge2000: {
+    duration: 0.7,
+    drive: 3,
+    highpass: 100,
+    lowpass: 7000,
+    toneGain: 0.58,
+    pulse: { base: 0.55, rate: 44, depth: 0.5, gritRate: 88, gritDepth: 0.22 },
+    voices: [
+      { type: 'sawtooth', from: 130, to: 105, gain: 0.6 },
+      { type: 'square', from: 196, to: 160, gain: 0.5 },
+      { type: 'sawtooth', from: 262, to: 214, gain: 0.34, detune: 10 },
+      { type: 'sine', from: 66, to: 58, gain: 0.3 },
+    ],
+  },
+  bell: {
+    duration: 1,
+    drive: 2,
+    highpass: 300,
+    lowpass: 9000,
+    toneGain: 0.52,
+    pulse: { base: 0.78, rate: 8, depth: 0.2, gritRate: 16, gritDepth: 0.1 },
+    voices: [
+      { type: 'sine', from: 880, to: 830, gain: 0.4 },
+      { type: 'sine', from: 1320, to: 1240, gain: 0.26 },
+      { type: 'square', from: 1760, to: 1660, gain: 0.12, detune: 6 },
+      { type: 'sine', from: 440, to: 415, gain: 0.32 },
+    ],
+  },
+  klaxon: {
+    duration: 0.85,
+    drive: 2.4,
+    highpass: 180,
+    lowpass: 5000,
+    toneGain: 0.55,
+    pulse: { base: 0.6, rate: 12, depth: 0.4, gritRate: 24, gritDepth: 0.1 },
+    sweep: { rate: 2, depth: 0.12 },
+    voices: [
+      { type: 'square', from: 440, to: 392, gain: 0.34 },
+      { type: 'square', from: 554, to: 494, gain: 0.3, detune: 5 },
+      { type: 'sawtooth', from: 220, to: 196, gain: 0.3 },
+      { type: 'sine', from: 110, to: 98, gain: 0.2 },
+    ],
+  },
+  desk: {
+    duration: 0.5,
+    drive: 3.2,
+    highpass: 35,
+    lowpass: 2200,
+    toneGain: 0.75,
+    pulse: { base: 0.62, rate: 18, depth: 0.32, gritRate: 36, gritDepth: 0.18 },
+    voices: [
+      { type: 'sawtooth', from: 48, to: 38, gain: 0.9 },
+      { type: 'square', from: 72, to: 58, gain: 0.55 },
+      { type: 'sawtooth', from: 96, to: 76, gain: 0.3, detune: -6 },
+      { type: 'sine', from: 32, to: 27, gain: 0.6 },
+    ],
+  },
+  turbine: {
+    duration: 1,
+    drive: 2.8,
+    highpass: 100,
+    lowpass: 6000,
+    toneGain: 0.62,
+    pulse: { base: 0.58, rate: 26, depth: 0.4, gritRate: 52, gritDepth: 0.2 },
+    sweep: { rate: 2.2, depth: 0.28 },
+    voices: [
+      { type: 'sawtooth', from: 160, to: 520, gain: 0.45 },
+      { type: 'square', from: 240, to: 780, gain: 0.28, detune: 6 },
+      { type: 'sine', from: 60, to: 150, gain: 0.4 },
+    ],
+  },
+}
 
 let audioContext = null
 let audioKeepAlive = null
 let nudgeBus = null
 let unlockInstalled = false
-let saturationCurve = null
+const saturationCurves = new Map()
 
 function getAudioCtor() {
   if (typeof window === 'undefined') return null
@@ -94,6 +299,44 @@ function installAudioUnlock() {
 
 installAudioUnlock()
 
+/** Devuelve el preset guardado o el clásico si no hay ninguno válido. */
+export function getNudgeSoundPreset(id = getNudgeSoundPresetId()) {
+  return (
+    NUDGE_SOUND_PRESETS.find((preset) => preset.id === id) ??
+    NUDGE_SOUND_PRESETS[0]
+  )
+}
+
+export function getNudgeSoundPresetId() {
+  try {
+    const stored = window.localStorage.getItem(PRESET_STORAGE_KEY)
+
+    if (
+      stored &&
+      NUDGE_SOUND_PRESETS.some((preset) => preset.id === stored)
+    ) {
+      return stored
+    }
+  } catch {
+    // Sin localStorage (modo privado): usamos el sonido clásico.
+  }
+
+  return DEFAULT_PRESET_ID
+}
+
+/** Guarda el sonido elegido. Devuelve el id realmente aplicado. */
+export function setNudgeSoundPresetId(id) {
+  const preset = getNudgeSoundPreset(id).id
+
+  try {
+    window.localStorage.setItem(PRESET_STORAGE_KEY, preset)
+  } catch {
+    // El sonido seguirá sonando durante esta sesión.
+  }
+
+  return preset
+}
+
 /** Cadena master del zumbido: ganancia alta y compresor para no saturar. */
 function getNudgeBus(context) {
   if (nudgeBus && nudgeBus.context === context) return nudgeBus.output
@@ -121,26 +364,40 @@ function getNudgeBus(context) {
  * Curva de saturación suave tipo válvula. Deja el zumbido fuerte y compacto
  * sin que el pico golpee el altavoz con un corte duro.
  */
-function getSaturationCurve() {
-  if (saturationCurve) return saturationCurve
+function getSaturationCurve(drive) {
+  const key = drive.toFixed(2)
+  const cached = saturationCurves.get(key)
+  if (cached) return cached
 
   const samples = 2048
   const curve = new Float32Array(samples)
-  const drive = 2.4
 
   for (let index = 0; index < samples; index += 1) {
     const x = (index * 2) / (samples - 1) - 1
     curve[index] = Math.tanh(x * drive) / Math.tanh(drive)
   }
 
-  saturationCurve = curve
-  return saturationCurve
+  saturationCurves.set(key, curve)
+  return curve
+}
+
+function releaseNodes(nodes, delayMs) {
+  window.setTimeout(() => {
+    for (const node of nodes) {
+      try {
+        node.disconnect()
+      } catch {
+        // El nodo ya estaba desconectado.
+      }
+    }
+  }, delayMs)
 }
 
 /**
- * Zumbido de ~0,65 s. Devuelve true si el navegador pudo programarlo.
+ * Reproduce el zumbido elegido. Devuelve true si el navegador pudo
+ * programarlo.
  */
-export function playNudgeSound() {
+export function playNudgeSound(presetId = getNudgeSoundPresetId()) {
   try {
     const context = getAudioContext()
     if (!context) return false
@@ -149,9 +406,12 @@ export function playNudgeSound() {
       context.resume().catch(() => {})
     }
 
+    const preset =
+      PRESET_SYNTH[presetId] ?? PRESET_SYNTH[DEFAULT_PRESET_ID]
     const start = context.currentTime + 0.01
-    const duration = 0.65
+    const duration = preset.duration
     const master = getNudgeBus(context)
+    const nodes = []
 
     // Envolvente general con ataque casi instantáneo y caída corta.
     const envelope = context.createGain()
@@ -163,13 +423,13 @@ export function playNudgeSound() {
     // Ráfaga de pulsos: el LFO cuadrado modula la amplitud para crear el
     // característico "brrr" mecánico del zumbido.
     const pulse = context.createGain()
-    pulse.gain.setValueAtTime(0.55, start)
+    pulse.gain.setValueAtTime(preset.pulse.base, start)
 
     const lfo = context.createOscillator()
     const lfoDepth = context.createGain()
     lfo.type = 'square'
-    lfo.frequency.setValueAtTime(32, start)
-    lfoDepth.gain.value = 0.45
+    lfo.frequency.setValueAtTime(preset.pulse.rate, start)
+    lfoDepth.gain.value = preset.pulse.depth
     lfo.connect(lfoDepth)
     lfoDepth.connect(pulse.gain)
 
@@ -177,73 +437,74 @@ export function playNudgeSound() {
     const grit = context.createOscillator()
     const gritDepth = context.createGain()
     grit.type = 'square'
-    grit.frequency.setValueAtTime(64, start)
-    gritDepth.gain.value = 0.18
+    grit.frequency.setValueAtTime(preset.pulse.gritRate, start)
+    gritDepth.gain.value = preset.pulse.gritDepth
     grit.connect(gritDepth)
     gritDepth.connect(pulse.gain)
 
     // Filtros: quitamos el barro grave y recortamos el filo más estridente.
     const highPass = context.createBiquadFilter()
     highPass.type = 'highpass'
-    highPass.frequency.value = 70
+    highPass.frequency.value = preset.highpass
     highPass.Q.value = 0.7
 
     const lowPass = context.createBiquadFilter()
     lowPass.type = 'lowpass'
-    lowPass.frequency.value = 4200
+    lowPass.frequency.value = preset.lowpass
     lowPass.Q.value = 0.9
 
     // Saturador: sube la energía percibida y evita picos descontrolados.
     const shaper = context.createWaveShaper()
-    shaper.curve = getSaturationCurve()
+    shaper.curve = getSaturationCurve(preset.drive)
     shaper.oversample = '4x'
 
     const toneGain = context.createGain()
-    toneGain.gain.value = 0.62
+    toneGain.gain.value = preset.toneGain
 
-    // Osciladores: sierra grave + cuadrada media + sierra alta desafinada y un
-    // seno subgrave que le da cuerpo al golpe.
-    const low = context.createOscillator()
-    const lowGain = context.createGain()
-    low.type = 'sawtooth'
-    low.frequency.setValueAtTime(92, start)
-    low.frequency.setValueAtTime(92, start + duration * 0.78)
-    low.frequency.linearRampToValueAtTime(80, start + duration)
-    lowGain.gain.value = 0.68
+    const oscillators = []
 
-    const mid = context.createOscillator()
-    const midGain = context.createGain()
-    mid.type = 'square'
-    mid.frequency.setValueAtTime(138, start)
-    mid.frequency.setValueAtTime(138, start + duration * 0.78)
-    mid.frequency.linearRampToValueAtTime(121, start + duration)
-    midGain.gain.value = 0.46
+    // Barrido de frecuencia opcional para la sirena.
+    let sweepLfo = null
+    if (preset.sweep) {
+      sweepLfo = context.createOscillator()
+      sweepLfo.type = 'sine'
+      sweepLfo.frequency.value = preset.sweep.rate
+      oscillators.push(sweepLfo)
+    }
 
-    const high = context.createOscillator()
-    const highGain = context.createGain()
-    high.type = 'sawtooth'
-    high.frequency.setValueAtTime(184, start)
-    high.frequency.setValueAtTime(184, start + duration * 0.78)
-    high.frequency.linearRampToValueAtTime(160, start + duration)
-    high.detune.value = 7
-    highGain.gain.value = 0.34
+    for (const voice of preset.voices) {
+      const oscillator = context.createOscillator()
+      const voiceGain = context.createGain()
 
-    const rumble = context.createOscillator()
-    const rumbleGain = context.createGain()
-    rumble.type = 'sine'
-    rumble.frequency.setValueAtTime(58, start)
-    rumble.frequency.linearRampToValueAtTime(52, start + duration)
-    rumbleGain.gain.value = 0.38
+      oscillator.type = voice.type
+      oscillator.frequency.setValueAtTime(voice.from, start)
+      oscillator.frequency.setValueAtTime(
+        voice.from,
+        start + duration * 0.78,
+      )
+      oscillator.frequency.linearRampToValueAtTime(
+        voice.to,
+        start + duration,
+      )
 
-    low.connect(lowGain)
-    mid.connect(midGain)
-    high.connect(highGain)
-    rumble.connect(rumbleGain)
+      if (voice.detune) oscillator.detune.value = voice.detune
 
-    lowGain.connect(toneGain)
-    midGain.connect(toneGain)
-    highGain.connect(toneGain)
-    rumbleGain.connect(toneGain)
+      voiceGain.gain.value = voice.gain
+
+      if (sweepLfo) {
+        const sweepDepth = context.createGain()
+        sweepDepth.gain.value = voice.from * preset.sweep.depth
+        sweepLfo.connect(sweepDepth)
+        sweepDepth.connect(oscillator.frequency)
+        nodes.push(sweepDepth)
+      }
+
+      oscillator.connect(voiceGain)
+      voiceGain.connect(toneGain)
+
+      oscillators.push(oscillator)
+      nodes.push(voiceGain)
+    }
 
     toneGain.connect(pulse)
     pulse.connect(envelope)
@@ -252,7 +513,7 @@ export function playNudgeSound() {
     lowPass.connect(shaper)
     shaper.connect(master)
 
-    const oscillators = [low, mid, high, rumble, lfo, grit]
+    oscillators.push(lfo, grit)
 
     for (const oscillator of oscillators) {
       oscillator.start(start)
@@ -260,13 +521,9 @@ export function playNudgeSound() {
     }
 
     // Libera los nodos cuando termine el sonido.
-    window.setTimeout(() => {
-      for (const node of [
+    releaseNodes(
+      [
         ...oscillators,
-        lowGain,
-        midGain,
-        highGain,
-        rumbleGain,
         lfoDepth,
         gritDepth,
         pulse,
@@ -275,14 +532,10 @@ export function playNudgeSound() {
         highPass,
         lowPass,
         shaper,
-      ]) {
-        try {
-          node.disconnect()
-        } catch {
-          // El nodo ya estaba desconectado.
-        }
-      }
-    }, (duration + 0.2) * 1000)
+        ...nodes,
+      ],
+      (duration + 0.2) * 1000,
+    )
 
     return true
   } catch {

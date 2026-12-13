@@ -4,8 +4,8 @@ let wakeLockSentinel = null
 let wakeLockTimer = 0
 
 /** Zumbido sintetizado (Windows Live Messenger) a todo volumen. */
-export function playNudgeSound() {
-  return playSynthNudgeSound()
+export function playNudgeSound(presetId) {
+  return playSynthNudgeSound(presetId)
 }
 
 /** Vibración del zumbido: dos golpes secos, ~0,65 s en total. */
@@ -103,44 +103,6 @@ export function showMessageNotification(senderName, body) {
     const notification = new window.Notification(name, {
       body: String(body ?? '').trim() || 'Te ha enviado un mensaje.',
       tag: 'fiun-message',
-      renotify: true,
-      icon,
-      badge: icon,
-    })
-
-    notification.onclick = () => {
-      window.focus()
-      notification.close()
-    }
-
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * Notificación del sistema para reacciones y comentarios en los estados.
- * Funciona en escritorio/PWA cuando la pestaña está en segundo plano.
- */
-export function showActivityNotification(title, body, tag = 'fiun-activity') {
-  try {
-    if (
-      typeof window === 'undefined' ||
-      !('Notification' in window) ||
-      window.Notification.permission !== 'granted'
-    ) {
-      return false
-    }
-
-    if (document.visibilityState === 'visible' && document.hasFocus()) {
-      return false
-    }
-
-    const icon = new URL('fiun-icon-192.png', document.baseURI).href
-    const notification = new window.Notification(title || 'Fiun', {
-      body: String(body ?? '').trim() || 'Tienes una nueva interacción.',
-      tag,
       renotify: true,
       icon,
       badge: icon,

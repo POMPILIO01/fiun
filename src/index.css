@@ -98,6 +98,45 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+/*
+ * Modo oscuro metálico: los grises y azules profundos heredan el tono activo
+ * de la interfaz (--ui-h), así que la paleta cambia con el color elegido.
+ */
+:root[data-mode='dark'] {
+  --bg: hsl(calc(var(--ui-h, 210) - 3), 26%, 5%);
+  --surface: hsl(calc(var(--ui-h, 210) - 3), 22%, 7.9%);
+  --surface-2: hsl(calc(var(--ui-h, 210) - 2.5), 21%, 10.3%);
+  --surface-3: hsl(calc(var(--ui-h, 210) - 2), 23%, 13.2%);
+  --text: hsl(calc(var(--ui-h, 210) + 1), 30%, 94%);
+  --text-soft: hsl(calc(var(--ui-h, 210) - 1), 16%, 71%);
+  --text-faint: hsl(calc(var(--ui-h, 210) - 1), 14%, 53%);
+  --border: hsl(calc(var(--ui-h, 210) - 2), 18%, 19.5%);
+  --border-strong: hsl(calc(var(--ui-h, 210) - 2), 21%, 29%);
+
+  --brand: hsl(calc(var(--ui-h, 210) - 0.3), 80%, 60%);
+  --brand-strong: hsl(calc(var(--ui-h, 210) + 0.2), 86%, 69%);
+  --brand-soft: hsl(calc(var(--ui-h, 210) - 1), 42%, 15.5%);
+  --brand-glow: hsla(calc(var(--ui-h, 210) - 0.3), 88%, 62%, 0.24);
+  --on-brand: #ffffff;
+  --star: #f5b84d;
+  --success: #45d17f;
+  --success-soft: hsl(152, 42%, 13%);
+  --danger: #ff6f6a;
+
+  --wlm-deep: hsl(calc(var(--ui-h, 210) + 2.2), 48%, 12%);
+  --wlm-deep-2: hsl(calc(var(--ui-h, 210) + 2.8), 46%, 8%);
+  --wlm-mid: hsl(calc(var(--ui-h, 210) - 1), 48%, 21%);
+  --wlm-light: hsl(calc(var(--ui-h, 210) - 1.6), 26%, 26%);
+  --wlm-panel: hsl(calc(var(--ui-h, 210) - 3.3), 25%, 13%);
+
+  --shadow-sm:
+    0 1px 2px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 16px 34px -20px rgba(0, 0, 0, 0.85);
+  --shadow-lg: 0 36px 96px -40px rgba(0, 0, 0, 0.95);
+
+  color-scheme: dark;
+}
+
 *,
 *::before,
 *::after {

@@ -101,6 +101,13 @@ export function setNudgesEnabled(enabled) {
   return callNative(NativeFiunAlerts, 'setNudgesEnabled', { enabled })
 }
 
+/** Guarda el sonido elegido para el zumbido nativo y el servicio en segundo plano. */
+export function setNudgeSound(sound) {
+  return callNative(NativeFiunAlerts, 'setNudgeSound', {
+    sound: sound || 'classic',
+  })
+}
+
 /**
  * Activa el modo prioridad de Fiun: pide permiso de notificaciones y de
  * batería, y arranca el servicio que mantiene la app lista para los zumbidos.

@@ -3,6 +3,7 @@ import {
   Check,
   ChevronRight,
   Images,
+  Moon,
   Palette,
   PenLine,
   Share2,
@@ -40,6 +41,7 @@ const SHEET_COPY = {
 
 export default function PersonalizationPanel({ onClose }) {
   const {
+    darkMode,
     removeSignature,
     saveSignature,
     selectTheme,
@@ -49,6 +51,7 @@ export default function PersonalizationPanel({ onClose }) {
     signature,
     themeId,
     toggleActiveUsers,
+    toggleDarkMode,
     toggleShareStatuses,
     toggleStatusSlider,
   } = useApp()
@@ -130,7 +133,8 @@ export default function PersonalizationPanel({ onClose }) {
               <span className="customize-option__body">
                 <span className="customize-option__title">Interfaz</span>
                 <span className="customize-option__meta">
-                  Color {activeTheme.label} · slider y pantalla Activos
+                  Color {activeTheme.label} · {darkMode ? 'Oscuro' : 'Claro'} ·
+                  slider y Activos
                 </span>
               </span>
               <ChevronRight size={18} aria-hidden="true" />
@@ -398,6 +402,22 @@ export default function PersonalizationPanel({ onClose }) {
             </header>
 
             <div className="customize-toggles">
+              <button
+                type="button"
+                className={`customize-toggle customize-toggle--dark ${
+                  darkMode ? 'is-on' : ''
+                }`}
+                role="switch"
+                aria-checked={darkMode}
+                onClick={toggleDarkMode}
+              >
+                <span className="customize-toggle__icon">
+                  <Moon size={17} aria-hidden="true" />
+                </span>
+                <span className="customize-toggle__label">Modo oscuro</span>
+                <span className="toggle-switch" aria-hidden="true" />
+              </button>
+
               <button
                 type="button"
                 className={`customize-toggle ${

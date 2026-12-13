@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useId } from 'react'
 import { ArrowLeft, X } from 'lucide-react'
 
 export default function Sheet({
@@ -10,6 +10,8 @@ export default function Sheet({
   className = '',
   escapeDisabled = false,
 }) {
+  const titleId = useId()
+
   useEffect(() => {
     if (escapeDisabled) return undefined
 
@@ -31,7 +33,7 @@ export default function Sheet({
         className={`sheet ${className}`.trim()}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="sheet-title"
+        aria-labelledby={titleId}
       >
         <header className="sheet__head">
           <button
@@ -43,7 +45,7 @@ export default function Sheet({
             <ArrowLeft size={20} aria-hidden="true" />
           </button>
           <div className="sheet__heading">
-            <h2 id="sheet-title">{title}</h2>
+            <h2 id={titleId}>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
           <button

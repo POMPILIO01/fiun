@@ -8,6 +8,7 @@ import { App as CapacitorApp } from '@capacitor/app'
 import { Browser } from '@capacitor/browser'
 import { Capacitor } from '@capacitor/core'
 import { DEV_MODE, DEV_USER } from '../config/devAuth'
+import { prepareAppearanceForUser } from '../config/themes'
 import {
   cleanAuthCallbackUrl,
   NATIVE_AUTH_REDIRECT_URL,
@@ -147,6 +148,7 @@ export function AuthProvider({ children }) {
       }
 
       const nextSession = data?.session ?? null
+      if (nextSession?.user) prepareAppearanceForUser(nextSession.user)
       syncRealtimeAuth(nextSession)
       setSession(nextSession)
       setLoading(false)
@@ -161,6 +163,7 @@ export function AuthProvider({ children }) {
       (_event, nextSession) => {
         if (!active) return
 
+        if (nextSession?.user) prepareAppearanceForUser(nextSession.user)
         syncRealtimeAuth(nextSession)
         setSession(nextSession ?? null)
 

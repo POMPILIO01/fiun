@@ -1,4 +1,10 @@
 export const THEME_STORAGE_KEY = 'fiun-theme'
+export const DARK_MODE_STORAGE_KEY = 'fiun-dark-mode'
+
+/** Marca local de una cuenta recién creada (se consume al abrir la app). */
+export const NEW_ACCOUNT_THEME_KEY_PREFIX = 'fiun-new-account'
+/** Evita volver a resetear el aspecto de una cuenta ya inicializada. */
+export const THEME_INIT_KEY_PREFIX = 'fiun-theme-init'
 
 export const THEME_PRESETS = [
   {
@@ -66,4 +72,87 @@ export function getThemeById(themeId) {
   return (
     THEME_PRESETS.find((theme) => theme.id === themeId) ?? THEME_PRESETS[0]
   )
+}
+
+/** Modo oscuro guardado por la persona. Solo se activa si lo eligió. */
+export function getStoredDarkMode() {
+  try {
+    return window.localStorage.getItem(DARK_MODE_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** Vuelve al color y al modo nativos de Fiun. */
+export function resetStoredAppearance() {
+  try {
+    window.localStorage.removeItem(THEME_STORAGE_KEY)
+    window.localStorage.removeItem(DARK_MODE_STORAGE_KEY)
+  } catch {
+    // El almacenamiento puede no estar disponible.
+  }
+}
+
+/** Marca una cuenta recién registrada para que arranque con el color nativo. */
+export function markNewAccountAppearance(userId) {
+  if (!userId) return
+
+  try {
+    window.localStorage.setItem(
+      `${NEW_ACCOUNT_THEME_KEY_PREFIX}:${userId}`,
+      '1',
+    )
+  } catch {
+    // El almacenamiento puede no estar disponible.
+  }
+}
+
+/**
+ * Prepara el aspecto antes de montar la app:
+ *  - una cuenta recién creada empieza siempre con el color nativo;
+ *  - las cuentas ya inicializadas conservan el aspecto de este dispositivo.
+ */
+export function prepareAppearanceForUser(user) {
+  if (!user?.id) return
+
+  try {
+    const initKey = `${THEME_INIT_KEY_PREFIX}:${user.id}`
+    if (window.localStorage.getItem(initKey) === '1') return
+
+    const pendingKey = `${NEW_ACCOUNT_THEME_KEY_PREFIX}:${user.id}`
+    const pending = window.localStorage.getItem(pendingKey) === '1'
+    const createdAt = Date.parse(user.created_at ?? '')
+    const recentlyCreated =
+      Number.isFinite(createdAt) && Date.now() - createdAt < 5 * 60 * 1000
+
+    if (pending || recentlyCreated) resetStoredAppearance()
+
+    window.localStorage.setItem(initKey, '1')
+    window.localStorage.removeItem(pendingKey)
+  } catch {
+    // El almacenamiento puede no estar disponible.
+  }
+}
+
+/** Borra las marcas locales de una cuenta que se elimina. */
+export function clearAppearanceForUser(userId) {
+  if (!userId) return
+
+  try {
+    window.localStorage.removeItem(`${NEW_ACCOUNT_THEME_KEY_PREFIX}:${userId}`)
+    window.localStorage.removeItem(`${THEME_INIT_KEY_PREFIX}:${userId}`)
+  } catch {
+    // El almacenamiento puede no estar disponible.
+  }
+}
+
+/**
+ * Pinta el modo en el documento antes de que React monte la interfaz. Así la
+ * pantalla de carga, el login y la app arrancan siempre con el modo correcto.
+ */
+export function applyColorMode(isDark) {
+  const root = document.documentElement
+
+  root.dataset.mode = isDark ? 'dark' : 'light'
+  root.style.colorScheme = isDark ? 'dark' : 'light'
 }

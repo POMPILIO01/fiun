@@ -14,6 +14,7 @@ import { APP_CONFIG } from '../config/appConfig'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
 import { useUpdate } from '../context/update'
+import ContactActionsSheet from './ContactActionsSheet'
 import ContactPickerPanel from './ContactPickerPanel'
 import PersonalizationPanel from './PersonalizationPanel'
 import SettingsPanel from './SettingsPanel'
@@ -29,7 +30,7 @@ function HeaderActions({
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef(null)
-  const { selectTab } = useApp()
+  const { openTools } = useApp()
   const {
     available: updateAvailable,
     postponed: updatePostponed,
@@ -84,7 +85,7 @@ function HeaderActions({
 
   function handleTools() {
     setMenuOpen(false)
-    selectTab('tools')
+    openTools()
   }
 
   function handleSignIn() {
@@ -231,6 +232,7 @@ export default function AppHeader() {
 
   const [personalizationOpen, setPersonalizationOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [contactOptions, setContactOptions] = useState(null)
 
   const isMainChat =
     activeTab === 'chats' &&
@@ -298,6 +300,14 @@ export default function AppHeader() {
           subtitle="Encuentra un contacto y abre su chat"
           onClose={closeSearch}
           onPick={handlePickContact}
+          onContactLongPress={setContactOptions}
+        />
+      )}
+
+      {contactOptions && (
+        <ContactActionsSheet
+          contact={contactOptions}
+          onClose={() => setContactOptions(null)}
         />
       )}
     </header>

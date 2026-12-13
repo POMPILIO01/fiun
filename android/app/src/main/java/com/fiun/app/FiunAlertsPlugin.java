@@ -48,6 +48,7 @@ public class FiunAlertsPlugin extends Plugin {
         call.resolve();
     }
 
+    /** Activa o desactiva los zumbidos nativos (el permiso se conserva). */
     @PluginMethod
     public void setNudgesEnabled(PluginCall call) {
         Boolean requested = call.getBoolean("enabled", true);
@@ -60,6 +61,19 @@ public class FiunAlertsPlugin extends Plugin {
         JSObject result = statusObject();
         result.put("nudges", enabled);
         call.resolve(result);
+    }
+
+    /** Guarda el sonido de zumbido elegido (lo usa también el servicio). */
+    @PluginMethod
+    public void setNudgeSound(PluginCall call) {
+        String sound = call.getString("sound", "classic");
+
+        prefs()
+            .edit()
+            .putString("nudgeSound", sound == null ? "classic" : sound)
+            .apply();
+
+        call.resolve();
     }
 
     /**

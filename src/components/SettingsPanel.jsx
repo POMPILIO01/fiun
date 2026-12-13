@@ -1,16 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
+  AlertTriangle,
   AtSign,
-  BatteryCharging,
-  BellRing,
   Camera,
-  CheckCircle2,
+  Check,
   ChevronRight,
+  Fingerprint,
   ImagePlus,
+  KeyRound,
   LoaderCircle,
+  LockKeyhole,
+  Mail,
+  RefreshCw,
   ShieldCheck,
-  Smartphone,
+  Trash2,
   UserRound,
+  X,
 } from 'lucide-react'
 import {
   PROFILE_EMAIL_MAX_LENGTH,
@@ -19,14 +24,30 @@ import {
 } from '../config/profile'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
-import { useSavedContacts } from '../hooks/useSavedContacts'
 import {
-  getPriorityStatus,
-  isNativeApp,
-  requestBatteryOptimization,
-  requestNotificationPermission,
-  setPriorityService,
-} from '../services/nativeAlerts'
+  accountEmail,
+  accountHasPassword,
+  clearLocalAccountData,
+  deleteAccount,
+  requestAccountDeletionCode,
+} from '../services/account'
+import {
+  APP_LOCK_MAX_PIN,
+  APP_LOCK_MIN_PIN,
+  appLockLabel,
+  checkAppLockBiometry,
+  createAppLockPin,
+  hasAppLock,
+  isAppLockBiometricCancel,
+  isValidPin,
+  normalizePin,
+  readAppLock,
+  removeAppLockPin,
+  requestAppLockNow,
+  setAppLockBiometric,
+  verifyAppLockBiometric,
+  verifyAppLockPin,
+} from '../services/appLock'
 import {
   PRESENCE_OPTIONS,
   presenceDotClass,
@@ -42,7 +63,6 @@ import {
   readImageFile,
   shouldCropProfilePhoto,
 } from '../utils/images'
-import ContactAvatar from './ContactAvatar'
 import ImageCropDialog from './ImageCropDialog'
 import ProfileCover from './ProfileCover'
 import Sheet from './Sheet'
@@ -58,56 +78,17 @@ const SHEET_COPY = {
   },
   account: {
     title: 'Tu cuenta',
-    subtitle: 'Perfil real, estado y contactos',
+    subtitle: 'Perfil real y estado',
   },
-  priority: {
-    title: 'Prioridad y zumbidos',
-    subtitle: 'Notificaciones, batería y permisos de Android',
+  lock: {
+    title: 'Crear contraseña',
+    subtitle: 'Bloquea tu dispositivo con PIN o huella',
   },
-}
-
-function PriorityRow({
-  icon: Icon,
-  title,
-  description,
-  enabled,
-  onAction,
-  busy,
-}) {
-  return (
-    <li className={`priority-row ${enabled ? 'is-enabled' : ''}`}>
-      <span className="priority-row__icon" aria-hidden="true">
-        <Icon size={17} />
-      </span>
-
-      <span className="priority-row__body">
-        <strong>{title}</strong>
-        <span>{description}</span>
-      </span>
-
-      {enabled ? (
-        <span className="priority-row__state">
-          <CheckCircle2 size={15} aria-hidden="true" />
-          Activo
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm"
-          onClick={onAction}
-          disabled={busy}
-        >
-          Permitir
-        </button>
-      )}
-    </li>
-  )
 }
 
 export default function SettingsPanel({ onClose }) {
   const { currentUser, showToast, updateProfile } = useApp()
-  const { isDev, profile, refreshProfile, user } = useAuth()
-  const savedContacts = useSavedContacts(!isDev)
+  const { isDev, profile, refreshProfile, signOut, user } = useAuth()
   const [view, setView] = useState('menu')
   const [busyField, setBusyField] = useState(null)
   const [draft, setDraft] = useState({
@@ -129,42 +110,48 @@ export default function SettingsPanel({ onClose }) {
   const [bannerBusy, setBannerBusy] = useState(false)
   const [cropSource, setCropSource] = useState(null)
   const [cropBusy, setCropBusy] = useState(false)
-  const [priorityStatus, setPriorityStatus] = useState(null)
-  const [priorityBusy, setPriorityBusy] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteStep, setDeleteStep] = useState('confirm')
+  const [deleteInput, setDeleteInput] = useState('')
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+  const [deletePassword, setDeletePassword] = useState('')
+  const [deleteAppLock, setDeleteAppLock] = useState(null)
+  const [deletePin, setDeletePin] = useState('')
+  const [deleteBiometryAvailable, setDeleteBiometryAvailable] =
+    useState(false)
+  const [deleteHasPassword, setDeleteHasPassword] = useState(false)
+  const [deleteEmail, setDeleteEmail] = useState('')
+  const [deleteCodeBusy, setDeleteCodeBusy] = useState(false)
+  const [deleteCodeSent, setDeleteCodeSent] = useState(false)
+  const [deleteResendIn, setDeleteResendIn] = useState(0)
+  const [appLock, setAppLock] = useState(() => readAppLock(user?.id))
+  const [lockBiometry, setLockBiometry] = useState({
+    available: false,
+    native: false,
+  })
+  const [pinFormOpen, setPinFormOpen] = useState(false)
+  const [pinDraft, setPinDraft] = useState('')
+  const [pinConfirm, setPinConfirm] = useState('')
+  const [lockError, setLockError] = useState('')
+  const [lockBusy, setLockBusy] = useState(false)
   const isBusy = Boolean(busyField)
 
-  async function refreshPriorityStatus() {
-    if (!isNativeApp) return
+  const deleteFingerprintAvailable = Boolean(
+    deleteAppLock?.biometric && deleteBiometryAvailable,
+  )
+  const deletePinAvailable = Boolean(deleteAppLock?.pinHash)
+  const deleteOnlyEmail = !deleteHasPassword && !deleteFingerprintAvailable && !deletePinAvailable
 
-    const status = await getPriorityStatus()
-    setPriorityStatus(status)
-  }
+  useEffect(() => {
+    if (deleteResendIn <= 0) return undefined
 
-  async function handlePriorityPermission(action) {
-    if (!isNativeApp || priorityBusy) return
+    const timer = window.setTimeout(() => {
+      setDeleteResendIn((seconds) => Math.max(0, seconds - 1))
+    }, 1000)
 
-    setPriorityBusy(true)
-
-    try {
-      await action()
-      await refreshPriorityStatus()
-    } finally {
-      setPriorityBusy(false)
-    }
-  }
-
-  async function handlePriorityServiceToggle() {
-    if (!isNativeApp || priorityBusy) return
-
-    setPriorityBusy(true)
-
-    try {
-      await setPriorityService(!priorityStatus?.service)
-      await refreshPriorityStatus()
-    } finally {
-      setPriorityBusy(false)
-    }
-  }
+    return () => window.clearTimeout(timer)
+  }, [deleteResendIn])
 
   const accountDirty =
     accountDraft.full_name.trim() !== (profile?.full_name ?? '') ||
@@ -387,6 +374,357 @@ export default function SettingsPanel({ onClose }) {
     setView('menu')
   }
 
+  function openAppLockSettings() {
+    if (!user?.id) return
+
+    const current = readAppLock(user.id)
+
+    setAppLock(current)
+    setPinFormOpen(false)
+    setPinDraft('')
+    setPinConfirm('')
+    setLockError('')
+    setView('lock')
+
+    checkAppLockBiometry().then((info) => {
+      setLockBiometry({
+        available: Boolean(info.available),
+        native: Boolean(info.native),
+      })
+    })
+  }
+
+  function startPinForm() {
+    setPinDraft('')
+    setPinConfirm('')
+    setLockError('')
+    setPinFormOpen(true)
+  }
+
+  function cancelPinForm() {
+    if (lockBusy) return
+
+    setPinDraft('')
+    setPinConfirm('')
+    setLockError('')
+    setPinFormOpen(false)
+  }
+
+  async function handleSavePin(event) {
+    event.preventDefault()
+
+    if (!user?.id || lockBusy) return
+
+    if (!isValidPin(pinDraft)) {
+      setLockError(
+        `El PIN debe tener entre ${APP_LOCK_MIN_PIN} y ${APP_LOCK_MAX_PIN} dígitos.`,
+      )
+      return
+    }
+
+    if (pinDraft !== pinConfirm) {
+      setLockError('Los dos PIN no coinciden. Escríbelos otra vez.')
+      return
+    }
+
+    setLockBusy(true)
+    setLockError('')
+
+    try {
+      const next = await createAppLockPin(user.id, pinDraft)
+
+      setAppLock(next)
+      setPinDraft('')
+      setPinConfirm('')
+      setPinFormOpen(false)
+      showToast('PIN creado. Fiun se bloqueará con tu contraseña.')
+    } catch (error) {
+      setLockError(error?.message || 'No se pudo guardar el PIN.')
+    } finally {
+      setLockBusy(false)
+    }
+  }
+
+  function handleRemovePin() {
+    if (!user?.id || lockBusy) return
+
+    const next = removeAppLockPin(user.id)
+
+    setAppLock(next)
+    setPinFormOpen(false)
+    setLockError('')
+    showToast(
+      hasAppLock(next)
+        ? 'PIN eliminado. Seguirás protegido con tu huella.'
+        : 'Bloqueo desactivado. Fiun ya no pedirá contraseña.',
+    )
+  }
+
+  async function handleToggleBiometric() {
+    if (!user?.id || lockBusy) return
+
+    if (appLock.biometric) {
+      const next = setAppLockBiometric(user.id, false)
+
+      setAppLock(next)
+      showToast(
+        hasAppLock(next)
+          ? 'Huella desactivada.'
+          : 'Bloqueo desactivado. Fiun ya no pedirá contraseña.',
+      )
+      return
+    }
+
+    if (!lockBiometry.available) {
+      showToast(
+        lockBiometry.native
+          ? 'Este teléfono no tiene una huella registrada.'
+          : 'La huella solo está disponible en la app de Android.',
+      )
+      return
+    }
+
+    setLockBusy(true)
+    setLockError('')
+
+    try {
+      await verifyAppLockBiometric('Activa tu huella para bloquear Fiun.')
+      setAppLock(setAppLockBiometric(user.id, true))
+      showToast('Huella activada. Fiun se bloqueará con tu huella.')
+    } catch (error) {
+      if (!isAppLockBiometricCancel(error)) {
+        setLockError(error?.message || 'No se pudo verificar tu huella.')
+      }
+    } finally {
+      setLockBusy(false)
+    }
+  }
+
+  function handleLockNow() {
+    if (!hasAppLock(appLock)) return
+
+    requestAppLockNow()
+    onClose()
+  }
+
+  async function sendDeleteCode() {
+    if (deleteCodeBusy) return false
+
+    const email = deleteEmail || accountEmail(user)
+
+    if (!email) {
+      setDeleteError(
+        'Tu cuenta no tiene un correo disponible para enviar el código.',
+      )
+      return false
+    }
+
+    setDeleteCodeBusy(true)
+    setDeleteCodeSent(false)
+    setDeleteError('')
+
+    try {
+      await requestAccountDeletionCode()
+      setDeleteCodeSent(true)
+      setDeleteResendIn(60)
+      return true
+    } catch (error) {
+      setDeleteCodeSent(false)
+      setDeleteError(
+        error?.message || 'No se pudo enviar el código a tu correo.',
+      )
+      return false
+    } finally {
+      setDeleteCodeBusy(false)
+    }
+  }
+
+  async function openDeleteAccount() {
+    if (deleteBusy) return
+
+    setDeleteOpen(true)
+    setDeleteStep('confirm')
+    setDeleteInput('')
+    setDeletePin('')
+    setDeletePassword('')
+    setDeleteError('')
+    setDeleteCodeSent(false)
+    setDeleteResendIn(0)
+
+    const hasPassword = accountHasPassword(user)
+    const email = accountEmail(user)
+    setDeleteHasPassword(hasPassword)
+    setDeleteEmail(email)
+
+    const lock = readAppLock(user?.id)
+    setDeleteAppLock(lock)
+
+    let biometryAvailable = false
+
+    if (lock.biometric) {
+      try {
+        const info = await checkAppLockBiometry()
+        biometryAvailable = Boolean(info.available)
+      } catch {
+        biometryAvailable = false
+      }
+    }
+
+    setDeleteBiometryAvailable(biometryAvailable)
+
+    // Sin contraseña, huella ni PIN de la app solo queda el código por correo.
+    if (!hasPassword && !lock.pinHash && !(lock.biometric && biometryAvailable)) {
+      setDeleteStep('code')
+
+      if (email) {
+        await sendDeleteCode()
+      } else {
+        setDeleteError(
+          'Tu cuenta no tiene un correo disponible para enviar el código.',
+        )
+      }
+    }
+  }
+
+  function closeDeleteAccount() {
+    if (deleteBusy) return
+
+    setDeleteOpen(false)
+    setDeleteInput('')
+    setDeletePin('')
+    setDeletePassword('')
+    setDeleteError('')
+    setDeleteCodeSent(false)
+    setDeleteResendIn(0)
+  }
+
+  async function performAccountDeletion(verification = {}) {
+    setDeleteBusy(true)
+    setDeleteError('')
+
+    try {
+      await deleteAccount(verification)
+      clearLocalAccountData(user?.id)
+      setDeleteOpen(false)
+      await signOut()
+      return true
+    } catch (error) {
+      setDeleteError(
+        error?.message || 'No se pudo eliminar la cuenta. Inténtalo de nuevo.',
+      )
+      setDeleteBusy(false)
+      return false
+    }
+  }
+
+  async function handleAppLockBiometricDelete() {
+    if (deleteBusy || !user?.id) return
+
+    setDeleteBusy(true)
+    setDeleteError('')
+
+    try {
+      await verifyAppLockBiometric(
+        'Confirma tu huella para eliminar tu cuenta de Fiun y todos sus datos.',
+      )
+      await performAccountDeletion({ method: 'device' })
+    } catch (error) {
+      if (isAppLockBiometricCancel(error)) {
+        setDeleteBusy(false)
+        return
+      }
+
+      setDeleteError(
+        error?.message || 'No se pudo verificar tu huella en el dispositivo.',
+      )
+      setDeleteBusy(false)
+    }
+  }
+
+  async function handlePasswordDelete(event) {
+    event.preventDefault()
+
+    if (deleteBusy || !deletePassword) return
+
+    const deleted = await performAccountDeletion({
+      method: 'password',
+      password: deletePassword,
+    })
+
+    if (!deleted) setDeletePassword('')
+  }
+
+  function handleFingerprintDelete() {
+    if (deleteBusy) return
+
+    return handleAppLockBiometricDelete()
+  }
+
+  async function handleAppLockPinDelete(event) {
+    event.preventDefault()
+
+    if (deleteBusy || !user?.id) return
+
+    if (deletePin.length < APP_LOCK_MIN_PIN) {
+      setDeleteError(
+        `El PIN debe tener entre ${APP_LOCK_MIN_PIN} y ${APP_LOCK_MAX_PIN} dígitos.`,
+      )
+      return
+    }
+
+    setDeleteBusy(true)
+    setDeleteError('')
+
+    try {
+      const valid = await verifyAppLockPin(user.id, deletePin)
+
+      if (!valid) {
+        setDeletePin('')
+        setDeleteError('PIN incorrecto. No se eliminó la cuenta.')
+        setDeleteBusy(false)
+        return
+      }
+
+      await performAccountDeletion({ method: 'device' })
+    } catch (error) {
+      setDeletePin('')
+      setDeleteError(error?.message || 'No se pudo comprobar el PIN.')
+      setDeleteBusy(false)
+    }
+  }
+
+  async function handleCodeFallback() {
+    if (deleteBusy || deleteCodeBusy) return
+
+    setDeleteStep('code')
+    setDeleteInput('')
+    setDeleteError('')
+    setDeleteResendIn(0)
+    await sendDeleteCode()
+  }
+
+  async function handleCodeResend() {
+    if (deleteBusy || deleteCodeBusy || deleteResendIn > 0) return
+
+    setDeleteInput('')
+    await sendDeleteCode()
+  }
+
+  async function handleCodeDelete() {
+    if (deleteBusy || deleteCodeBusy) return
+
+    const code = deleteInput.trim()
+
+    if (!/^\d{6,10}$/.test(code)) {
+      setDeleteError('Escribe el código que enviamos a tu correo.')
+      return
+    }
+
+    const deleted = await performAccountDeletion({ method: 'email', code })
+
+    if (!deleted) setDeleteInput('')
+  }
+
   return (
     <Sheet
       title={SHEET_COPY[view].title}
@@ -399,25 +737,48 @@ export default function SettingsPanel({ onClose }) {
       <div className="sheet__body customize">
         {view === 'menu' && (
           <div className="customize-menu">
-            {!isDev && (
-              <button
-                type="button"
-                className="customize-option"
-                onClick={() => setView('account')}
+            <button
+              type="button"
+              className="customize-option"
+              onClick={() => setView('account')}
+            >
+              <span className="customize-option__icon">
+                <AtSign size={19} aria-hidden="true" />
+              </span>
+              <span className="customize-option__body">
+                <span className="customize-option__title">Cuenta</span>
+                <span className="customize-option__meta">
+                  @{profile?.username ?? 'sin usuario'} ·{' '}
+                  {presenceLabel(profile?.status)}
+                </span>
+              </span>
+              <ChevronRight size={18} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              className="customize-option"
+              onClick={openAppLockSettings}
+            >
+              <span
+                className={`customize-option__icon ${
+                  hasAppLock(appLock) ? 'is-locked' : ''
+                }`}
               >
-                <span className="customize-option__icon">
-                  <AtSign size={19} aria-hidden="true" />
+                <LockKeyhole size={19} aria-hidden="true" />
+              </span>
+              <span className="customize-option__body">
+                <span className="customize-option__title">
+                  {hasAppLock(appLock) ? 'Contraseña' : 'Crear contraseña'}
                 </span>
-                <span className="customize-option__body">
-                  <span className="customize-option__title">Cuenta</span>
-                  <span className="customize-option__meta">
-                    @{profile?.username ?? 'sin usuario'} ·{' '}
-                    {presenceLabel(profile?.status)}
-                  </span>
+                <span className="customize-option__meta">
+                  {hasAppLock(appLock)
+                    ? appLockLabel(appLock)
+                    : `PIN de ${APP_LOCK_MIN_PIN} a ${APP_LOCK_MAX_PIN} dígitos o huella`}
                 </span>
-                <ChevronRight size={18} aria-hidden="true" />
-              </button>
-            )}
+              </span>
+              <ChevronRight size={18} aria-hidden="true" />
+            </button>
 
             {isDev && (
               <button
@@ -438,34 +799,10 @@ export default function SettingsPanel({ onClose }) {
                 <ChevronRight size={18} aria-hidden="true" />
               </button>
             )}
-
-            {isNativeApp && (
-              <button
-                type="button"
-                className="customize-option"
-                onClick={() => {
-                  setView('priority')
-                  refreshPriorityStatus()
-                }}
-              >
-                <span className="customize-option__icon">
-                  <ShieldCheck size={19} aria-hidden="true" />
-                </span>
-                <span className="customize-option__body">
-                  <span className="customize-option__title">
-                    Prioridad y zumbidos
-                  </span>
-                  <span className="customize-option__meta">
-                    Notificaciones, batería y permisos de Android
-                  </span>
-                </span>
-                <ChevronRight size={18} aria-hidden="true" />
-              </button>
-            )}
           </div>
         )}
 
-        {view === 'account' && !isDev && (
+        {view === 'account' && (
           <section
             className="customize-section account-panel"
             aria-label="Tu cuenta de Fiun"
@@ -639,68 +976,285 @@ export default function SettingsPanel({ onClose }) {
               </div>
             </form>
 
-            <section className="account-contacts" aria-label="Tus contactos">
-              <div className="account-contacts__head">
-                <h3>
-                  Tus contactos <span>{savedContacts.contacts.length}</span>
-                </h3>
-                {savedContacts.loading && (
-                  <LoaderCircle
-                    size={14}
-                    className="auth-spin"
-                    aria-hidden="true"
-                  />
-                )}
+            <section
+              className="account-danger account-danger--embedded"
+              aria-labelledby="account-panel-delete-title"
+            >
+              <div className="account-danger__hero">
+                <span className="account-danger__icon" aria-hidden="true">
+                  <Trash2 size={24} />
+                </span>
+                <div>
+                  <h3 id="account-panel-delete-title">Eliminar mi cuenta</h3>
+                  <p>
+                    Esta acción es permanente. Se borrará tu cuenta de Fiun
+                    y todo lo que hayas creado, tanto en este teléfono como
+                    en el servidor.
+                  </p>
+                </div>
               </div>
 
-              {savedContacts.error && (
-                <p className="account-contacts__hint">
-                  {savedContacts.error}
-                </p>
-              )}
+              <ul className="account-danger__list">
+                <li>
+                  <Check size={14} aria-hidden="true" />
+                  Tu perfil, foto, banner, @usuario y estado
+                </li>
+                <li>
+                  <Check size={14} aria-hidden="true" />
+                  Mensajes, notas de voz, zumbidos y conversaciones
+                </li>
+                <li>
+                  <Check size={14} aria-hidden="true" />
+                  Estados, reacciones, comentarios y vistas
+                </li>
+                <li>
+                  <Check size={14} aria-hidden="true" />
+                  Contactos, solicitudes, bloqueos y notificaciones
+                </li>
+                <li>
+                  <Check size={14} aria-hidden="true" />
+                  Fotos y archivos guardados en la nube
+                </li>
+              </ul>
 
-              {!savedContacts.loading &&
-              !savedContacts.error &&
-              savedContacts.contacts.length === 0 ? (
-                <p className="account-contacts__hint">
-                  Todavía no sigues a nadie. Busca un @usuario y envíale una
-                  solicitud; aparecerá aquí cuando la acepte.
+              <div className="account-danger__notice">
+                <AlertTriangle size={16} aria-hidden="true" />
+                <p>
+                  No podrás recuperar tu cuenta ni tus mensajes. Te pediremos
+                  tu contraseña, tu huella o un código enviado a tu correo
+                  antes de eliminarla.
                 </p>
-              ) : (
-                <ul className="account-contacts__list">
-                  {savedContacts.contacts.map((item) => {
-                    const contact = item.profile
-                    const name =
-                      contact.full_name ||
-                      `@${contact.username}`
+              </div>
 
-                    return (
-                      <li key={item.id}>
-                        <ContactAvatar
-                          contact={{
-                            name,
-                            photo: contact.avatar_url ?? '',
-                            emoji: name.charAt(0).toUpperCase(),
-                            accent: '#0b6fd1',
-                          }}
-                          size="sm"
-                        />
-                        <span className="account-contacts__body">
-                          <strong>{name}</strong>
-                          <small>@{contact.username}</small>
-                        </span>
-                        <span
-                          className={`account-contacts__presence presence-dot ${presenceDotClass(
-                            contact.status,
-                          )}`}
-                          aria-label={presenceLabel(contact.status)}
-                        />
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
+              <div className="account-danger__actions">
+                <button
+                  type="button"
+                  className="btn btn--danger btn--sm"
+                  onClick={openDeleteAccount}
+                  disabled={deleteBusy}
+                >
+                  <Trash2 size={15} aria-hidden="true" />
+                  Eliminar mi cuenta
+                </button>
+              </div>
             </section>
+          </section>
+        )}
+
+        {view === 'lock' && (
+          <section
+            className="customize-section account-lock"
+            aria-label="Contraseña y bloqueo de Fiun"
+          >
+            <div className="account-lock__hero">
+              <span
+                className={`account-lock__icon ${
+                  hasAppLock(appLock) ? 'is-armed' : ''
+                }`}
+                aria-hidden="true"
+              >
+                <LockKeyhole size={24} />
+              </span>
+              <div>
+                <h3>
+                  {hasAppLock(appLock)
+                    ? 'Tu dispositivo está protegido'
+                    : 'Protege tu dispositivo'}
+                </h3>
+                <p>
+                  Bloquea Fiun con un PIN de {APP_LOCK_MIN_PIN} a{' '}
+                  {APP_LOCK_MAX_PIN} dígitos o con tu huella. Te lo pediremos al
+                  abrir la app y antes de eliminar tu cuenta.
+                </p>
+              </div>
+            </div>
+
+            <div
+              className={`account-lock__status ${
+                hasAppLock(appLock) ? 'is-armed' : ''
+              }`}
+            >
+              <ShieldCheck size={17} aria-hidden="true" />
+              <div>
+                <strong>{appLockLabel(appLock)}</strong>
+                <span>
+                  {hasAppLock(appLock)
+                    ? 'Puedes desbloquear con cualquiera de los métodos activos.'
+                    : 'Activa al menos un método para empezar a proteger la app.'}
+                </span>
+              </div>
+            </div>
+
+            <div className="account-lock__method">
+              <div className="account-lock__method-head">
+                <span className="account-lock__method-icon">
+                  <KeyRound size={18} aria-hidden="true" />
+                </span>
+                <div className="account-lock__method-body">
+                  <strong>
+                    PIN de {APP_LOCK_MIN_PIN} a {APP_LOCK_MAX_PIN} dígitos
+                  </strong>
+                  <span>
+                    {appLock.pinHash
+                      ? `PIN de ${appLock.pinLength} dígitos configurado`
+                      : 'Crea una contraseña numérica para la app'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="account-lock__method-actions">
+                {appLock.pinHash ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={startPinForm}
+                      disabled={lockBusy}
+                    >
+                      Cambiar PIN
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm account-lock__remove"
+                      onClick={handleRemovePin}
+                      disabled={lockBusy}
+                    >
+                      Quitar
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={startPinForm}
+                    disabled={lockBusy}
+                  >
+                    Crear PIN
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {pinFormOpen && (
+              <form className="account-lock__form" onSubmit={handleSavePin}>
+                <div className="account-lock__pin-fields">
+                  <label className="customize-field">
+                    <span className="customize-field__label">Nuevo PIN</span>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      pattern="[0-9]*"
+                      maxLength={APP_LOCK_MAX_PIN}
+                      value={pinDraft}
+                      placeholder={`${APP_LOCK_MIN_PIN} a ${APP_LOCK_MAX_PIN} dígitos`}
+                      autoFocus
+                      onChange={(event) => {
+                        setPinDraft(normalizePin(event.target.value))
+                        setLockError('')
+                      }}
+                    />
+                  </label>
+                  <label className="customize-field">
+                    <span className="customize-field__label">
+                      Repite el PIN
+                    </span>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      pattern="[0-9]*"
+                      maxLength={APP_LOCK_MAX_PIN}
+                      value={pinConfirm}
+                      placeholder="Repite el PIN"
+                      onChange={(event) => {
+                        setPinConfirm(normalizePin(event.target.value))
+                        setLockError('')
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {lockError && (
+                  <p className="account-lock__error" role="alert">
+                    {lockError}
+                  </p>
+                )}
+
+                <div className="account-lock__form-actions">
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={cancelPinForm}
+                    disabled={lockBusy}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn--primary btn--sm"
+                    disabled={lockBusy}
+                  >
+                    {lockBusy ? (
+                      <LoaderCircle
+                        size={15}
+                        className="auth-spin"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    Guardar PIN
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="account-lock__method account-lock__method--biometric">
+              <div className="account-lock__method-head">
+                <div className="account-lock__method-body">
+                  <strong className="account-lock__biometric-line">
+                    Activa tu huella para bloquear Fiun
+                  </strong>
+                </div>
+                <button
+                  type="button"
+                  className={`account-lock__switch ${
+                    appLock.biometric ? 'is-on' : ''
+                  }`}
+                  role="switch"
+                  aria-checked={appLock.biometric}
+                  aria-label="Activa tu huella para bloquear Fiun"
+                  onClick={handleToggleBiometric}
+                  disabled={
+                    lockBusy || (!appLock.biometric && !lockBiometry.available)
+                  }
+                >
+                  <span className="toggle-switch" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {!pinFormOpen && lockError && (
+              <p className="account-lock__error" role="alert">
+                {lockError}
+              </p>
+            )}
+
+            {hasAppLock(appLock) && (
+              <button
+                type="button"
+                className="btn btn--ghost account-lock__now"
+                onClick={handleLockNow}
+              >
+                <LockKeyhole size={15} aria-hidden="true" />
+                Bloquear ahora
+              </button>
+            )}
+
+            <p className="account-lock__note">
+              <ShieldCheck size={14} aria-hidden="true" />
+              Tu PIN se guarda protegido en este dispositivo y nunca se envía
+              al servidor.
+            </p>
           </section>
         )}
 
@@ -848,78 +1402,358 @@ export default function SettingsPanel({ onClose }) {
           </section>
         )}
 
-        {view === 'priority' && isNativeApp && (
-          <section
-            className="customize-section priority-panel"
-            aria-label="Prioridad de Fiun en Android"
-          >
-            <div className="priority-hero">
-              <span className="priority-hero__icon" aria-hidden="true">
-                <Smartphone size={24} />
-              </span>
-              <div>
-                <h3>Que el zumbido no se escape</h3>
-                <p>
-                  Fiun enciende la pantalla unos segundos y muestra solo el
-                  aviso superior, sin abrirse sobre el bloqueo ni encima de
-                  otras apps.
-                </p>
-              </div>
-            </div>
-
-            <ul className="priority-list">
-              <PriorityRow
-                icon={BellRing}
-                title="Notificaciones"
-                description="Muestra el aviso «Te han enviado un zumbido» arriba."
-                enabled={Boolean(priorityStatus?.notifications)}
-                onAction={() =>
-                  handlePriorityPermission(requestNotificationPermission)
-                }
-                busy={priorityBusy}
-              />
-
-              <PriorityRow
-                icon={BatteryCharging}
-                title="Batería sin restricciones"
-                description="Android no suspende Fiun cuando está en segundo plano."
-                enabled={Boolean(priorityStatus?.battery)}
-                onAction={() =>
-                  handlePriorityPermission(requestBatteryOptimization)
-                }
-                busy={priorityBusy}
-              />
-            </ul>
-
-            <button
-              type="button"
-              className="btn btn--primary btn--wide"
-              onClick={handlePriorityServiceToggle}
-              disabled={priorityBusy}
-            >
-              {priorityStatus?.service
-                ? 'Desactivar servicio en segundo plano'
-                : 'Activar servicio en segundo plano'}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn--ghost btn--wide"
-              onClick={refreshPriorityStatus}
-              disabled={priorityBusy}
-            >
-              Volver a comprobar permisos
-            </button>
-
-            <p className="priority-note">
-              Android puede pedir confirmación en cada permiso. Vuelve a esta
-              pantalla después de concederlos para comprobar su estado. Fiun
-              nunca se abre sobre el bloqueo ni encima de otras apps: el
-              zumbido se queda en el aviso superior.
-            </p>
-          </section>
-        )}
       </div>
+
+      {deleteOpen && (
+        <div
+          className="veto-confirm-backdrop msn-confirm-backdrop account-delete-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeDeleteAccount()
+          }}
+        >
+          <section
+            className="veto-confirm account-delete"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="account-delete-title"
+            aria-describedby="account-delete-text"
+          >
+            <button
+              type="button"
+              className="account-delete__close"
+              onClick={closeDeleteAccount}
+              disabled={deleteBusy}
+              aria-label="Cerrar"
+            >
+              <X size={17} aria-hidden="true" />
+            </button>
+
+            <span
+              className="veto-confirm__icon veto-confirm__icon--danger"
+              aria-hidden="true"
+            >
+              <Trash2 size={22} />
+            </span>
+
+            <h3 id="account-delete-title">¿Eliminar tu cuenta?</h3>
+            <p id="account-delete-text">
+              Se borrarán tu perfil y todos tus datos de Fiun. Esta acción no se
+              puede deshacer.
+            </p>
+
+            {deleteStep === 'confirm' && (
+              <form
+                className="account-delete__password"
+                onSubmit={handlePasswordDelete}
+              >
+                <div className="account-delete__security">
+                  <span>
+                    <ShieldCheck size={16} aria-hidden="true" />
+                    {deleteHasPassword && deleteFingerprintAvailable
+                      ? 'Confirma con tu contraseña o con tu huella.'
+                      : deleteHasPassword
+                        ? 'Confirma con la contraseña de tu cuenta.'
+                        : deleteFingerprintAvailable
+                          ? 'Confirma con tu huella para continuar.'
+                          : 'Confirma con el PIN de tu app para continuar.'}
+                  </span>
+                </div>
+
+                {deleteHasPassword && (
+                  <label className="customize-field account-delete__field account-delete__field--password">
+                    <span className="customize-field__label">
+                      Contraseña de tu cuenta
+                    </span>
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      value={deletePassword}
+                      onChange={(event) => {
+                        setDeletePassword(event.target.value)
+                        setDeleteError('')
+                      }}
+                      placeholder="Escribe tu contraseña"
+                      aria-label="Contraseña de la cuenta"
+                      autoFocus
+                    />
+                  </label>
+                )}
+
+                {deleteError && (
+                  <p className="account-delete__error" role="alert">
+                    {deleteError}
+                  </p>
+                )}
+
+                {deleteFingerprintAvailable && (
+                  <>
+                    <div className="account-delete__divider">
+                      <span>o confirma con</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--wide account-delete__fingerprint"
+                      onClick={handleFingerprintDelete}
+                      disabled={deleteBusy}
+                    >
+                      {deleteBusy ? (
+                        <LoaderCircle
+                          size={16}
+                          className="veto-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Fingerprint size={16} aria-hidden="true" />
+                      )}
+                      {deleteBusy ? 'Verificando…' : 'Usar huella y eliminar'}
+                    </button>
+                  </>
+                )}
+
+                {deletePinAvailable && (
+                  <button
+                    type="button"
+                    className="account-delete__link"
+                    onClick={() => {
+                      setDeleteStep('pin')
+                      setDeletePin('')
+                      setDeleteError('')
+                    }}
+                    disabled={deleteBusy}
+                  >
+                    <KeyRound size={14} aria-hidden="true" />
+                    Usar el PIN de la app
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="account-delete__link"
+                  onClick={handleCodeFallback}
+                  disabled={deleteBusy || deleteCodeBusy}
+                >
+                  <Mail size={14} aria-hidden="true" />
+                  {deleteCodeBusy
+                    ? 'Enviando código…'
+                    : 'Usar un código enviado a mi correo'}
+                </button>
+
+                <div className="veto-confirm__actions">
+                  <button
+                    type="button"
+                    className="veto-confirm__cancel"
+                    onClick={closeDeleteAccount}
+                    disabled={deleteBusy}
+                  >
+                    Cancelar
+                  </button>
+                  {deleteHasPassword && (
+                    <button
+                      type="submit"
+                      className="veto-confirm__accept veto-confirm__accept--danger"
+                      disabled={deleteBusy || !deletePassword}
+                    >
+                      {deleteBusy ? (
+                        <LoaderCircle
+                          size={16}
+                          className="veto-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Trash2 size={16} aria-hidden="true" />
+                      )}
+                      {deleteBusy ? 'Verificando…' : 'Verificar y eliminar'}
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+
+            {deleteStep === 'pin' && (
+              <form
+                className="account-delete__pin"
+                onSubmit={handleAppLockPinDelete}
+              >
+                <div className="account-delete__security">
+                  <span>
+                    <KeyRound size={16} aria-hidden="true" />
+                    Escribe el PIN de tu app para confirmar.
+                  </span>
+                </div>
+
+                <label className="customize-field account-delete__field">
+                  <span className="customize-field__label">
+                    PIN de {APP_LOCK_MIN_PIN} a {APP_LOCK_MAX_PIN} dígitos
+                  </span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    pattern="[0-9]*"
+                    maxLength={APP_LOCK_MAX_PIN}
+                    value={deletePin}
+                    onChange={(event) => {
+                      setDeletePin(normalizePin(event.target.value))
+                      setDeleteError('')
+                    }}
+                    placeholder="••••"
+                    aria-label="PIN de la app"
+                    autoFocus
+                  />
+                </label>
+
+                {deleteError && (
+                  <p className="account-delete__error" role="alert">
+                    {deleteError}
+                  </p>
+                )}
+
+                <div className="veto-confirm__actions">
+                  <button
+                    type="button"
+                    className="veto-confirm__cancel"
+                    onClick={() => {
+                      setDeleteStep('confirm')
+                      setDeletePin('')
+                      setDeleteError('')
+                    }}
+                    disabled={deleteBusy}
+                  >
+                    Volver
+                  </button>
+                  <button
+                    type="submit"
+                    className="veto-confirm__accept veto-confirm__accept--danger"
+                    disabled={
+                      deleteBusy || deletePin.length < APP_LOCK_MIN_PIN
+                    }
+                  >
+                    {deleteBusy ? (
+                      <LoaderCircle
+                        size={16}
+                        className="veto-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Trash2 size={16} aria-hidden="true" />
+                    )}
+                    {deleteBusy ? 'Eliminando…' : 'Verificar y eliminar'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {deleteStep === 'code' && (
+              <>
+                <div className="account-delete__code account-delete__code--email">
+                  <Mail size={22} aria-hidden="true" />
+                  <span>
+                    {deleteCodeBusy
+                      ? 'Enviando código'
+                      : deleteCodeSent
+                        ? 'Código enviado'
+                        : 'No se pudo enviar'}
+                  </span>
+                  <strong>{deleteEmail || 'tu correo'}</strong>
+                  <small>
+                    {deleteCodeBusy
+                      ? 'Estamos enviando el código de verificación a tu correo.'
+                      : deleteCodeSent
+                        ? 'Revisa tu bandeja de entrada y la carpeta de spam. Escribe abajo el código que aparece en el correo.'
+                        : 'Comprueba tu conexión y pulsa «Reenviar código» para intentarlo otra vez.'}
+                  </small>
+                </div>
+
+                <label className="customize-field account-delete__field">
+                  <span className="customize-field__label">
+                    Código de verificación
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]*"
+                    maxLength={10}
+                    value={deleteInput}
+                    onChange={(event) => {
+                      setDeleteInput(
+                        event.target.value.replace(/\D/g, '').slice(0, 10),
+                      )
+                      setDeleteError('')
+                    }}
+                    placeholder="000000"
+                    aria-label="Código de verificación"
+                    autoFocus
+                  />
+                </label>
+
+                {deleteError && (
+                  <p className="account-delete__error" role="alert">
+                    {deleteError}
+                  </p>
+                )}
+
+                <div className="veto-confirm__actions">
+                  <button
+                    type="button"
+                    className="veto-confirm__cancel"
+                    onClick={() => {
+                      if (deleteOnlyEmail) {
+                        closeDeleteAccount()
+                        return
+                      }
+
+                      setDeleteStep('confirm')
+                      setDeleteInput('')
+                      setDeleteError('')
+                    }}
+                    disabled={deleteBusy || deleteCodeBusy}
+                  >
+                    {deleteOnlyEmail ? 'Cancelar' : 'Volver'}
+                  </button>
+                  <button
+                    type="button"
+                    className="veto-confirm__accept veto-confirm__accept--danger"
+                    onClick={handleCodeDelete}
+                    disabled={
+                      deleteBusy || deleteCodeBusy || deleteInput.length < 6
+                    }
+                  >
+                    {deleteBusy ? (
+                      <LoaderCircle
+                        size={16}
+                        className="veto-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Trash2 size={16} aria-hidden="true" />
+                    )}
+                    {deleteBusy ? 'Eliminando…' : 'Eliminar definitivamente'}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="account-delete__link"
+                  onClick={handleCodeResend}
+                  disabled={deleteBusy || deleteCodeBusy || deleteResendIn > 0}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={deleteCodeBusy ? 'veto-spin' : undefined}
+                    aria-hidden="true"
+                  />
+                  {deleteCodeBusy
+                    ? 'Enviando…'
+                    : deleteResendIn > 0
+                      ? `Reenviar en ${deleteResendIn} s`
+                      : 'Reenviar código'}
+                </button>
+              </>
+            )}
+          </section>
+        </div>
+      )}
 
       {cropSource && (
         <ImageCropDialog

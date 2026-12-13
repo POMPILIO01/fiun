@@ -2,18 +2,32 @@ import { useMemo, useState } from 'react'
 import { Plus, Search, UserPlus, X } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
+import { useLongPress } from '../hooks/useLongPress'
+import {
+  connectionForStore,
+  isVetoedConnection,
+} from '../utils/chat'
 import { formatLastSeen, normalizeText } from '../utils/format'
 import ContactAvatar from './ContactAvatar'
 import Sheet from './Sheet'
 import SupabaseContactPicker from './SupabaseContactPicker'
 
-function ContactRow({ store, onPick }) {
+function ContactRow({ store, onPick, onLongPress }) {
+  const { isPressing, shouldSuppressClick, handlers } = useLongPress(() =>
+    onLongPress?.(store),
+  )
+
   return (
     <li>
       <button
         type="button"
-        className="sheet-contact"
-        onClick={() => onPick(store.id)}
+        className={`sheet-contact ${isPressing ? 'is-pressing' : ''}`.trim()}
+        onClick={() => {
+          if (shouldSuppressClick()) return
+          onPick(store.id)
+        }}
+        {...handlers}
+        title="Mantén presionado para bloquear"
       >
         <ContactAvatar contact={store} size="md" />
 
@@ -46,20 +60,27 @@ function MockContactPicker({
   subtitle = 'Elige un contacto o inicia un chat nuevo',
   onClose,
   onPick,
+  onContactLongPress,
 }) {
-  const { createContactChat, stores } = useApp()
+  const { blockedUserIds, createContactChat, followStates, stores } = useApp()
   const [query, setQuery] = useState('')
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
 
   const sortedStores = useMemo(
     () =>
-      [...stores].sort(
-        (first, second) =>
-          Number(second.online) - Number(first.online) ||
-          first.name.localeCompare(second.name, 'es'),
-      ),
-    [stores],
+      stores
+        .filter(
+          (store) =>
+            !blockedUserIds.has(store.id) &&
+            !isVetoedConnection(connectionForStore(store, followStates)),
+        )
+        .sort(
+          (first, second) =>
+            Number(second.online) - Number(first.online) ||
+            first.name.localeCompare(second.name, 'es'),
+        ),
+    [blockedUserIds, followStates, stores],
   )
 
   const normalizedQuery = normalizeText(query)
@@ -190,7 +211,12 @@ function MockContactPicker({
         ) : normalizedQuery ? (
           <ul className="sheet-list" aria-label="Resultados de búsqueda">
             {filteredStores.map((store) => (
-              <ContactRow key={store.id} store={store} onPick={onPick} />
+              <ContactRow
+                key={store.id}
+                store={store}
+                onPick={onPick}
+                onLongPress={onContactLongPress}
+              />
             ))}
           </ul>
         ) : (
@@ -202,7 +228,12 @@ function MockContactPicker({
                 </p>
                 <ul className="sheet-list">
                   {onlineStores.map((store) => (
-                    <ContactRow key={store.id} store={store} onPick={onPick} />
+                    <ContactRow
+                      key={store.id}
+                      store={store}
+                      onPick={onPick}
+                      onLongPress={onContactLongPress}
+                    />
                   ))}
                 </ul>
               </section>
@@ -213,7 +244,12 @@ function MockContactPicker({
                 <p className="sheet-list-label">Desconectados</p>
                 <ul className="sheet-list">
                   {offlineStores.map((store) => (
-                    <ContactRow key={store.id} store={store} onPick={onPick} />
+                    <ContactRow
+                      key={store.id}
+                      store={store}
+                      onPick={onPick}
+                      onLongPress={onContactLongPress}
+                    />
                   ))}
                 </ul>
               </section>
@@ -233,6 +269,7 @@ export default function ContactPickerPanel(props) {
       <SupabaseContactPicker
         onClose={props.onClose}
         onPick={props.onPick}
+        onContactLongPress={props.onContactLongPress}
       />
     )
   }

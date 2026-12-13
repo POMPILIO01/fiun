@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  Ban,
+  ChevronRight,
   MessageCircle,
+  Palette,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   UserSearch,
   X,
 } from 'lucide-react'
+import ChatDecorSheet from '../components/ChatDecorSheet'
 import ChatThread from '../components/ChatThread'
+import ContactActionsSheet from '../components/ContactActionsSheet'
 import ContactAvatar from '../components/ContactAvatar'
 import ContactPickerPanel from '../components/ContactPickerPanel'
 import ConversationListItem from '../components/ConversationListItem'
@@ -13,19 +20,82 @@ import Sheet from '../components/Sheet'
 import StatusCarouselRestrictions from '../components/StatusCarouselRestrictions'
 import StatusQuickView from '../components/StatusQuickView'
 import StatusSlider from '../components/StatusSlider'
+import VetoedPanel from '../components/VetoedPanel'
 import { useApp } from '../context/AppContext'
-import { sortConversationsByRecent } from '../utils/chat'
+import { useLongPress } from '../hooks/useLongPress'
+import { CONNECTION } from '../services/follows'
+import {
+  connectionForStore,
+  isVetoedConnection,
+  sortConversationsByRecent,
+} from '../utils/chat'
 import { formatLastSeen } from '../utils/format'
 import { getStatusAuthorId, groupStatusesByAuthor, isStatusActive } from '../utils/status'
+
+function ActiveContactButton({ store, isActive, onSelect, onLongPress }) {
+  const { isPressing, shouldSuppressClick, handlers } = useLongPress(() =>
+    onLongPress(store),
+  )
+  const statusMessage = store.presenceNote ?? 'Desconectado'
+
+  return (
+    <button
+      type="button"
+      className={`active-contact ${isActive ? 'is-active' : ''} ${
+        isPressing ? 'is-pressing' : ''
+      } ${store.online ? '' : 'is-offline'}`.trim()}
+      onClick={() => {
+        if (shouldSuppressClick()) return
+        onSelect()
+      }}
+      {...handlers}
+      aria-label={`Abrir chat con ${store.name}, ${
+        store.online
+          ? 'en línea'
+          : `${statusMessage}, ${formatLastSeen(store.lastSeen)}`
+      }. Mantén presionado para bloquear.`}
+      title="Mantén presionado para bloquear"
+    >
+      <ContactAvatar contact={store} size="sm" />
+
+      <span className="active-contact__info">
+        <span className="active-contact__name">{store.name}</span>
+        <span
+          className={`active-contact__presence ${
+            store.online ? 'is-online' : 'is-offline'
+          }`}
+        >
+          <span
+            className={`presence-dot ${
+              store.online ? 'is-online' : 'is-offline'
+            }`}
+            aria-hidden="true"
+          />
+          {store.online ? 'En línea' : statusMessage}
+        </span>
+        {!store.online && (
+          <span className="active-contact__lastseen">
+            {formatLastSeen(store.lastSeen)}
+          </span>
+        )}
+      </span>
+    </button>
+  )
+}
 
 export default function ChatsPage() {
   const {
     activeConversationId,
+    blockedUserIds,
+    chatDecorations,
     closePanel,
     closeQuickStatus,
     conversations,
     currentUser,
     deleteConversation,
+    followRequests,
+    followStates,
+    isBlocked,
     openChatForStore,
     openQuickStatus,
     openSearch,
@@ -42,6 +112,10 @@ export default function ChatsPage() {
 
   const [statusNow, setStatusNow] = useState(() => Date.now())
   const [pendingDeletion, setPendingDeletion] = useState(null)
+  const [pendingChat, setPendingChat] = useState(null)
+  const [decoratingChat, setDecoratingChat] = useState(null)
+  const [pendingContact, setPendingContact] = useState(null)
+  const [vetoedOpen, setVetoedOpen] = useState(false)
 
   useEffect(() => {
     const timer = window.setInterval(() => setStatusNow(Date.now()), 60000)
@@ -49,8 +123,16 @@ export default function ChatsPage() {
   }, [])
 
   const sortedConversations = useMemo(
-    () => sortConversationsByRecent(conversations),
-    [conversations],
+    () =>
+      sortConversationsByRecent(conversations).filter((conversation) => {
+        if (blockedUserIds.has(conversation.storeId)) return false
+
+        const store = stores.find((item) => item.id === conversation.storeId)
+        if (!store) return false
+
+        return !isVetoedConnection(connectionForStore(store, followStates))
+      }),
+    [blockedUserIds, conversations, followStates, stores],
   )
 
   const carouselStatuses = useMemo(
@@ -98,15 +180,21 @@ export default function ChatsPage() {
 
   const sortedContacts = useMemo(
     () =>
-      [...stores].sort(
-        (first, second) =>
-          Number(second.online) - Number(first.online) ||
-          first.name.localeCompare(second.name, 'es'),
-      ),
-    [stores],
+      [...stores]
+        .filter(
+          (store) =>
+            !blockedUserIds.has(store.id) &&
+            !isVetoedConnection(connectionForStore(store, followStates)),
+        )
+        .sort(
+          (first, second) =>
+            Number(second.online) - Number(first.online) ||
+            first.name.localeCompare(second.name, 'es'),
+        ),
+    [blockedUserIds, followStates, stores],
   )
 
-  const onlineCount = stores.filter((store) => store.online).length
+  const onlineCount = sortedContacts.filter((store) => store.online).length
 
   const unreadMessageCount = useMemo(
     () =>
@@ -121,6 +209,42 @@ export default function ChatsPage() {
       ),
     [currentUser.id, sortedConversations],
   )
+
+  const vetoedContactCount = useMemo(() => {
+    const ids = new Set()
+
+    followRequests.forEach((request) => {
+      const id = request.profile?.id
+      if (id && !blockedUserIds.has(id)) ids.add(id)
+    })
+
+    for (const conversation of conversations) {
+      if (blockedUserIds.has(conversation.storeId)) continue
+
+      const store = stores.find((item) => item.id === conversation.storeId)
+      if (!store) continue
+
+      const connection =
+        store.connection ??
+        followStates.get(store.id)?.state ??
+        CONNECTION.accepted
+      if (connection === CONNECTION.accepted) continue
+
+      const hasVetoedMessages = conversation.messages.some(
+        (message) => message.senderId !== currentUser.id,
+      )
+      if (hasVetoedMessages) ids.add(store.id)
+    }
+
+    return ids.size
+  }, [
+    blockedUserIds,
+    conversations,
+    currentUser.id,
+    followRequests,
+    followStates,
+    stores,
+  ])
 
   const activeConversation =
     conversations.find(
@@ -142,6 +266,14 @@ export default function ChatsPage() {
     ? stores.find((store) => store.id === pendingDeletion.storeId) ?? null
     : null
 
+  const pendingChatStore = pendingChat
+    ? stores.find((store) => store.id === pendingChat.storeId) ?? null
+    : null
+
+  const decoratingStore = decoratingChat
+    ? stores.find((store) => store.id === decoratingChat.storeId) ?? null
+    : null
+
   function pickContact(storeId) {
     openChatForStore(storeId)
   }
@@ -151,6 +283,20 @@ export default function ChatsPage() {
 
     deleteConversation(pendingDeletion.id)
     setPendingDeletion(null)
+  }
+
+  function openChatOptions(conversation) {
+    setPendingChat(conversation)
+  }
+
+  function openDecoration(conversation) {
+    setDecoratingChat(conversation)
+    setPendingChat(null)
+  }
+
+  function openContactOptions(store) {
+    setPendingChat(null)
+    setPendingContact(store)
   }
 
   return (
@@ -189,51 +335,15 @@ export default function ChatsPage() {
               <ul className="actives-list">
                 {sortedContacts.map((store) => {
                   const isActive = activeStore?.id === store.id
-                  const statusMessage =
-                    store.presenceNote ?? 'Desconectado'
 
                   return (
                     <li key={store.id}>
-                      <button
-                        type="button"
-                        className={`active-contact ${
-                          isActive ? 'is-active' : ''
-                        } ${store.online ? '' : 'is-offline'}`}
-                        onClick={() => openChatForStore(store.id)}
-                        aria-label={`Abrir chat con ${store.name}, ${
-                          store.online
-                            ? 'en línea'
-                            : `${statusMessage}, ${formatLastSeen(
-                                store.lastSeen,
-                              )}`
-                        }`}
-                      >
-                        <ContactAvatar contact={store} size="sm" />
-
-                        <span className="active-contact__info">
-                          <span className="active-contact__name">
-                            {store.name}
-                          </span>
-                          <span
-                            className={`active-contact__presence ${
-                              store.online ? 'is-online' : 'is-offline'
-                            }`}
-                          >
-                            <span
-                              className={`presence-dot ${
-                                store.online ? 'is-online' : 'is-offline'
-                              }`}
-                              aria-hidden="true"
-                            />
-                            {store.online ? 'En línea' : statusMessage}
-                          </span>
-                          {!store.online && (
-                            <span className="active-contact__lastseen">
-                              {formatLastSeen(store.lastSeen)}
-                            </span>
-                          )}
-                        </span>
-                      </button>
+                      <ActiveContactButton
+                        store={store}
+                        isActive={isActive}
+                        onSelect={() => openChatForStore(store.id)}
+                        onLongPress={setPendingContact}
+                      />
                     </li>
                   )
                 })}
@@ -290,16 +400,36 @@ export default function ChatsPage() {
 
               <div className="chat-scroll">
                 {sortedConversations.length === 0 ? (
-                  <div className="chat-empty">
-                    <span className="chat-empty__icon">
-                      <MessageCircle size={30} aria-hidden="true" />
-                    </span>
-                    <h3>Todavía no tienes chats</h3>
-                    <p>
-                      Toca <strong>CHAT</strong> y elige a quién quieres
-                      escribir.
-                    </p>
-                  </div>
+                  vetoedContactCount > 0 ? (
+                    <div className="chat-empty chat-empty--vetoed">
+                      <span className="chat-empty__icon">
+                        <ShieldAlert size={30} aria-hidden="true" />
+                      </span>
+                      <h3>Tus chats están en Vetados</h3>
+                      <p>
+                        Las solicitudes y los mensajes de personas que todavía
+                        no aceptaste no aparecen en el chat principal.
+                      </p>
+                      <button
+                        type="button"
+                        className="chat-empty__vetoed-action"
+                        onClick={() => setVetoedOpen(true)}
+                      >
+                        Abrir Vetados
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="chat-empty">
+                      <span className="chat-empty__icon">
+                        <MessageCircle size={30} aria-hidden="true" />
+                      </span>
+                      <h3>Todavía no tienes chats</h3>
+                      <p>
+                        Toca <strong>CHAT</strong> y elige a quién quieres
+                        escribir.
+                      </p>
+                    </div>
+                  )
                 ) : (
                   <ul className="chats-list">
                     {sortedConversations.map((conversation) => {
@@ -314,10 +444,11 @@ export default function ChatsPage() {
                           key={conversation.id}
                           conversation={conversation}
                           store={store}
+                          decoration={chatDecorations[conversation.storeId]}
                           isActive={conversation.id === activeConversationId}
                           currentUserId={currentUser.id}
                           onSelect={() => selectConversation(conversation.id)}
-                          onLongPress={setPendingDeletion}
+                          onLongPress={openChatOptions}
                         />
                       )
                     })}
@@ -326,10 +457,30 @@ export default function ChatsPage() {
               </div>
             </>
           )}
+
+          {!hasActiveThread && (
+            <button
+              type="button"
+              className="vetoed-fab"
+              onClick={() => setVetoedOpen(true)}
+              aria-label={`Abrir Vetados: solicitudes, mensajes y bloqueados${
+                vetoedContactCount > 0
+                  ? `, ${vetoedContactCount} pendientes`
+                  : ''
+              }`}
+              title="Vetados"
+            >
+              <ShieldAlert size={20} aria-hidden="true" />
+            </button>
+          )}
         </section>
 
         {panel === 'contacts' && (
-          <ContactPickerPanel onClose={closePanel} onPick={pickContact} />
+          <ContactPickerPanel
+            onClose={closePanel}
+            onPick={pickContact}
+            onContactLongPress={setPendingContact}
+          />
         )}
 
         {panel === 'statusRestrictions' && (
@@ -337,9 +488,83 @@ export default function ChatsPage() {
         )}
       </div>
 
-      {pendingDeletion && (
+      {pendingChat && (
         <Sheet
           title="Opciones del chat"
+          subtitle={pendingChatStore?.name ?? 'Conversación'}
+          onClose={() => setPendingChat(null)}
+          className="sheet--chat-actions"
+        >
+          <div className="sheet__body chat-actions-sheet">
+            <p className="chat-actions-sheet__text">
+              Elige qué quieres hacer con esta conversación. Mantén presionado
+              cualquier contacto de la lista para bloquearlo.
+            </p>
+
+            <button
+              type="button"
+              className="chat-actions-sheet__item chat-actions-sheet__item--brand"
+              onClick={() => openDecoration(pendingChat)}
+            >
+              <Palette size={18} aria-hidden="true" />
+              <span>Decorar</span>
+              <ChevronRight
+                className="chat-actions-sheet__chevron"
+                size={17}
+                aria-hidden="true"
+              />
+            </button>
+
+            {pendingChatStore && (
+              <button
+                type="button"
+                className={`chat-actions-sheet__item ${
+                  isBlocked(pendingChatStore.id)
+                    ? 'chat-actions-sheet__item--success'
+                    : 'chat-actions-sheet__item--danger'
+                }`}
+                onClick={() => openContactOptions(pendingChatStore)}
+              >
+                {isBlocked(pendingChatStore.id) ? (
+                  <ShieldCheck size={18} aria-hidden="true" />
+                ) : (
+                  <Ban size={18} aria-hidden="true" />
+                )}
+                <span>
+                  {isBlocked(pendingChatStore.id)
+                    ? 'Desbloquear contacto'
+                    : 'Bloquear contacto'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="chat-actions-sheet__item chat-actions-sheet__item--danger"
+              onClick={() => {
+                setPendingDeletion(pendingChat)
+                setPendingChat(null)
+              }}
+            >
+              <Trash2 size={18} aria-hidden="true" />
+              <span>Eliminar conversación</span>
+            </button>
+
+            <button
+              type="button"
+              className="chat-actions-sheet__item chat-actions-sheet__item--ghost"
+              onClick={() => setPendingChat(null)}
+            >
+              <X size={18} aria-hidden="true" />
+              <span>Cancelar</span>
+            </button>
+          </div>
+        </Sheet>
+      )}
+
+      {pendingDeletion && (
+        <Sheet
+          title="Eliminar conversación"
           subtitle={pendingDeletionStore?.name ?? 'Conversación'}
           onClose={() => setPendingDeletion(null)}
           className="sheet--chat-actions"
@@ -369,6 +594,24 @@ export default function ChatsPage() {
             </button>
           </div>
         </Sheet>
+      )}
+
+      {decoratingStore && (
+        <ChatDecorSheet
+          store={decoratingStore}
+          onClose={() => setDecoratingChat(null)}
+        />
+      )}
+
+      {pendingContact && (
+        <ContactActionsSheet
+          contact={pendingContact}
+          onClose={() => setPendingContact(null)}
+        />
+      )}
+
+      {vetoedOpen && (
+        <VetoedPanel onClose={() => setVetoedOpen(false)} />
       )}
 
       {quickStatus && (

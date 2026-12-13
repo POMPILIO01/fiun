@@ -20,6 +20,7 @@ import './styles/stores.css'
 import './styles/personalization.css'
 import './styles/contacts.css'
 import './styles/tools.css'
+import './styles/dark.css'
 
 function App() {
   const {
