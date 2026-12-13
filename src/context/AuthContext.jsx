@@ -20,6 +20,10 @@ import {
   clearNudgeWatcher,
   setNudgeWatcher,
 } from '../services/nativeAlerts'
+import {
+  startPushNotifications,
+  stopPushNotifications,
+} from '../services/pushNotifications'
 import { AuthContext } from './auth'
 
 const FORCE_AUTH_KEY = 'fiun-force-auth'
@@ -196,7 +200,18 @@ export function AuthProvider({ children }) {
     })
   }, [loading, session])
 
+  // Registra el token FCM del dispositivo al iniciar sesión o abrir la app.
+  // En Android lo usa la Edge Function para despertar el teléfono al instante.
+  useEffect(() => {
+    if (loading || !SUPABASE_CONFIGURED || !session?.user?.id) return
+
+    startPushNotifications(session.user.id).catch(() => {})
+  }, [loading, session?.user?.id])
+
   const signOut = useCallback(async () => {
+    // Quita este dispositivo de los tokens push antes de borrar la sesión.
+    await stopPushNotifications().catch(() => {})
+
     // scope: 'local' borra la sesión del dispositivo siempre, incluso si no hay
     // conexión. La revocación remota del token es secundaria.
     if (supabase) await supabase.auth.signOut({ scope: 'local' })

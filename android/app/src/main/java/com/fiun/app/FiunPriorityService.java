@@ -146,6 +146,7 @@ public class FiunPriorityService extends Service {
     private void pollWatch() {
         pollNudges();
         pollMessages();
+        pollActivityNotifications();
     }
 
     private SharedPreferences prefs() {
@@ -329,6 +330,192 @@ public class FiunPriorityService extends Service {
                 .apply();
         } catch (Exception ignored) {
             // Se reintenta en el siguiente ciclo.
+        }
+    }
+
+    /**
+     * Busca reacciones y comentarios nuevos en los estados del usuario.
+     * Con la app en primer plano la WebView muestra el aviso; en segundo plano
+     * el servicio usa FiunMessageNotifier para encender la pantalla y avisar.
+     */
+    private void pollActivityNotifications() {
+        try {
+            String userId = prefs().getString("watcherUserId", "");
+            String accessToken = prefs().getString("watcherAccessToken", "");
+            String supabaseUrl = prefs().getString("watcherSupabaseUrl", "");
+            String anonKey = prefs().getString("watcherAnonKey", "");
+
+            if (
+                userId.isEmpty() ||
+                accessToken.isEmpty() ||
+                supabaseUrl.isEmpty() ||
+                anonKey.isEmpty()
+            ) {
+                return;
+            }
+
+            long last = prefs().getLong(
+                "watcherLastActivityAt",
+                System.currentTimeMillis()
+            );
+            long recentFloor = System.currentTimeMillis() - 5 * 60 * 1000L;
+            if (last < recentFloor) last = recentFloor;
+
+            String body = fetchActivityNotifications(
+                supabaseUrl,
+                anonKey,
+                accessToken,
+                userId,
+                last
+            );
+
+            if (body == null) return;
+
+            JSONArray rows = new JSONArray(body);
+            if (rows.length() == 0) return;
+
+            for (int index = 0; index < rows.length(); index += 1) {
+                JSONObject row = rows.getJSONObject(index);
+                String notificationId = row.optString("id");
+                String kind = row.optString("kind", "");
+                String comment = row.optString("body", "");
+                String createdAt = row.optString("created_at");
+
+                long activityAt = System.currentTimeMillis();
+                try {
+                    if (!createdAt.isEmpty()) {
+                        activityAt = Instant.parse(createdAt).toEpochMilli();
+                    }
+                } catch (Exception ignored) {
+                    // Usamos la hora actual si el timestamp no se puede leer.
+                }
+
+                if (activityAt >= last) last = activityAt + 1;
+
+                if (isUiActive()) continue;
+
+                JSONObject actor = row.optJSONObject("actor");
+                String actorName = "Alguien";
+
+                if (actor != null) {
+                    String fullName = actor.optString("full_name", "").trim();
+                    String username = actor.optString("username", "").trim();
+                    if (!fullName.isEmpty()) actorName = fullName;
+                    else if (!username.isEmpty()) actorName = username;
+                }
+
+                String message;
+
+                if ("status_like".equals(kind)) {
+                    message = "Le gustó tu estado.";
+                } else if ("status_funny".equals(kind)) {
+                    message = "Se divirtió con tu estado.";
+                } else if ("status_comment".equals(kind)) {
+                    String trimmed = comment.trim();
+                    if (trimmed.length() > 140) {
+                        trimmed = trimmed.substring(0, 140) + "…";
+                    }
+                    message = trimmed.isEmpty()
+                        ? "Comentó tu estado."
+                        : "Comentó tu estado: \"" + trimmed + "\"";
+                } else {
+                    message = "Interactuó con tu estado.";
+                }
+
+                FiunMessageNotifier.show(
+                    this,
+                    actorName,
+                    message,
+                    notificationId
+                );
+            }
+
+            prefs()
+                .edit()
+                .putLong("watcherLastActivityAt", last)
+                .apply();
+        } catch (Exception ignored) {
+            // Se reintenta en el siguiente ciclo.
+        }
+    }
+
+    private String fetchActivityNotifications(
+        String supabaseUrl,
+        String anonKey,
+        String accessToken,
+        String userId,
+        long last
+    ) {
+        String body = requestActivityNotifications(
+            supabaseUrl,
+            anonKey,
+            accessToken,
+            userId,
+            last
+        );
+
+        if (body == null) {
+            String refreshed = refreshAccessToken(
+                supabaseUrl,
+                anonKey,
+                prefs().getString("watcherRefreshToken", "")
+            );
+
+            if (refreshed != null) {
+                body = requestActivityNotifications(
+                    supabaseUrl,
+                    anonKey,
+                    refreshed,
+                    userId,
+                    last
+                );
+            }
+        }
+
+        return body;
+    }
+
+    private String requestActivityNotifications(
+        String supabaseUrl,
+        String anonKey,
+        String accessToken,
+        String userId,
+        long last
+    ) {
+        HttpURLConnection connection = null;
+
+        try {
+            String lastIso = Instant.ofEpochMilli(last).toString();
+            String url =
+                supabaseUrl.replaceAll("/$", "") +
+                "/rest/v1/activity_notifications" +
+                "?select=id,kind,body,created_at," +
+                "actor:profiles!activity_notifications_actor_id_fkey(full_name,username)" +
+                "&recipient_id=eq." +
+                URLEncoder.encode(userId, StandardCharsets.UTF_8.name()) +
+                "&created_at=gt." +
+                URLEncoder.encode(lastIso, StandardCharsets.UTF_8.name()) +
+                "&order=created_at.asc&limit=5";
+
+            URL target = new URL(url);
+            connection = (HttpURLConnection) target.openConnection();
+            connection.setConnectTimeout(15_000);
+            connection.setReadTimeout(25_000);
+            connection.setRequestProperty("apikey", anonKey);
+            connection.setRequestProperty(
+                "Authorization",
+                "Bearer " + accessToken
+            );
+            connection.setRequestProperty("Accept", "application/json");
+
+            int code = connection.getResponseCode();
+            if (code != HttpURLConnection.HTTP_OK) return null;
+
+            return readBody(connection.getInputStream());
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
         }
     }
 

@@ -2,7 +2,7 @@ import { supabase } from '../config/supabase'
 import { presenceLabel } from './social'
 
 export const MESSAGE_COLUMNS =
-  'id, conversation_id, sender_id, body, kind, created_at, edited_at, deleted_at, delivered_at, read_at'
+  'id, conversation_id, sender_id, body, kind, attachment_url, attachment_duration_ms, created_at, edited_at, deleted_at, delivered_at, read_at'
 
 export const CONVERSATION_COLUMNS = `
   id,
@@ -25,6 +25,25 @@ function requireSupabase() {
   return supabase
 }
 
+function wait(ms) {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms)
+  })
+}
+
+function isNetworkError(error) {
+  const message = String(error?.message ?? '').toLowerCase()
+
+  return (
+    message.includes('failed to fetch') ||
+    message.includes('fetch failed') ||
+    message.includes('load failed') ||
+    message.includes('networkerror') ||
+    message.includes('network request failed') ||
+    message.includes('timed out')
+  )
+}
+
 /** Estado visual de un mensaje a partir de sus recibos. */
 export function messageStatus(row) {
   if (row.read_at) return 'read'
@@ -39,6 +58,8 @@ export function mapMessage(row) {
     senderId: row.sender_id,
     text: row.body,
     kind: row.kind ?? 'text',
+    attachmentUrl: row.attachment_url ?? '',
+    audioDurationMs: Math.max(0, Number(row.attachment_duration_ms) || 0),
     sentAt: row.created_at,
     status: messageStatus(row),
   }
@@ -162,6 +183,122 @@ export async function sendTextMessage(conversationId, senderId, body) {
       conversation_id: conversationId,
       sender_id: senderId,
       body,
+    })
+    .select(MESSAGE_COLUMNS)
+    .single()
+
+  if (error) throw error
+  return data
+}
+
+const CHAT_AUDIO_MAX_BYTES = 20 * 1024 * 1024
+const CHAT_AUDIO_MIME_TYPES = new Set([
+  'audio/webm',
+  'audio/ogg',
+  'audio/opus',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/mpeg',
+  'audio/aac',
+  'audio/wav',
+  'audio/x-wav',
+])
+
+function chatAudioExtension(mimeType, fileName) {
+  const base = String(mimeType ?? '').toLowerCase().split(';')[0].trim()
+
+  if (base.includes('mp4') || base.includes('m4a')) return 'm4a'
+  if (base.includes('ogg') || base.includes('opus')) return 'ogg'
+  if (base.includes('mpeg') || base.includes('mp3')) return 'mp3'
+  if (base.includes('wav')) return 'wav'
+  if (base.includes('aac')) return 'aac'
+
+  const fromName = String(fileName ?? '').includes('.')
+    ? String(fileName).split('.').pop().toLowerCase()
+    : ''
+  if (/^[a-z0-9]{2,5}$/.test(fromName)) return fromName
+
+  return 'webm'
+}
+
+/**
+ * Sube una nota de voz al bucket público `chat_media`.
+ * La carpeta empieza por el id del usuario para que la política de Storage
+ * permita escribir solo dentro de su propia carpeta.
+ */
+export async function uploadChatAudio(userId, conversationId, file) {
+  if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
+  if (!file) throw new Error('No hay audio para enviar.')
+
+  const mimeType = String(file.type ?? '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim()
+
+  if (!CHAT_AUDIO_MIME_TYPES.has(mimeType)) {
+    throw new Error(
+      'Este formato de audio no es compatible. Graba de nuevo desde la app o usa Chrome/Edge.',
+    )
+  }
+
+  if (file.size > CHAT_AUDIO_MAX_BYTES) {
+    throw new Error('La nota de voz supera los 20 MB. Grábala de nuevo más corta.')
+  }
+
+  const extension = chatAudioExtension(mimeType, file.name)
+  let lastError = null
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await wait(600 * attempt)
+
+    const path = `${userId}/${conversationId}/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}.${extension}`
+
+    const { error } = await supabase.storage
+      .from('chat_media')
+      .upload(path, file, {
+        contentType: mimeType,
+        cacheControl: '3600',
+        upsert: false,
+      })
+
+    if (!error) {
+      const { data } = supabase.storage.from('chat_media').getPublicUrl(path)
+      return data.publicUrl
+    }
+
+    lastError = error
+    if (!isNetworkError(error)) break
+  }
+
+  if (isNetworkError(lastError)) {
+    throw new Error(
+      'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.',
+    )
+  }
+
+  throw lastError ?? new Error('No se pudo subir la nota de voz.')
+}
+
+/** Guarda una nota de voz ya subida y devuelve el mensaje real de Supabase. */
+export async function createAudioMessage(
+  conversationId,
+  senderId,
+  { audioUrl, durationMs = 0, body = 'Nota de voz' } = {},
+) {
+  if (!audioUrl) throw new Error('Falta el archivo de la nota de voz.')
+
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from('messages')
+    .insert({
+      conversation_id: conversationId,
+      sender_id: senderId,
+      kind: 'audio',
+      body,
+      attachment_url: audioUrl,
+      attachment_duration_ms: Math.max(0, Math.round(Number(durationMs) || 0)),
     })
     .select(MESSAGE_COLUMNS)
     .single()

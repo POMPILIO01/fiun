@@ -35,11 +35,23 @@ jobs:
           find node_modules/@capacitor -name build.gradle -print0 \
             | xargs -0 sed -i 's#mavenCentral()#maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }\n        mavenCentral()#g'
 
+      - name: Configure Firebase
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          else
+            echo "GOOGLE_SERVICES_JSON no configurado; el APK se compila sin push FCM."
+          fi
+
       - name: Calculate version
         id: version
         run: |
-          VERSION="1.9.${{ github.run_number }}"
-          CODE=$((19000 + ${{ github.run_number }}))
+          BASE_VERSION=$(node -p "require('./package.json').version")
+          BASE_MINOR=${BASE_VERSION%.*}
+          VERSION="${BASE_MINOR}.${{ github.run_number }}"
+          CODE=$((20000 + ${{ github.run_number }}))
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
 
@@ -49,6 +61,13 @@ jobs:
           FIUN_BUILD_ID: ${{ steps.version.outputs.version }}-${{ github.sha }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_VAPID_KEY: ${{ secrets.VITE_FIREBASE_VAPID_KEY }}
         run: npm run build
 
       - name: Setup Java
@@ -95,8 +114,11 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            Incluye la actualización automática desde GitHub, notificaciones de
-            zumbido, sonido más fuerte y prioridad sobre otras apps en Android.
+            Incluye notificaciones de mensajes y de reacciones/comentarios en tus
+            estados, además de notas de voz en el chat, reproductor de audio en
+            las burbujas, visor de fotos y banner a pantalla completa, la
+            actualización automática desde GitHub y prioridad sobre otras apps
+            en Android.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

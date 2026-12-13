@@ -1,5 +1,6 @@
 import { BellRing, Check } from 'lucide-react'
 import { formatTime } from '../utils/format'
+import AudioMessagePlayer from './AudioMessagePlayer'
 
 const STATUS_META = {
   sent: { className: 'is-sent', label: 'Enviado' },
@@ -10,6 +11,7 @@ const STATUS_META = {
 export default function MessageBubble({ message, isOwn, senderName }) {
   const status = STATUS_META[message.status] ?? STATUS_META.sent
   const isNudge = message.kind === 'nudge'
+  const isAudio = message.kind === 'audio'
   const nudgeText = isOwn
     ? 'Has enviado un zumbido'
     : `${senderName?.trim() || 'Alguien'} te ha enviado un zumbido`
@@ -17,13 +19,21 @@ export default function MessageBubble({ message, isOwn, senderName }) {
   return (
     <div className={`message-row ${isOwn ? 'is-own' : ''}`}>
       <div
-        className={`message-bubble ${isNudge ? 'message-bubble--nudge' : ''}`}
+        className={`message-bubble ${
+          isNudge ? 'message-bubble--nudge' : ''
+        } ${isAudio ? 'message-bubble--audio' : ''}`.trim()}
       >
         {isNudge ? (
           <>
             <BellRing size={15} aria-hidden="true" />
             <span>{nudgeText}</span>
           </>
+        ) : isAudio ? (
+          <AudioMessagePlayer
+            src={message.attachmentUrl}
+            durationMs={message.audioDurationMs}
+            isOwn={isOwn}
+          />
         ) : (
           message.text
         )}

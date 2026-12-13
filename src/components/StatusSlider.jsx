@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Eye, Images } from 'lucide-react'
+import { Check, Eye, Images, Volume2, VolumeX } from 'lucide-react'
 import { STATUS_SLIDER_INTERVAL_MS } from '../config/statusConfig'
 import { getStatusBackground } from '../config/statusPalettes'
 import { formatChatListTime } from '../utils/format'
@@ -28,6 +28,7 @@ function formatStatusAge(isoDate) {
 export default function StatusSlider({ statuses, onOpen, paused = false }) {
   const [trackIndex, setTrackIndex] = useState(0)
   const [noTransition, setNoTransition] = useState(false)
+  const [soundEnabled, setSoundEnabled] = useState(false)
   const frameRef = useRef(null)
   const videoRefs = useRef(new Map())
   const count = statuses.length
@@ -41,20 +42,21 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
         ? `clone-${statuses[0].id}`
         : statuses[activeIndex]?.id ?? null
 
-  // Solo el estado visible reproduce su vídeo, siempre con audio. Los demás
-  // quedan pausados para que no se mezclen varias pistas a la vez.
+  // Solo el estado visible reproduce su vídeo. El audio del carrusel empieza
+  // silenciado y se activa únicamente cuando la persona toca el altavoz.
   useEffect(() => {
     videoRefs.current.forEach((video, key) => {
+      video.muted = !soundEnabled
+
       if (paused || key !== activeTrackKey) {
         video.pause()
         return
       }
 
-      video.muted = false
       video.volume = 1
       video.play?.().catch(() => {})
     })
-  }, [activeTrackKey, paused, statuses])
+  }, [activeTrackKey, paused, soundEnabled, statuses])
 
   // Los botones con foco pueden hacer que el navegador desplace el marco
   // (overflow oculto) y arrastre consigo los puntos y la barra de progreso.
@@ -156,6 +158,7 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
                       src={status.video}
                       loop
                       playsInline
+                      muted={!soundEnabled}
                       preload="metadata"
                     />
                     <span className="status-slide__shade" aria-hidden="true" />
@@ -231,6 +234,33 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
             )
           })}
         </div>
+
+        {statuses.some((status) => status.video) && (
+          <button
+            type="button"
+            className={`status-slider__sound ${
+              soundEnabled ? 'is-on' : ''
+            }`.trim()}
+            onClick={() => setSoundEnabled((previous) => !previous)}
+            aria-label={
+              soundEnabled
+                ? 'Silenciar el audio del carrusel'
+                : 'Activar el audio del carrusel'
+            }
+            aria-pressed={soundEnabled}
+            title={
+              soundEnabled
+                ? 'Silenciar audio del carrusel'
+                : 'Activar audio del carrusel'
+            }
+          >
+            {soundEnabled ? (
+              <Volume2 size={16} aria-hidden="true" />
+            ) : (
+              <VolumeX size={16} aria-hidden="true" />
+            )}
+          </button>
+        )}
 
         {count > 1 && (
           <div

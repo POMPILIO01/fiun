@@ -9,9 +9,12 @@ import {
   Loader2,
   MessageCircle,
   Send,
+  Share2,
   ThumbsUp,
   Trash2,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react'
 import { getStatusBackground } from '../config/statusPalettes'
@@ -23,11 +26,14 @@ import {
   getStatusTextFontSize,
 } from '../utils/status'
 import ContactAvatar from './ContactAvatar'
+import StatusShareSheet from './StatusShareSheet'
 import UserAvatar from './UserAvatar'
 
-const TEXT_STATUS_MS = 6200
-const IMAGE_STATUS_MS = 7600
-const VIDEO_FALLBACK_MS = 60000
+const TEXT_STATUS_MS = 6000
+const IMAGE_STATUS_MS = 7000
+const VIDEO_FALLBACK_MS = 15000
+// Un estado de vídeo nunca retiene el carrusel más de medio minuto.
+const VIDEO_MAX_MS = 30000
 const EMPTY_REACTIONS = { like: 0, funny: 0, mine: null }
 
 function getCommentEmoji(name) {
@@ -90,13 +96,16 @@ export default function StatusQuickView({
   const [viewers, setViewers] = useState([])
   const [viewersLoading, setViewersLoading] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [reactionBusy, setReactionBusy] = useState(false)
+  const [videoMuted, setVideoMuted] = useState(false)
   const closeButtonRef = useRef(null)
   const surfaceRef = useRef(null)
+  const videoRef = useRef(null)
   const touchRef = useRef(null)
+  const suppressClickRef = useRef(0)
   const commentsListRef = useRef(null)
-  const wasPlayingRef = useRef(false)
 
   const activeIndex = Math.min(index, viewerList.length - 1)
   const activeStatus = viewerList[activeIndex] ?? status
@@ -105,14 +114,15 @@ export default function StatusQuickView({
   const isImage = Boolean(activeStatus.image)
   const isTextOnly = !isVideo && !isImage
   const views = Math.max(0, Number(activeStatus.views) || 0)
-  const interactionPaused = commentsOpen || viewersOpen || deleteOpen
+  const interactionPaused =
+    commentsOpen || viewersOpen || deleteOpen || shareOpen
 
   const duration = useMemo(() => {
     if (isVideo) {
       const durationMs = Number(activeStatus.videoDurationMs)
 
       return Number.isFinite(durationMs) && durationMs > 0
-        ? Math.min(durationMs + 900, 60000)
+        ? Math.min(Math.max(durationMs + 600, 3000), VIDEO_MAX_MS)
         : VIDEO_FALLBACK_MS
     }
 
@@ -166,6 +176,7 @@ export default function StatusQuickView({
     setCommentsOpen(false)
     setViewersOpen(false)
     setDeleteOpen(false)
+    setShareOpen(false)
     setCommentDraft('')
     setReactions(EMPTY_REACTIONS)
     setComments([])
@@ -197,24 +208,52 @@ export default function StatusQuickView({
     return () => window.clearTimeout(timer)
   }, [duration, goNext, interactionPaused])
 
-  // Al abrir comentarios o la lista de vistas, el vídeo se pausa para que no
-  // avance el estado mientras la persona escribe. Se reanuda solo si estaba
-  // reproduciéndose antes de abrir el panel.
+  // El vídeo arranca solo en cuanto el estado queda visible. Primero intenta
+  // sonar; si el WebView bloquea el autoplay con audio, se reproduce silenciado
+  // y se ofrece el botón de sonido. Así nunca se queda una imagen "tiesa".
   useEffect(() => {
-    const video = surfaceRef.current?.querySelector('video')
-    if (!video) return
+    const video = videoRef.current
+    if (!video) return undefined
 
     if (interactionPaused) {
-      wasPlayingRef.current = !video.paused && !video.ended
       video.pause()
-      return
+      return undefined
     }
 
-    if (wasPlayingRef.current) {
-      wasPlayingRef.current = false
-      video.play?.().catch(() => {})
+    let cancelled = false
+    video.muted = false
+    video.volume = 1
+
+    const attempt = video.play?.()
+
+    attempt?.then(
+      () => {
+        if (!cancelled) setVideoMuted(false)
+      },
+      () => {
+        if (cancelled) return
+        video.muted = true
+        setVideoMuted(true)
+        video.play?.().catch(() => {})
+      },
+    )
+
+    return () => {
+      cancelled = true
     }
-  }, [interactionPaused])
+  }, [activeStatus.id, interactionPaused])
+
+  function handleToggleSound() {
+    const video = videoRef.current
+    if (!video) return
+
+    const nextMuted = !video.muted
+    video.muted = nextMuted
+    video.volume = 1
+    setVideoMuted(nextMuted)
+
+    if (!nextMuted) video.play?.().catch(() => {})
+  }
 
   useEffect(() => {
     function handleKeyDown(event) {
@@ -226,6 +265,11 @@ export default function StatusQuickView({
 
         if (viewersOpen) {
           setViewersOpen(false)
+          return
+        }
+
+        if (shareOpen) {
+          setShareOpen(false)
           return
         }
 
@@ -260,14 +304,16 @@ export default function StatusQuickView({
     goPrev,
     interactionPaused,
     onClose,
+    shareOpen,
     viewersOpen,
   ])
 
   function handleSurfaceClick(event) {
     if (interactionPaused) return
+    if (Date.now() - suppressClickRef.current < 400) return
     if (
       event.target.closest?.(
-        'button, a, input, textarea, video, .status-viewer__sheet',
+        'button, a, input, textarea, .status-viewer__sheet',
       )
     ) {
       return
@@ -370,7 +416,6 @@ export default function StatusQuickView({
     touchRef.current = {
       x: touch.clientX,
       y: touch.clientY,
-      at: Date.now(),
     }
   }
 
@@ -389,15 +434,22 @@ export default function StatusQuickView({
     const deltaY = touch.clientY - start.y
 
     if (deltaY > 90 && Math.abs(deltaY) > Math.abs(deltaX) * 1.4) {
+      suppressClickRef.current = Date.now()
       onClose()
       return
     }
 
-    if (Date.now() - start.at > 650) return
-    if (Math.abs(deltaX) < 60 || Math.abs(deltaX) < Math.abs(deltaY)) return
+    if (Math.abs(deltaX) < 48 || Math.abs(deltaX) < Math.abs(deltaY)) return
 
+    // Un deslizamiento horizontal cambia de estado sin que el clic posterior
+    // avance otra vez por accidente.
+    suppressClickRef.current = Date.now()
     if (deltaX < 0) goNext()
     else goPrev()
+  }
+
+  function handleTouchCancel() {
+    touchRef.current = null
   }
 
   return (
@@ -410,6 +462,7 @@ export default function StatusQuickView({
       aria-label={`Estado de ${activeStatus.author}`}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
     >
       <div
         className="status-viewer__bg"
@@ -550,18 +603,12 @@ export default function StatusQuickView({
               {isVideo ? (
                 <video
                   key={activeStatus.id}
+                  ref={videoRef}
                   className="status-viewer__media"
                   src={activeStatus.video}
                   autoPlay
                   playsInline
-                  controls
-                  preload="metadata"
-                  onLoadedMetadata={(event) => {
-                    const video = event.currentTarget
-                    video.muted = false
-                    video.volume = 1
-                    video.play?.().catch(() => {})
-                  }}
+                  preload="auto"
                   onEnded={() => {
                     if (!interactionPaused) goNext()
                   }}
@@ -576,6 +623,28 @@ export default function StatusQuickView({
                   }
                   draggable="false"
                 />
+              )}
+
+              {isVideo && (
+                <button
+                  type="button"
+                  className={`status-viewer__sound ${
+                    videoMuted ? 'is-muted' : ''
+                  }`}
+                  onClick={handleToggleSound}
+                  aria-label={
+                    videoMuted
+                      ? 'Activar el sonido del vídeo'
+                      : 'Silenciar el vídeo'
+                  }
+                  aria-pressed={!videoMuted}
+                >
+                  {videoMuted ? (
+                    <VolumeX size={18} aria-hidden="true" />
+                  ) : (
+                    <Volume2 size={18} aria-hidden="true" />
+                  )}
+                </button>
               )}
             </figure>
 
@@ -667,6 +736,22 @@ export default function StatusQuickView({
             <em>{comments.length}</em>
           </button>
 
+          <button
+            type="button"
+            className={`status-viewer__reaction status-viewer__reaction--share ${
+              shareOpen ? 'is-active' : ''
+            }`.trim()}
+            onClick={() => {
+              setShareOpen(true)
+              setCommentsOpen(false)
+              setViewersOpen(false)
+            }}
+            aria-label="Compartir este estado en Facebook, TikTok, Instagram u otras apps"
+          >
+            <Share2 size={17} aria-hidden="true" />
+            <span>Compartir</span>
+          </button>
+
           {isOwn && (
             <button
               type="button"
@@ -720,7 +805,7 @@ export default function StatusQuickView({
         </div>
 
         <span className="status-viewer__gesture-hint">
-          Toca para avanzar · Desliza hacia abajo para cerrar
+          Toca para avanzar · Desliza para cambiar · Abajo para cerrar
         </span>
       </footer>
 
@@ -898,6 +983,13 @@ export default function StatusQuickView({
             </div>
           </section>
         </div>
+      )}
+
+      {shareOpen && (
+        <StatusShareSheet
+          status={activeStatus}
+          onClose={() => setShareOpen(false)}
+        />
       )}
 
       {deleteOpen && (

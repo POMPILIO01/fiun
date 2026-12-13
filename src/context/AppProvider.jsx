@@ -34,6 +34,7 @@ import { INITIAL_REVIEWS } from '../data/reviews'
 import { INITIAL_STATUSES } from '../data/statuses'
 import { STORES } from '../data/stores'
 import {
+  createAudioMessage,
   deleteConversationRow,
   fetchDirectConversations,
   mapMessage,
@@ -45,6 +46,7 @@ import {
   startDirectConversation,
   subscribeToMessages,
   unsubscribeFromMessages,
+  uploadChatAudio,
 } from '../services/messaging'
 import {
   clearPendingNudge,
@@ -55,6 +57,12 @@ import {
   playNativeNudgeFeedback,
   setNudgesEnabled as setNativeNudgesEnabled,
 } from '../services/nativeAlerts'
+import {
+  activityNotificationMessage,
+  fetchActivityNotification,
+  subscribeToActivityNotifications,
+  unsubscribeFromActivityNotifications,
+} from '../services/notifications'
 import { fetchContacts } from '../services/social'
 import {
   createStatus,
@@ -76,6 +84,7 @@ import {
   playNudgeSound,
   playReceiveBeep,
   shakeScreen,
+  showActivityNotification,
   showMessageNotification,
   showNudgeNotification,
   vibrateNudge,
@@ -292,6 +301,7 @@ export function AppProvider({ children, authUser = null }) {
   const nativeAppActiveRef = useRef(true)
   const messageSoundRef = useRef(new Set())
   const messageSoundTimerRef = useRef(0)
+  const activitySeenRef = useRef(new Set())
   const [realtimeKey, setRealtimeKey] = useState(0)
 
   useEffect(() => {
@@ -571,7 +581,7 @@ export function AppProvider({ children, authUser = null }) {
     }, 8000)
   }, [nudgesEnabled, remoteUserId])
 
-  /** Bip para mensajes de texto recibidos; nunca para los enviados. */
+  /** Aviso y bip para mensajes recibidos; nunca para los enviados. */
   const playIncomingMessageSound = useCallback((message) => {
     const messageId =
       typeof message === 'string' ? message : message?.id ?? null
@@ -580,9 +590,25 @@ export function AppProvider({ children, authUser = null }) {
 
     messageSoundRef.current.add(messageId)
 
+    const isObject = typeof message === 'object'
+    const senderId = isObject
+      ? message.senderId ?? message.sender_id
+      : null
+    const conversationId = isObject
+      ? message.conversationId ?? message.conversation_id
+      : null
+    const sender = storesRef.current.find((item) => item.id === senderId)
+    const senderName = sender?.name?.trim() || 'Alguien'
+    const kind = isObject ? message.kind : 'text'
+    const rawBody = isObject ? message.body ?? message.text : ''
+    const preview =
+      kind === 'audio'
+        ? 'Nota de voz'
+        : String(rawBody ?? '').trim().slice(0, 140) || 'Nuevo mensaje'
+
     const appVisible = isNativeApp
       ? nativeAppActiveRef.current && document.visibilityState === 'visible'
-      : document.visibilityState === 'visible'
+      : document.visibilityState === 'visible' && document.hasFocus()
 
     // Con Fiun en segundo plano, el servicio nativo ya muestra el aviso, hace
     // vibrar y suena; la WebView no debe duplicarlo.
@@ -590,16 +616,16 @@ export function AppProvider({ children, authUser = null }) {
 
     playReceiveBeep()
 
-    if (!appVisible) {
-      const senderId =
-        typeof message === 'object'
-          ? message.senderId ?? message.sender_id
-          : null
-      const sender = storesRef.current.find((item) => item.id === senderId)
-      const body =
-        typeof message === 'object' ? message.body ?? message.text : ''
+    const viewingConversation =
+      conversationId &&
+      currentNavigationRef.current.activeConversationId === conversationId
 
-      if (showMessageNotification(sender?.name, body)) {
+    if (appVisible && !viewingConversation) {
+      showToast(`${senderName}: ${preview}`)
+    }
+
+    if (!appVisible) {
+      if (showMessageNotification(senderName, preview)) {
         wakeScreenForNudge()
       }
     }
@@ -608,7 +634,7 @@ export function AppProvider({ children, authUser = null }) {
     messageSoundTimerRef.current = window.setTimeout(() => {
       messageSoundRef.current.clear()
     }, 120_000)
-  }, [])
+  }, [showToast])
 
   /**
    * Si el servicio nativo recibió el zumbido con la app cerrada, al abrir Fiun
@@ -748,7 +774,7 @@ export function AppProvider({ children, authUser = null }) {
 
         for (const message of incomingNudges) triggerNudge(message)
         for (const message of incomingMessages) {
-          playIncomingMessageSound(message.id)
+          playIncomingMessageSound(message)
         }
       } catch (error) {
         if (!silent) {
@@ -967,6 +993,72 @@ export function AppProvider({ children, authUser = null }) {
     remoteUserId,
     triggerNudge,
   ])
+
+  // Avisos cuando alguien reacciona o comenta uno de tus estados.
+  useEffect(() => {
+    if (!remoteUserId) return undefined
+
+    const channel = subscribeToActivityNotifications(remoteUserId, {
+      onInsert: (row) => {
+        if (!row?.id || activitySeenRef.current.has(row.id)) return
+
+        activitySeenRef.current.add(row.id)
+        if (activitySeenRef.current.size > 200) {
+          activitySeenRef.current.clear()
+        }
+
+        fetchActivityNotification(row.id)
+          .then((notification) => {
+            if (!notification) return
+
+            const message = activityNotificationMessage(notification)
+            const appVisible = isNativeApp
+              ? nativeAppActiveRef.current &&
+                document.visibilityState === 'visible'
+              : document.visibilityState === 'visible' &&
+                document.hasFocus()
+
+            // En Android con la app cerrada el servicio nativo muestra el
+            // aviso; evitamos duplicarlo desde la WebView.
+            if (isNativeApp && !appVisible) return
+
+            playReceiveBeep()
+
+            if (appVisible) {
+              showToast(message)
+              return
+            }
+
+            const title =
+              notification.kind === 'status_comment'
+                ? 'Nuevo comentario en tu estado'
+                : 'Nueva reacción en tu estado'
+
+            if (
+              showActivityNotification(
+                title,
+                message,
+                `fiun-activity-${notification.statusId ?? notification.id}`,
+              )
+            ) {
+              wakeScreenForNudge()
+            }
+          })
+          .catch(() => {
+            // Si falla la consulta, el servicio nativo lo reintenta.
+          })
+      },
+      onStatus: (status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          window.setTimeout(() => {
+            setRealtimeKey((previous) => previous + 1)
+          }, 2500)
+        }
+      },
+    })
+
+    return () => unsubscribeFromActivityNotifications(channel)
+  }, [remoteUserId, realtimeKey, showToast])
 
   const selectTab = useCallback(
     (tab) => {
@@ -1723,6 +1815,77 @@ export function AppProvider({ children, authUser = null }) {
     [currentUser.id, remoteUserId, showToast],
   )
 
+  const sendAudioMessage = useCallback(
+    async (conversationId, { file, durationMs = 0 } = {}) => {
+      if (!conversationId || !file) return false
+
+      const audioDurationMs = Math.max(0, Math.round(Number(durationMs) || 0))
+
+      if (remoteUserId) {
+        try {
+          const audioUrl = await uploadChatAudio(
+            remoteUserId,
+            conversationId,
+            file,
+          )
+          const row = await createAudioMessage(conversationId, remoteUserId, {
+            audioUrl,
+            durationMs: audioDurationMs,
+          })
+          const message = mapMessage(row)
+
+          setConversations((previous) =>
+            previous.map((conversation) => {
+              if (conversation.id !== conversationId) return conversation
+              if (
+                conversation.messages.some(
+                  (existingMessage) => existingMessage.id === message.id,
+                )
+              ) {
+                return conversation
+              }
+
+              return {
+                ...conversation,
+                messages: [...conversation.messages, message],
+              }
+            }),
+          )
+
+          return true
+        } catch (error) {
+          showToast(
+            error?.message ||
+              'No se pudo enviar la nota de voz. Inténtalo de nuevo.',
+          )
+          return false
+        }
+      }
+
+      const message = {
+        id: createId('msg'),
+        senderId: currentUser.id,
+        text: 'Nota de voz',
+        kind: 'audio',
+        attachmentUrl: URL.createObjectURL(file),
+        audioDurationMs,
+        sentAt: new Date().toISOString(),
+        status: 'sent',
+      }
+
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === conversationId
+            ? { ...conversation, messages: [...conversation.messages, message] }
+            : conversation,
+        ),
+      )
+
+      return true
+    },
+    [currentUser.id, remoteUserId, showToast],
+  )
+
   const sendNudge = useCallback(
     async (conversationId) => {
       if (!conversationId) return false
@@ -1789,10 +1952,33 @@ export function AppProvider({ children, authUser = null }) {
 
   const markChatRead = useCallback(
     (conversationId) => {
-      if (!remoteUserId || !conversationId) return
+      if (!conversationId) return
+
+      setConversations((previous) =>
+        previous.map((conversation) => {
+          if (conversation.id !== conversationId) return conversation
+
+          let changed = false
+          const messages = conversation.messages.map((message) => {
+            if (
+              message.senderId === currentUser.id ||
+              message.status === 'read'
+            ) {
+              return message
+            }
+
+            changed = true
+            return { ...message, status: 'read' }
+          })
+
+          return changed ? { ...conversation, messages } : conversation
+        }),
+      )
+
+      if (!remoteUserId) return
       markConversationRead(conversationId).catch(() => {})
     },
-    [remoteUserId],
+    [currentUser.id, remoteUserId],
   )
 
   const deleteConversation = useCallback(
@@ -2066,6 +2252,7 @@ export function AppProvider({ children, authUser = null }) {
     selectTab,
     selectTheme,
     selectedStoreId,
+    sendAudioMessage,
     sendMessage,
     sendNudge,
     shareStatusesInCarousels,

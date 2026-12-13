@@ -8,7 +8,7 @@ Cada compilación (`npm run build`) genera `version.json` con la versión y un `
 
 En Android el aviso consulta la última release de GitHub. La descarga empieza automáticamente en segundo plano, con progreso visible, usando el espejo de Supabase (`/functions/v1/fiun-update`) y GitHub como respaldo. Al terminar, el botón **Instalar actualización** abre el instalador del sistema. Android siempre muestra su diálogo de confirmación para APKs instalados manualmente, pero no vuelve a pedir los permisos de la app. Todas las builds se firman con la misma keystore (`android/app/fiun-release.keystore`), así que la actualización se instala encima sin desinstalar y conserva sesión, permisos, servicio y datos.
 
-El workflow **Android release** (`.github/workflows/android-release.yml`) se ejecuta en cada push a `main`: compila la web, sincroniza Capacitor, genera el APK firmado y publica una release `v1.6.<número de ejecución>`. Al abrir la app, esa release aparece como actualización disponible.
+El workflow **Android release** (`.github/workflows/android-release.yml`) se ejecuta en cada push a `main`: compila la web, sincroniza Capacitor, genera el APK firmado y publica una release con la versión base de `package.json` y el número de ejecución (por ejemplo, `v1.11.3`). Al abrir la app, esa release aparece como actualización disponible.
 
 Enlace espejo estable para descargar siempre la última versión:
 `https://wihrlboytacfkwxebwjm.supabase.co/functions/v1/fiun-update`
@@ -33,7 +33,23 @@ En Android el zumbido usa un plugin nativo (`FiunAlerts`): sube temporalmente el
 
 Cada mensaje `kind = 'nudge'` genera además un evento en la tabla `nudges` mediante un trigger de Supabase. El servicio `FiunPriorityService` consulta `nudges` y los mensajes de texto nuevos cada 6 segundos con la sesión del usuario. Así los zumbidos y los mensajes llegan aunque la WebView esté cerrada y el teléfono bloqueado: los mensajes muestran una notificación con el remitente y un bip sintetizado, y los zumbidos despiertan la pantalla. Al abrir Fiun, la interfaz recupera el aviso pendiente para mostrar el banner y hacer temblar la pantalla.
 
+### Notificaciones de actividad
+
+Cuando alguien reacciona a un estado propio con **Me gusta** o **Me divierte**, o deja un comentario, un trigger guarda un aviso en `activity_notifications`. La app lo recibe por Realtime y muestra un aviso interno; si la ventana está en segundo plano muestra una notificación del navegador. En Android, `FiunPriorityService` consulta `activity_notifications` cada pocos segundos y muestra la notificación superior con el nombre de quien reaccionó, incluso con Fiun cerrado o el teléfono bloqueado. Los mensajes nuevos también generan su aviso y su bip.
+
 Los permisos concedidos y el servicio en segundo plano se conservan al instalar una actualización encima de Fiun (misma firma y mismo paquete). Además, el receptor `FiunBootReceiver` vuelve a arrancar el servicio después de reiniciar el teléfono o de instalar una actualización.
+
+### Entrega instantánea con Firebase (FCM)
+
+Cuando la app está cerrada, Android puede cortar el WebSocket de Supabase Realtime. Para que los mensajes y zumbidos sigan llegando en menos de un segundo, Fiun registra el token FCM de cada dispositivo en `user_push_tokens` y dos triggers (`messages` y `nudges`) llaman por `pg_net` a la Edge Function `send-push-notification`. La función envía un mensaje **solo de datos** con `android.priority: "HIGH"`, que despierta el teléfono incluso en Doze o con la pantalla apagada.
+
+`FiunFirebaseMessagingService` recibe ese mensaje sin abrir la app y muestra el aviso con el sonido, la vibración y el encendido breve de pantalla propios de Fiun. El sondeo nativo sigue activo como respaldo y comparte la lista de IDs avisados, así que nunca se duplica un aviso. El secreto entre los triggers y la función se genera en Supabase Vault; solo hay que configurar las credenciales de Firebase. La guía completa está en [`docs/push-notifications.md`](docs/push-notifications.md).
+
+### Notas de voz
+
+El botón del micrófono, junto a la caja de texto, graba una nota de voz con `MediaRecorder` y un cronómetro visible. Mientras graba se puede **cancelar**, **detener para escuchar una vista previa** o **enviar directamente**. Si el micrófono no está concedido o el navegador no soporta ningún formato de audio, se muestra un aviso claro sin perder la conversación.
+
+El audio se sube al bucket público `chat_media` dentro de la carpeta del usuario (`userId/conversationId/archivo`). El mensaje se guarda en `messages` con `kind = 'audio'`, `attachment_url` y `attachment_duration_ms`, así que llega en tiempo real por el mismo canal de Supabase Realtime. En la burbuja se muestra un reproductor compacto con play/pausa, duración total, tiempo transcurrido y avance por barras; funciona igual en mensajes enviados y recibidos, en móvil y escritorio.
 
 En escritorio (web) el zumbido suena más fuerte y hace temblar la interfaz. Si la pestaña está en segundo plano, muestra una notificación del navegador (cuando se concede el permiso) y solicita un `Wake Lock` para mantener la pantalla activa. Por seguridad, ningún navegador puede encender un equipo bloqueado ni mostrar avisos por encima del bloqueo del sistema operativo.
 
@@ -46,6 +62,12 @@ Cuando llega un mensaje de texto se reproduce un bip corto en el dispositivo que
 Los estados se guardan en la tabla `statuses` de Supabase (24 horas de duración, con RLS y Realtime). Se puede publicar **texto, foto o vídeo de hasta 1 minuto**; las fotos y los vídeos se suben al bucket público `statuses` y el tipo se guarda en `media_type` / `media_duration_ms`. Las fotos se reducen antes de subirlas y los envíos se reintentan ante cortes de red. La pestaña **Estados** muestra arriba, a todo el ancho, los estados propios con su contador de vistas (`status_views`) y debajo un carrusel de globos circulares estilo Windows Live Messenger con los estados de los demás: el globo que queda al frente se agranda, se puede deslizar o usar las flechas, y al tocarlo se abre la vista rápida. El carrusel de la pantalla principal solo aparece cuando otra persona publicó un estado activo; no se muestran estados de ejemplo fuera del modo de desarrollo. Las horas de toda la app se muestran en formato de 12 horas.
 
 Dentro del visor de estados se puede reaccionar con **Me gusta** o **Me divierte** (`status_reactions`), escribir comentarios sin salir del estado (`status_comments`) y, si el estado es propio, consultar quién lo vio (`get_status_viewers`) o eliminarlo antes de que terminen las 24 horas. El temporizador y los vídeos se pausan mientras hay un panel abierto.
+
+### Compartir estados
+
+El visor de estados incluye un botón **Compartir**. Abre una hoja con accesos directos a **Facebook**, **TikTok**, **Instagram**, otras apps y copiar enlace. En Facebook se usa el diálogo público con la vista previa de Fiun; en TikTok e Instagram se abre la hoja nativa del teléfono para elegir la app. Si el dispositivo no admite compartir directamente, el enlace se copia al portapapeles para pegarlo manualmente.
+
+`index.html` incluye metadatos Open Graph y Twitter Card para que, al publicar el enlace de la app, Facebook y las demás redes muestren el nombre y el icono de Fiun. La URL pública se puede fijar con `VITE_PUBLIC_APP_URL`; en la web se detecta automáticamente y en Android se usa la release de Fiun si no está configurada.
 
 ## Perfil
 

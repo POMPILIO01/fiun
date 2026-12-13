@@ -123,7 +123,9 @@ export default function StatusOwnSpotlight({
           <video
             className="status-own__media"
             src={latest.video}
+            autoPlay
             muted
+            loop
             playsInline
             preload="metadata"
             aria-hidden="true"

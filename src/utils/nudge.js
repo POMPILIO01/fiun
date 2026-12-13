@@ -120,6 +120,44 @@ export function showMessageNotification(senderName, body) {
 }
 
 /**
+ * Notificación del sistema para reacciones y comentarios en los estados.
+ * Funciona en escritorio/PWA cuando la pestaña está en segundo plano.
+ */
+export function showActivityNotification(title, body, tag = 'fiun-activity') {
+  try {
+    if (
+      typeof window === 'undefined' ||
+      !('Notification' in window) ||
+      window.Notification.permission !== 'granted'
+    ) {
+      return false
+    }
+
+    if (document.visibilityState === 'visible' && document.hasFocus()) {
+      return false
+    }
+
+    const icon = new URL('fiun-icon-192.png', document.baseURI).href
+    const notification = new window.Notification(title || 'Fiun', {
+      body: String(body ?? '').trim() || 'Tienes una nueva interacción.',
+      tag,
+      renotify: true,
+      icon,
+      badge: icon,
+    })
+
+    notification.onclick = () => {
+      window.focus()
+      notification.close()
+    }
+
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Best-effort para mantener la pantalla encendida en escritorio. Los
  * navegadores no permiten encender una pantalla bloqueada por seguridad; si la
  * pestaña está visible, esta llamada evita que se apague durante el zumbido.

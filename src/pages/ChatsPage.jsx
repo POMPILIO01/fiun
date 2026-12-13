@@ -108,6 +108,20 @@ export default function ChatsPage() {
 
   const onlineCount = stores.filter((store) => store.online).length
 
+  const unreadMessageCount = useMemo(
+    () =>
+      sortedConversations.reduce(
+        (total, conversation) =>
+          total +
+          conversation.messages.filter(
+            (message) =>
+              message.senderId !== currentUser.id && message.status !== 'read',
+          ).length,
+        0,
+      ),
+    [currentUser.id, sortedConversations],
+  )
+
   const activeConversation =
     conversations.find(
       (conversation) => conversation.id === activeConversationId,
@@ -255,8 +269,22 @@ export default function ChatsPage() {
                   <h2>Chat</h2>
                   <p>Tus conversaciones recientes</p>
                 </div>
-                <span className="chat-pane__count">
-                  {sortedConversations.length}
+                <span
+                  className={`chat-pane__count ${
+                    unreadMessageCount > 0 ? 'is-unread' : ''
+                  }`.trim()}
+                  title={`${unreadMessageCount} ${
+                    unreadMessageCount === 1
+                      ? 'mensaje pendiente de leer'
+                      : 'mensajes pendientes de leer'
+                  }`}
+                  aria-label={`${unreadMessageCount} ${
+                    unreadMessageCount === 1
+                      ? 'mensaje pendiente de leer'
+                      : 'mensajes pendientes de leer'
+                  }`}
+                >
+                  {unreadMessageCount > 99 ? '99+' : unreadMessageCount}
                 </span>
               </header>
 
