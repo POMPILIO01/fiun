@@ -6,28 +6,65 @@ import {
   Loader2,
   Mic,
   Send,
+  ShieldAlert,
   Square,
   X,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import useVoiceRecorder from '../hooks/useVoiceRecorder'
 import { formatAudioTime } from '../utils/audio'
+import { formatTime } from '../utils/format'
 import AudioMessagePlayer from './AudioMessagePlayer'
 import ContactAvatar from './ContactAvatar'
 import MessageBubble from './MessageBubble'
 import ProfileCover from './ProfileCover'
+import Sheet from './Sheet'
+
+function vetoedBody(message) {
+  if (message.kind === 'audio') return 'Nota de voz'
+  if (message.kind === 'nudge') return 'Zumbido'
+  return message.text
+}
 
 export default function ChatThread({ conversation, store, onBack }) {
   const {
+    acceptFollowRequest,
     currentUser,
+    followStates,
     markChatRead,
+    rejectFollowRequest,
     sendAudioMessage,
     sendMessage,
     sendNudge,
     showToast,
   } = useApp()
   const [draft, setDraft] = useState('')
+  const [vetoedOpen, setVetoedOpen] = useState(false)
   const bodyRef = useRef(null)
+
+  const connection = store.connection ?? 'accepted'
+  const connected = connection === 'accepted'
+  const followState = followStates.get(store.id) ?? null
+  const requestId = followState?.requestId ?? null
+
+  const peerMessages = conversation.messages.filter(
+    (message) => message.senderId !== currentUser.id,
+  )
+  const vetoed = connected ? [] : peerMessages
+  const visibleMessages = connected
+    ? conversation.messages
+    : conversation.messages.filter(
+        (message) => message.senderId === currentUser.id,
+      )
+
+  const lockText =
+    connection === 'pending_out'
+      ? `Esperando que ${store.name} acepte tu solicitud.`
+      : connection === 'pending_in'
+        ? `${store.name} quiere seguirte.`
+        : connection === 'rejected'
+          ? `${store.name} no aceptó tu solicitud.`
+          : `Aún no sigues a ${store.name}.`
 
   const voice = useVoiceRecorder({
     onSend: (file, durationMs) =>
@@ -39,6 +76,7 @@ export default function ChatThread({ conversation, store, onBack }) {
 
   useEffect(() => {
     function markIfVisible() {
+      if (!connected) return
       if (document.visibilityState !== 'visible') return
       if (
         !conversation.messages.some(
@@ -59,7 +97,13 @@ export default function ChatThread({ conversation, store, onBack }) {
       document.removeEventListener('visibilitychange', markIfVisible)
       window.removeEventListener('focus', markIfVisible)
     }
-  }, [conversation.id, conversation.messages, currentUser.id, markChatRead])
+  }, [
+    connected,
+    conversation.id,
+    conversation.messages,
+    currentUser.id,
+    markChatRead,
+  ])
 
   useEffect(() => {
     const body = bodyRef.current
@@ -70,7 +114,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     })
 
     return () => window.cancelAnimationFrame(frame)
-  }, [conversation.id, conversation.messages.length])
+  }, [conversation.id, visibleMessages.length])
 
   // Al abrir el teclado la vista se encoge: mantenemos el último mensaje visible.
   useEffect(() => {
@@ -112,6 +156,30 @@ export default function ChatThread({ conversation, store, onBack }) {
     setDraft('')
   }
 
+  function handleNudge() {
+    if (!connected) {
+      showToast(
+        connection === 'pending_in'
+          ? `Acepta la solicitud de ${store.name} para enviarse zumbidos.`
+          : `Podrás enviar zumbidos a ${store.name} cuando acepte tu solicitud.`,
+      )
+      return
+    }
+
+    sendNudge(conversation.id)
+  }
+
+  async function handleAcceptRequest() {
+    if (!requestId) return
+    await acceptFollowRequest(requestId)
+  }
+
+  async function handleRejectRequest() {
+    if (!requestId) return
+    await rejectFollowRequest(requestId)
+    setVetoedOpen(false)
+  }
+
   const contactProfile = {
     nombre: store.name,
     photo: store.photo ?? '',
@@ -149,7 +217,7 @@ export default function ChatThread({ conversation, store, onBack }) {
         role="log"
         aria-label={`Conversación con ${store.name}`}
       >
-        {conversation.messages.length === 0 && (
+        {visibleMessages.length === 0 && vetoed.length === 0 && (
           <div className="thread-empty">
             <ContactAvatar contact={store} size="lg" />
             <h3>Aún no hay mensajes</h3>
@@ -157,7 +225,23 @@ export default function ChatThread({ conversation, store, onBack }) {
           </div>
         )}
 
-        {conversation.messages.map((message) => (
+        {!connected && vetoed.length > 0 && (
+          <div className="thread-vetoed-hint">
+            <ShieldAlert size={18} aria-hidden="true" />
+            <p>
+              {vetoed.length === 1
+                ? `${store.name} te envió 1 mensaje`
+                : `${store.name} te envió ${vetoed.length} mensajes`}
+              , pero quedan en <strong>Vetado</strong> hasta que aceptes la
+              solicitud.
+            </p>
+            <button type="button" onClick={() => setVetoedOpen(true)}>
+              Ver vetados
+            </button>
+          </div>
+        )}
+
+        {visibleMessages.map((message) => (
           <MessageBubble
             key={message.id}
             message={message}
@@ -166,6 +250,31 @@ export default function ChatThread({ conversation, store, onBack }) {
           />
         ))}
       </div>
+
+      {!connected && (
+        <div className="thread-lockbar" role="status">
+          <ShieldAlert size={15} aria-hidden="true" />
+          <span>{lockText}</span>
+          {connection === 'pending_in' && requestId && (
+            <button type="button" onClick={handleAcceptRequest}>
+              Aceptar
+            </button>
+          )}
+        </div>
+      )}
+
+      {vetoed.length > 0 && (
+        <button
+          type="button"
+          className="vetoed-chip"
+          onClick={() => setVetoedOpen(true)}
+          aria-label={`Abrir mensajes vetados de ${store.name}`}
+        >
+          <ShieldAlert size={14} aria-hidden="true" />
+          <span>Vetado</span>
+          <span className="vetoed-chip__count">{vetoed.length}</span>
+        </button>
+      )}
 
       <div className="thread-composer">
         {voice.error && (
@@ -202,10 +311,19 @@ export default function ChatThread({ conversation, store, onBack }) {
               />
               <button
                 type="button"
-                className="composer__nudge"
-                onClick={() => sendNudge(conversation.id)}
-                aria-label={`Enviar un zumbido a ${store.name}`}
-                title="Enviar zumbido"
+                className={`composer__nudge ${connected ? '' : 'is-locked'}`.trim()}
+                onClick={handleNudge}
+                aria-label={
+                  connected
+                    ? `Enviar un zumbido a ${store.name}`
+                    : `Zumbidos bloqueados hasta que ${store.name} acepte tu solicitud`
+                }
+                aria-disabled={!connected}
+                title={
+                  connected
+                    ? 'Enviar zumbido'
+                    : 'Los zumbidos se activan cuando acepten tu solicitud'
+                }
               >
                 <BellRing size={19} aria-hidden="true" />
               </button>
@@ -330,6 +448,90 @@ export default function ChatThread({ conversation, store, onBack }) {
           )}
         </form>
       </div>
+
+      {vetoedOpen && (
+        <Sheet
+          title="Vetado"
+          subtitle={`Mensajes de ${store.name}`}
+          onClose={() => setVetoedOpen(false)}
+          className="sheet--vetoed"
+        >
+          <div className="sheet__body vetoed-sheet">
+            <div className="vetoed-sheet__person">
+              <ContactAvatar contact={store} size="md" />
+              <div>
+                <strong>{store.name}</strong>
+                <span>
+                  @{store.username ?? store.name} ·{' '}
+                  {vetoed.length === 1
+                    ? '1 mensaje vetado'
+                    : `${vetoed.length} mensajes vetados`}
+                </span>
+              </div>
+            </div>
+
+            <p className="vetoed-sheet__note">
+              {connection === 'pending_in'
+                ? `Acepta la solicitud de ${store.name} para que estos mensajes pasen a tu chat normal, con zumbidos y estados.`
+                : connection === 'pending_out'
+                  ? `Tu solicitud sigue pendiente. Cuando ${store.name} la acepte, estos mensajes se unirán al chat.`
+                  : connection === 'rejected'
+                    ? `${store.name} no aceptó tu solicitud. Puedes volver a pedirle seguir desde Contactos.`
+                    : `Sigue a ${store.name} para desbloquear el chat completo.`}
+            </p>
+
+            <ul className="vetoed-sheet__list">
+              {vetoed.map((message) => (
+                <li
+                  key={message.id}
+                  className={`vetoed-item vetoed-item--${message.kind ?? 'text'}`}
+                >
+                  <ContactAvatar contact={store} size="sm" />
+                  <div className="vetoed-item__body">
+                    <div className="vetoed-item__head">
+                      <strong>{store.name}</strong>
+                      <time dateTime={message.sentAt}>
+                        {formatTime(message.sentAt)}
+                      </time>
+                    </div>
+                    <p className="vetoed-item__text">
+                      {vetoedBody(message)}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            {connection === 'pending_in' && requestId && (
+              <div className="vetoed-sheet__actions">
+                <button
+                  type="button"
+                  className="vetoed-sheet__accept"
+                  onClick={async () => {
+                    await handleAcceptRequest()
+                    setVetoedOpen(false)
+                  }}
+                >
+                  Aceptar y desbloquear
+                </button>
+                <button
+                  type="button"
+                  className="vetoed-sheet__reject"
+                  onClick={handleRejectRequest}
+                >
+                  Rechazar
+                </button>
+              </div>
+            )}
+
+            {vetoedOpen && connection === 'pending_in' && !requestId && (
+              <p className="vetoed-sheet__note">
+                La solicitud ya no está disponible.
+              </p>
+            )}
+          </div>
+        </Sheet>
+      )}
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import AppHeader from './components/AppHeader'
+import FollowNotice from './components/FollowNotice'
 import MainDock from './components/MainDock'
 import NudgeBanner from './components/NudgeBanner'
 import SignatureBanner from './components/SignatureBanner'
@@ -81,6 +82,8 @@ function App() {
             notice={nudgeNotice}
             onDismiss={dismissNudgeNotice}
           />
+
+          <FollowNotice />
 
           <Toast
             key={toast?.id ?? 'toast-empty'}

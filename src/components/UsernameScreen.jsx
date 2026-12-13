@@ -143,7 +143,7 @@ export default function UsernameScreen() {
             </span>
             <h2 className="auth-heading">Elige tu nombre de usuario</h2>
             <p className="auth-lead">
-              Con él podrán encontrarte y agregarte como contacto en Fiun.
+              Con él podrán encontrarte y seguirte como contacto en Fiun.
               Podrás cambiarlo más adelante.
             </p>
 

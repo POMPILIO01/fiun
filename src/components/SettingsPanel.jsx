@@ -663,8 +663,8 @@ export default function SettingsPanel({ onClose }) {
               !savedContacts.error &&
               savedContacts.contacts.length === 0 ? (
                 <p className="account-contacts__hint">
-                  Todavía no tienes contactos guardados. Usa el buscador por
-                  @usuario.
+                  Todavía no sigues a nadie. Busca un @usuario y envíale una
+                  solicitud; aparecerá aquí cuando la acepte.
                 </p>
               ) : (
                 <ul className="account-contacts__list">

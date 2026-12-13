@@ -63,7 +63,15 @@ import {
   subscribeToActivityNotifications,
   unsubscribeFromActivityNotifications,
 } from '../services/notifications'
-import { fetchContacts } from '../services/social'
+import {
+  CONNECTION,
+  fetchFollowGraph,
+  requestFollow,
+  respondFollowRequest,
+  subscribeToFollows,
+  unfollowUser,
+  unsubscribeFromFollows,
+} from '../services/follows'
 import {
   createStatus,
   createStatusComment,
@@ -141,6 +149,26 @@ function conversationErrorMessage(error) {
   }
 
   return message || 'No se pudo abrir la conversación.'
+}
+
+function sameStoreList(next, previous) {
+  if (next.length !== previous.length) return false
+
+  const byId = new Map(previous.map((store) => [store.id, store]))
+
+  return next.every((store) => {
+    const current = byId.get(store.id)
+
+    return (
+      current &&
+      current.name === store.name &&
+      current.photo === store.photo &&
+      current.online === store.online &&
+      current.presenceNote === store.presenceNote &&
+      current.lastSeen === store.lastSeen &&
+      current.connection === store.connection
+    )
+  })
 }
 
 const BASE_NAVIGATION = {
@@ -270,6 +298,10 @@ export function AppProvider({ children, authUser = null }) {
   const [quickStatusId, setQuickStatusId] = useState(null)
   const [toast, setToast] = useState(null)
   const [nudgeNotice, setNudgeNotice] = useState(null)
+  const [followStates, setFollowStates] = useState(() => new Map())
+  const [followRequests, setFollowRequests] = useState([])
+  const [followContacts, setFollowContacts] = useState([])
+  const [followNotice, setFollowNotice] = useState(null)
 
   useEffect(() => {
     try {
@@ -302,6 +334,9 @@ export function AppProvider({ children, authUser = null }) {
   const messageSoundRef = useRef(new Set())
   const messageSoundTimerRef = useRef(0)
   const activitySeenRef = useRef(new Set())
+  const followSignatureRef = useRef('')
+  const followSeenRef = useRef(new Set())
+  const chatOriginRef = useRef(null)
   const [realtimeKey, setRealtimeKey] = useState(0)
 
   useEffect(() => {
@@ -452,6 +487,82 @@ export function AppProvider({ children, authUser = null }) {
     window.clearTimeout(nudgeBannerTimerRef.current)
   }, [])
 
+  /** Construye la lista de contactos remotos combinando chats y seguimientos. */
+  const mergeRemoteStores = useCallback(
+    (chatProfiles, graph) => {
+      const byId = new Map()
+
+      function addProfile(profile) {
+        if (!profile?.id || profile.id === remoteUserId) return
+
+        const contact = mapProfileToContact(profile)
+        if (!contact) return
+
+        const state = graph?.stateByUserId?.get(profile.id)?.state
+        byId.set(contact.id, {
+          ...contact,
+          connection: state ?? CONNECTION.none,
+        })
+      }
+
+      for (const profile of chatProfiles ?? []) addProfile(profile)
+
+      for (const edge of graph?.edges ?? []) {
+        if (edge.status === 'rejected') continue
+        addProfile(edge.requester)
+        addProfile(edge.target)
+      }
+
+      return [...byId.values()]
+    },
+    [remoteUserId],
+  )
+
+  /**
+   * Guarda el grafo de seguimiento y avisa si alguien nuevo quiere seguirte.
+   * Se evita aplicar el mismo estado dos veces para no re-renderizar de más.
+   */
+  const applyFollowGraph = useCallback((graph) => {
+    if (!graph) return
+
+    const signature = graph.edges
+      .map((edge) => `${edge.id}:${edge.status}`)
+      .sort()
+      .join('|')
+
+    if (signature === followSignatureRef.current) return
+    followSignatureRef.current = signature
+
+    setFollowStates(graph.stateByUserId)
+    setFollowRequests(graph.requests)
+    setFollowContacts(graph.accepted)
+
+    const unseen = graph.requests.find(
+      (request) => !followSeenRef.current.has(request.id),
+    )
+
+    if (unseen) {
+      followSeenRef.current.add(unseen.id)
+      setFollowNotice(unseen)
+    }
+  }, [])
+
+  const refreshFollows = useCallback(async () => {
+    if (!remoteUserId) return null
+
+    try {
+      const graph = await fetchFollowGraph(remoteUserId)
+      applyFollowGraph(graph)
+      return graph
+    } catch {
+      return null
+    }
+  }, [applyFollowGraph, remoteUserId])
+
+  const dismissFollowNotice = useCallback(() => {
+    setFollowNotice(null)
+  }, [])
+
   // En Android pedimos una vez prioridad para notificaciones y batería.
   useEffect(() => {
     if (!isNativeApp) return undefined
@@ -492,26 +603,14 @@ export function AppProvider({ children, authUser = null }) {
     if (!remoteUserId) return
 
     try {
-      const [chatData, savedContacts] = await Promise.all([
+      const [chatData, graph] = await Promise.all([
         fetchDirectConversations(remoteUserId),
-        fetchContacts(remoteUserId).catch(() => []),
+        fetchFollowGraph(remoteUserId).catch(() => null),
       ])
 
-      const contactsById = new Map()
+      if (graph) applyFollowGraph(graph)
 
-      for (const profile of chatData.profiles) {
-        if (profile.id === remoteUserId) continue
-        const contact = mapProfileToContact(profile)
-        if (contact) contactsById.set(contact.id, contact)
-      }
-
-      for (const savedContact of savedContacts) {
-        if (savedContact.profile?.id === remoteUserId) continue
-        const contact = mapProfileToContact(savedContact.profile)
-        if (contact) contactsById.set(contact.id, contact)
-      }
-
-      setStores([...contactsById.values()])
+      setStores(mergeRemoteStores(chatData.profiles, graph))
       setConversations(chatData.conversations)
       markDeliveredForConversations(chatData.conversations)
     } catch (error) {
@@ -519,7 +618,13 @@ export function AppProvider({ children, authUser = null }) {
         error?.message || 'No se pudieron cargar tus conversaciones.',
       )
     }
-  }, [markDeliveredForConversations, remoteUserId, showToast])
+  }, [
+    applyFollowGraph,
+    markDeliveredForConversations,
+    mergeRemoteStores,
+    remoteUserId,
+    showToast,
+  ])
 
   const triggerNudge = useCallback((message) => {
     if (!message?.id) return
@@ -689,7 +794,13 @@ export function AppProvider({ children, authUser = null }) {
       if (!remoteUserId) return
 
       try {
-        const chatData = await fetchDirectConversations(remoteUserId)
+        const [chatData, graph] = await Promise.all([
+          fetchDirectConversations(remoteUserId),
+          fetchFollowGraph(remoteUserId).catch(() => null),
+        ])
+
+        if (graph) applyFollowGraph(graph)
+
         const knownIds = new Set(
           conversationsRef.current.flatMap((conversation) =>
             conversation.messages.map((message) => message.id),
@@ -697,20 +808,8 @@ export function AppProvider({ children, authUser = null }) {
         )
 
         setStores((previous) => {
-          const byId = new Map(
-            previous.map((contact) => [contact.id, contact]),
-          )
-
-          for (const profile of chatData.profiles) {
-            if (profile.id === remoteUserId) continue
-
-            const contact = mapProfileToContact(profile)
-            if (contact) byId.set(contact.id, contact)
-          }
-
-          return byId.size === previous.length
-            ? previous
-            : [...byId.values()]
+          const next = mergeRemoteStores(chatData.profiles, graph)
+          return sameStoreList(next, previous) ? previous : next
         })
 
         const incomingNudges = []
@@ -785,6 +884,8 @@ export function AppProvider({ children, authUser = null }) {
       }
     },
     [
+      applyFollowGraph,
+      mergeRemoteStores,
       playIncomingMessageSound,
       remoteUserId,
       showToast,
@@ -832,6 +933,7 @@ export function AppProvider({ children, authUser = null }) {
       if (!active || document.visibilityState !== 'visible') return
       refreshRemoteChats({ silent: true })
       refreshStatuses()
+      refreshFollows()
       showNativePendingNudge()
     }
 
@@ -873,39 +975,62 @@ export function AppProvider({ children, authUser = null }) {
       window.clearTimeout(messageSoundTimerRef.current)
     }
   }, [
+    refreshFollows,
     refreshRemoteChats,
     refreshStatuses,
     remoteUserId,
     showNativePendingNudge,
   ])
 
+  // Solicitudes y aceptaciones llegan al instante. Al aceptar se refrescan los
+  // estados porque desde ese momento la otra persona ya puede verlos.
+  useEffect(() => {
+    if (!remoteUserId) return undefined
+
+    let timer = 0
+    let active = true
+
+    const channel = subscribeToFollows(remoteUserId, {
+      onChange: () => {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(() => {
+          if (!active) return
+          refreshFollows()
+          reloadRemoteChats()
+          refreshStatuses()
+        }, 300)
+      },
+      onStatus: (status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          window.setTimeout(() => {
+            setRealtimeKey((previous) => previous + 1)
+          }, 2500)
+        }
+      },
+    })
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+      unsubscribeFromFollows(channel)
+    }
+  }, [refreshFollows, refreshStatuses, reloadRemoteChats, remoteUserId])
+
   useEffect(() => {
     if (!remoteUserId) return undefined
 
     let active = true
 
-    fetchDirectConversations(remoteUserId)
-      .then(async (chatData) => {
+    Promise.all([
+      fetchDirectConversations(remoteUserId),
+      fetchFollowGraph(remoteUserId).catch(() => null),
+    ])
+      .then(([chatData, graph]) => {
         if (!active) return
 
-        const savedContacts = await fetchContacts(remoteUserId).catch(() => [])
-        if (!active) return
+        if (graph) applyFollowGraph(graph)
 
-        const contactsById = new Map()
-
-        for (const profile of chatData.profiles) {
-          if (profile.id === remoteUserId) continue
-          const contact = mapProfileToContact(profile)
-          if (contact) contactsById.set(contact.id, contact)
-        }
-
-        for (const savedContact of savedContacts) {
-          if (savedContact.profile?.id === remoteUserId) continue
-          const contact = mapProfileToContact(savedContact.profile)
-          if (contact) contactsById.set(contact.id, contact)
-        }
-
-        setStores([...contactsById.values()])
+        setStores(mergeRemoteStores(chatData.profiles, graph))
         setConversations(chatData.conversations)
         markDeliveredForConversations(chatData.conversations)
       })
@@ -919,7 +1044,13 @@ export function AppProvider({ children, authUser = null }) {
     return () => {
       active = false
     }
-  }, [markDeliveredForConversations, remoteUserId, showToast])
+  }, [
+    applyFollowGraph,
+    markDeliveredForConversations,
+    mergeRemoteStores,
+    remoteUserId,
+    showToast,
+  ])
 
   useEffect(() => {
     if (!remoteUserId) return undefined
@@ -1097,6 +1228,26 @@ export function AppProvider({ children, authUser = null }) {
   const selectConversation = useCallback(
     (conversationId) => {
       if (!conversationId) {
+        // Si el chat se abrió desde la lista de contactos o el buscador, al
+        // volver dejamos abierta esa misma vista con la búsqueda intacta.
+        if (
+          chatOriginRef.current === 'contacts' ||
+          chatOriginRef.current === 'search'
+        ) {
+          const origin = chatOriginRef.current
+          chatOriginRef.current = null
+
+          navigateTo(
+            {
+              ...BASE_NAVIGATION,
+              panel: origin === 'contacts' ? 'contacts' : null,
+              searchOpen: origin === 'search',
+            },
+            { replace: true },
+          )
+          return
+        }
+
         goBack()
         return
       }
@@ -1630,14 +1781,25 @@ export function AppProvider({ children, authUser = null }) {
         typeof storeOrId === 'string' ? storeOrId : storeOrId?.id ?? null
       if (!storeId) return
 
+      const navigation = currentNavigationRef.current
+      chatOriginRef.current = navigation.panel === 'contacts'
+        ? 'contacts'
+        : navigation.searchOpen
+          ? 'search'
+          : null
+
       const inlineContact =
         typeof storeOrId === 'string' ? null : storeOrId
 
       if (inlineContact?.name) {
+        const connectionState = remoteUserId
+          ? followStates.get(storeId)?.state ?? CONNECTION.none
+          : CONNECTION.accepted
+
         setStores((previous) =>
           previous.some((contact) => contact.id === storeId)
             ? previous
-            : [inlineContact, ...previous],
+            : [{ ...inlineContact, connection: connectionState }, ...previous],
         )
       }
 
@@ -1715,7 +1877,7 @@ export function AppProvider({ children, authUser = null }) {
 
       openConversation(conversationId)
     },
-    [conversations, navigateTo, remoteUserId, showToast],
+    [conversations, followStates, navigateTo, remoteUserId, showToast],
   )
 
   const createContactChat = useCallback(
@@ -2029,6 +2191,155 @@ export function AppProvider({ children, authUser = null }) {
     [conversations, goBack, remoteUserId, showToast, stores],
   )
 
+  const followUser = useCallback(
+    async (targetId) => {
+      if (!targetId) return null
+
+      const store = storesRef.current.find((item) => item.id === targetId)
+      const name = store?.name ?? 'ese usuario'
+
+      if (!remoteUserId) {
+        showToast('En modo de prueba las solicitudes no se envían.')
+        return CONNECTION.accepted
+      }
+
+      try {
+        const state = await requestFollow(targetId)
+
+        setStores((previous) =>
+          previous.map((item) =>
+            item.id === targetId ? { ...item, connection: state } : item,
+          ),
+        )
+
+        await refreshFollows()
+        reloadRemoteChats()
+
+        if (state === CONNECTION.accepted) {
+          refreshStatuses()
+          showToast(`Ahora sigues a ${name}.`)
+        } else {
+          showToast(`Solicitud enviada a ${name}. Esperando que acepte.`)
+        }
+
+        return state
+      } catch (error) {
+        showToast(error?.message || 'No se pudo enviar la solicitud.')
+        return null
+      }
+    },
+    [
+      refreshFollows,
+      refreshStatuses,
+      reloadRemoteChats,
+      remoteUserId,
+      showToast,
+    ],
+  )
+
+  const acceptFollowRequest = useCallback(
+    async (requestId) => {
+      const request = followRequests.find((item) => item.id === requestId)
+      const profile = request?.profile
+      const name =
+        profile?.full_name?.trim() ||
+        (profile?.username ? `@${profile.username}` : 'Esa persona')
+
+      if (!remoteUserId) return
+
+      try {
+        await respondFollowRequest(requestId, true)
+        setFollowNotice(null)
+        setFollowRequests((previous) =>
+          previous.filter((item) => item.id !== requestId),
+        )
+        await refreshFollows()
+        reloadRemoteChats()
+        refreshStatuses()
+        showToast(
+          `Ahora ${name} y tú pueden chatear, enviarse zumbidos y ver sus estados.`,
+        )
+      } catch (error) {
+        showToast(error?.message || 'No se pudo aceptar la solicitud.')
+      }
+    },
+    [
+      followRequests,
+      refreshFollows,
+      refreshStatuses,
+      reloadRemoteChats,
+      remoteUserId,
+      showToast,
+    ],
+  )
+
+  const rejectFollowRequest = useCallback(
+    async (requestId) => {
+      const request = followRequests.find((item) => item.id === requestId)
+      const profile = request?.profile
+      const name =
+        profile?.full_name?.trim() ||
+        (profile?.username ? `@${profile.username}` : 'Esa persona')
+
+      if (!remoteUserId) return
+
+      try {
+        await respondFollowRequest(requestId, false)
+        setFollowNotice(null)
+        setFollowRequests((previous) =>
+          previous.filter((item) => item.id !== requestId),
+        )
+        await refreshFollows()
+        reloadRemoteChats()
+        showToast(`Rechazaste la solicitud de ${name}.`)
+      } catch (error) {
+        showToast(error?.message || 'No se pudo rechazar la solicitud.')
+      }
+    },
+    [followRequests, refreshFollows, reloadRemoteChats, remoteUserId, showToast],
+  )
+
+  const unfollowConnection = useCallback(
+    async (targetId) => {
+      if (!targetId) return
+
+      const store = storesRef.current.find((item) => item.id === targetId)
+      const name = store?.name ?? 'esa persona'
+
+      if (!remoteUserId) {
+        showToast('En modo de prueba no se cambian los seguimientos.')
+        return
+      }
+
+      try {
+        await unfollowUser(targetId)
+        await refreshFollows()
+        reloadRemoteChats()
+        refreshStatuses()
+        showToast(`Dejaste de seguir a ${name}.`)
+      } catch (error) {
+        showToast(error?.message || 'No se pudo dejar de seguir.')
+      }
+    },
+    [
+      refreshFollows,
+      refreshStatuses,
+      reloadRemoteChats,
+      remoteUserId,
+      showToast,
+    ],
+  )
+
+  const connectionFor = useCallback(
+    (userId) => {
+      if (!userId) return CONNECTION.none
+      if (!remoteUserId) return CONNECTION.accepted
+
+      return followStates.get(userId)?.state ?? CONNECTION.none
+    },
+    [followStates, remoteUserId],
+  )
+
   const toggleFollow = useCallback(
     (storeId) => {
       const wasFollowing = followedStoreIds.has(storeId)
@@ -2207,6 +2518,7 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   const value = {
+    acceptFollowRequest,
     activeConversationId,
     activeTab,
     addReview,
@@ -2216,14 +2528,21 @@ export function AppProvider({ children, authUser = null }) {
     closeQuickStatus,
     closeSearch,
     closeStoreProfile,
+    connectionFor,
     conversations,
     createContactChat,
     currentUser,
     deleteConversation,
     deleteStatus,
+    dismissFollowNotice,
     dismissNudgeNotice,
     dismissToast,
+    followContacts,
     followedStoreIds,
+    followNotice,
+    followRequests,
+    followStates,
+    followUser,
     getStatusComments,
     getStatusReactions,
     getStatusViewers,
@@ -2242,6 +2561,8 @@ export function AppProvider({ children, authUser = null }) {
     panel,
     quickStatusId,
     reactToStatus,
+    refreshFollows,
+    rejectFollowRequest,
     reviewsByStore,
     removeSignature,
     restrictedCarouselAuthorIds,
@@ -2270,6 +2591,7 @@ export function AppProvider({ children, authUser = null }) {
     toggleNudges,
     toggleShareStatuses,
     toggleStatusSlider,
+    unfollowConnection,
     updateProfile,
   }
 

@@ -1523,3 +1523,284 @@
     letter-spacing: 0.01em;
   }
 }
+
+/* ---------- Chat pendiente de aceptación y mensajes vetados ---------- */
+
+.thread-lockbar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 7px;
+  padding: 7px 12px;
+  border-top: 1px solid #efd9a4;
+  background: linear-gradient(180deg, #fffaf0 0%, #ffefcd 100%);
+  color: #7c5a10;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.thread-lockbar svg {
+  flex: none;
+  color: #b57b08;
+}
+
+.thread-lockbar span {
+  flex: 1;
+  min-width: 0;
+}
+
+.thread-lockbar button {
+  flex: none;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 1px solid #0a5bb0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #5cb6ff 0%, #0b6fd1 100%);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.composer__nudge.is-locked {
+  opacity: 0.55;
+  filter: grayscale(0.35);
+  box-shadow: none;
+}
+
+.composer__nudge.is-locked:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.vetoed-chip {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  flex-shrink: 0;
+  min-height: 30px;
+  margin: 0 12px 7px;
+  padding: 0 10px;
+  border: 1px solid #e0b4b0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffffff 0%, #ffe9e6 100%);
+  color: #a43a30;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 6px -4px rgba(120, 30, 24, 0.55);
+}
+
+.vetoed-chip:hover {
+  background: #ffe0dc;
+}
+
+.vetoed-chip__count {
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #b93a2e;
+  color: #ffffff;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.thread-vetoed-hint {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: 430px;
+  margin: 2px auto 8px;
+  padding: 14px 14px 12px;
+  border: 1px dashed #e0b4b0;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fffdfd 0%, #fff2f0 100%);
+  color: #8d4a42;
+  text-align: center;
+}
+
+.thread-vetoed-hint svg {
+  color: #b93a2e;
+}
+
+.thread-vetoed-hint p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.thread-vetoed-hint strong {
+  color: #8f2b22;
+}
+
+.thread-vetoed-hint button {
+  min-height: 32px;
+  padding: 0 13px;
+  border: 1px solid #c96f63;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffffff 0%, #ffe3df 100%);
+  color: #a43a30;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Hoja de mensajes vetados */
+.vetoed-sheet {
+  display: grid;
+  gap: 12px;
+  padding-top: 10px;
+}
+
+.vetoed-sheet__person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vetoed-sheet__person > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vetoed-sheet__person strong {
+  font-size: 13.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vetoed-sheet__person span {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.vetoed-sheet__note {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid #efd9a4;
+  border-radius: 12px;
+  background: #fffaf0;
+  color: #7c5a10;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.vetoed-sheet__list {
+  display: grid;
+  gap: 7px;
+  max-height: min(44vh, 340px);
+  margin: 0;
+  padding: 0 2px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.vetoed-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 9px;
+  border: 1px solid hsl(calc(var(--ui-h, 210) - 2.4), 69.4%, 88%);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #ffffff 0%, #f7fbff 100%);
+}
+
+.vetoed-item__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.vetoed-item__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.vetoed-item__head strong {
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vetoed-item__head time {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.vetoed-item__text {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.vetoed-item--audio .vetoed-item__text,
+.vetoed-item--nudge .vetoed-item__text {
+  color: #1d6fb8;
+  font-weight: 600;
+}
+
+.vetoed-sheet__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vetoed-sheet__accept {
+  flex: 1;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid #0a5bb0;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #5cb6ff 0%, #0b6fd1 100%);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 4px 10px -6px rgba(6, 66, 140, 0.8);
+}
+
+.vetoed-sheet__reject {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid #d9b3b3;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #ffffff 0%, #ffeceb 100%);
+  color: #9c3a31;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (max-width: 460px) {
+  .vetoed-chip {
+    margin: 0 8px 6px;
+    min-height: 28px;
+    font-size: 10.5px;
+  }
+
+  .thread-lockbar {
+    font-size: 11px;
+    padding: 6px 9px;
+  }
+}
+

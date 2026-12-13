@@ -126,7 +126,7 @@ function MockContactPicker({
               </span>
               <div>
                 <strong>Nuevo chat</strong>
-                <p>Escribe el nombre de alguien que no tengas agregado.</p>
+                <p>Escribe el nombre de alguien a quien no sigas.</p>
               </div>
               <button
                 type="button"
@@ -173,7 +173,7 @@ function MockContactPicker({
             </span>
             <span className="new-chat-trigger__body">
               <strong>Nuevo chat</strong>
-              <span>Chatea con alguien que no tengas agregado</span>
+              <span>Chatea con alguien nuevo</span>
             </span>
             <Plus size={16} aria-hidden="true" />
           </button>

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../context/auth'
-import {
-  addContact,
-  fetchContacts,
-  removeContact,
-} from '../services/social'
+import { fetchFollowGraph, requestFollow, unfollowUser } from '../services/follows'
 
+/**
+ * Conexiones aceptadas del usuario. Antes se leían de `contacts` (agregar sin
+ * permiso); ahora solo aparecen las personas que aceptaron la solicitud.
+ */
 export function useSavedContacts(enabled = true) {
   const { user } = useAuth()
   const userId = user?.id ?? null
@@ -17,12 +17,17 @@ export function useSavedContacts(enabled = true) {
     if (!enabled || !userId) return
 
     try {
-      const rows = await fetchContacts(userId)
-      setContacts(rows)
+      const graph = await fetchFollowGraph(userId)
+      setContacts(
+        graph.accepted.map((profile) => ({
+          id: profile.id,
+          profile,
+        })),
+      )
       setError('')
     } catch (loadError) {
       setError(
-        loadError?.message || 'No se pudieron cargar tus contactos guardados.',
+        loadError?.message || 'No se pudieron cargar tus contactos.',
       )
     } finally {
       setLoading(false)
@@ -40,18 +45,20 @@ export function useSavedContacts(enabled = true) {
 
     let cancelled = false
 
-    fetchContacts(userId)
-      .then((rows) => {
+    fetchFollowGraph(userId)
+      .then((graph) => {
         if (cancelled) return
-        setContacts(rows)
+        setContacts(
+          graph.accepted.map((profile) => ({
+            id: profile.id,
+            profile,
+          })),
+        )
         setError('')
       })
       .catch((loadError) => {
         if (cancelled) return
-        setError(
-          loadError?.message ||
-            'No se pudieron cargar tus contactos guardados.',
-        )
+        setError(loadError?.message || 'No se pudieron cargar tus contactos.')
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -66,10 +73,10 @@ export function useSavedContacts(enabled = true) {
     async (profileId) => {
       if (!userId) throw new Error('Necesitas iniciar sesión.')
 
-      const result = await addContact(userId, profileId)
-      if (!result.duplicate) await reload()
+      const state = await requestFollow(profileId)
+      await reload()
 
-      return result
+      return { duplicate: state === 'accepted', state }
     },
     [reload, userId],
   )
@@ -78,15 +85,14 @@ export function useSavedContacts(enabled = true) {
     async (profileId) => {
       if (!userId) throw new Error('Necesitas iniciar sesión.')
 
-      await removeContact(userId, profileId)
+      await unfollowUser(profileId)
       await reload()
     },
     [reload, userId],
   )
 
   const isContact = useCallback(
-    (profileId) =>
-      contacts.some((item) => item.profile?.id === profileId),
+    (profileId) => contacts.some((item) => item.profile?.id === profileId),
     [contacts],
   )
 
