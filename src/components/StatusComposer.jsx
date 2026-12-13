@@ -354,7 +354,9 @@ export default function StatusComposer({ onClose }) {
               className="status-composer__preview-editor"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder="¿Qué estás pensando?"
+              placeholder={
+                media ? 'Escribe un pie de foto…' : '¿Qué estás pensando?'
+              }
               maxLength={280}
               aria-label="Escribe tu estado"
               spellCheck="true"
@@ -408,7 +410,9 @@ export default function StatusComposer({ onClose }) {
             </button>
 
             <span className="status-composer__media-hint">
-              Vídeo de 1 minuto máximo · se comprime solo
+              {media
+                ? 'El pie de foto se escribe en el recuadro sobre el archivo.'
+                : 'Vídeo de 1 minuto máximo · conserva su audio'}
             </span>
           </div>
 
