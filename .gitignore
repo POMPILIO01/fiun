@@ -35,8 +35,17 @@ dist-ssr
 *.sln
 *.sw?
 
-# Credenciales de Firebase para Android (cada desarrollador/CI las aporta)
-android/app/google-services.json
+# Credenciales de Firebase / Google Cloud (nunca al repositorio)
+google-services.json
+*firebase-adminsdk*.json
+*service-account*.json
+*service_account*.json
+*serviceaccount*.json
+*serviceAccount*.json
+serviceAccountKey*.json
+firebase-service-account*.json
+*.pem
+*.p12
 
 # Estado local del CLI de Supabase
 supabase/.temp/

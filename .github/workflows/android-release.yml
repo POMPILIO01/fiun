@@ -30,6 +30,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check for tracked secrets
+        run: npm run check:secrets
+
       - name: Use Maven Central mirror
         run: |
           find node_modules/@capacitor -name build.gradle -print0 \

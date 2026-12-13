@@ -45,6 +45,8 @@ Cuando la app está cerrada, Android puede cortar el WebSocket de Supabase Realt
 
 `FiunFirebaseMessagingService` recibe ese mensaje sin abrir la app y muestra el aviso con el sonido, la vibración y el encendido breve de pantalla propios de Fiun. El sondeo nativo sigue activo como respaldo y comparte la lista de IDs avisados, así que nunca se duplica un aviso. El secreto entre los triggers y la función se genera en Supabase Vault; solo hay que configurar las credenciales de Firebase. La guía completa está en [`docs/push-notifications.md`](docs/push-notifications.md).
 
+Para no configurar nada a mano después de descargar los dos JSON de Firebase, ejecuta `npm run setup:fcm -- --service-account "ruta" --google-services "ruta" --delete-service-account`. El script valida el paquete `com.fiun.app`, copia `google-services.json`, guarda el secreto `GOOGLE_SERVICES_JSON` en GitHub y sube los secretos a Supabase si existe `SUPABASE_ACCESS_TOKEN`. Antes de cada build, `npm run check:secrets` impide que se suba una clave privada al repositorio.
+
 ### Notas de voz
 
 El botón del micrófono, junto a la caja de texto, graba una nota de voz con `MediaRecorder` y un cronómetro visible. Mientras graba se puede **cancelar**, **detener para escuchar una vista previa** o **enviar directamente**. Si el micrófono no está concedido o el navegador no soporta ningún formato de audio, se muestra un aviso claro sin perder la conversación.
