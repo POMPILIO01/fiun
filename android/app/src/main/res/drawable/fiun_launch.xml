@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Pantalla de carga nativa de Fiun.
+
+  Se dibuja con formas vectoriales y un logo escalable, así que se adapta a
+  cualquier resolución y orientación sin deformarse. Reproduce el azul de la
+  ventana estilo Messenger que muestra React al arrancar.
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="@color/fiun_splash_top"
+                android:centerColor="@color/fiun_splash_mid"
+                android:endColor="@color/fiun_splash_bottom"
+                android:type="linear" />
+        </shape>
+    </item>
+
+    <item
+        android:width="286dp"
+        android:height="316dp"
+        android:gravity="center">
+        <shape android:shape="rectangle">
+            <corners android:radius="26dp" />
+            <gradient
+                android:angle="270"
+                android:startColor="#FFFFFF"
+                android:endColor="#D6E8FF"
+                android:type="linear" />
+            <stroke
+                android:width="1dp"
+                android:color="#66FFFFFF" />
+        </shape>
+    </item>
+
+    <item
+        android:width="128dp"
+        android:height="128dp"
+        android:gravity="center">
+        <bitmap
+            android:src="@mipmap/ic_launcher_foreground"
+            android:gravity="fill"
+            android:filter="true" />
+    </item>
+
+</layer-list>
