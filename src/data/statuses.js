@@ -3,6 +3,11 @@ import cafeImage from '../assets/statuses/cafe.jpg'
 import panImage from '../assets/statuses/pan.jpg'
 import pizzaImage from '../assets/statuses/pizza.jpg'
 import verdeImage from '../assets/statuses/verde.jpg'
+import { STATUS_BG_PALETTES } from '../config/statusPalettes'
+
+const paletteById = (id) =>
+  STATUS_BG_PALETTES.find((item) => item.id === id)?.background ??
+  STATUS_BG_PALETTES[0].background
 
 const minutesAgo = (minutes) =>
   new Date(Date.now() - minutes * 60 * 1000).toISOString()
@@ -16,6 +21,16 @@ const minutesAgo = (minutes) =>
  * slider filtra correctamente.
  */
 export const INITIAL_STATUSES = [
+  {
+    id: 'status_pizza_mia_promo',
+    storeId: 'store_pizza_mia',
+    author: 'Pizza Mía',
+    emoji: '🍕',
+    accent: '#e4572e',
+    bgColor: paletteById('naranja'),
+    text: '¡2x1 hoy! 🍕',
+    createdAt: minutesAgo(6),
+  },
   {
     id: 'status_pizza_mia',
     storeId: 'store_pizza_mia',
@@ -37,6 +52,16 @@ export const INITIAL_STATUSES = [
     imageAlt: 'Taza de café de especialidad humeante junto a la ventana',
     text: 'Croissants de almendra recién horneados. El plan perfecto para empezar la tarde.',
     createdAt: minutesAgo(54),
+  },
+  {
+    id: 'status_cafe_aurora_2',
+    storeId: 'store_cafe_aurora',
+    author: 'Café Aurora',
+    emoji: '☕',
+    accent: '#a4673d',
+    bgColor: paletteById('menta'),
+    text: 'Croissants recién horneados. Pasa por el mostrador antes de que se acaben.',
+    createdAt: minutesAgo(142),
   },
   {
     id: 'status_verde_vivo',
@@ -77,6 +102,7 @@ export const INITIAL_STATUSES = [
     author: 'Sabor Marino',
     emoji: '🦐',
     accent: '#0e9f9a',
+    bgColor: paletteById('menta'),
     text: 'Ceviche del día con pesca fresca del Lago. Pregunta por la porción para dos.',
     createdAt: minutesAgo(380),
   },
@@ -86,6 +112,7 @@ export const INITIAL_STATUSES = [
     author: 'La Esquina Criolla',
     emoji: '🫓',
     accent: '#b8841c',
+    bgColor: paletteById('naranja'),
     text: 'Desayuno criollo hasta las 11:00: arepas, perico y café bien caliente.',
     createdAt: minutesAgo(420),
   },
@@ -95,6 +122,7 @@ export const INITIAL_STATUSES = [
     author: 'Casa del Té',
     emoji: '🍵',
     accent: '#6467c9',
+    bgColor: paletteById('morado'),
     text: 'Última tanda de blends de otoño. Vuelve pronto por las novedades de la temporada.',
     createdAt: minutesAgo(26 * 60),
   },

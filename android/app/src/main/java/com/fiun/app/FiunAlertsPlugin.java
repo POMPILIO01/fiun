@@ -1,7 +1,6 @@
 package com.fiun.app;
 
 import android.Manifest;
-import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -31,11 +30,6 @@ public class FiunAlertsPlugin extends Plugin {
         return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private NotificationManager notificationManager() {
-        return (NotificationManager) getContext()
-            .getSystemService(Context.NOTIFICATION_SERVICE);
-    }
-
     @PluginMethod
     public void notifyNudge(PluginCall call) {
         String senderName = call.getString("senderName", "Alguien");
@@ -43,6 +37,13 @@ public class FiunAlertsPlugin extends Plugin {
 
         FiunNudgePlayer.show(getContext(), senderName, nudgeId);
 
+        call.resolve();
+    }
+
+    /** Sonido y vibración nativos cuando Fiun ya está en primer plano. */
+    @PluginMethod
+    public void playNudgeFeedback(PluginCall call) {
+        FiunNudgePlayer.playFeedback(getContext());
         call.resolve();
     }
 
@@ -211,16 +212,8 @@ public class FiunAlertsPlugin extends Plugin {
             power != null &&
             power.isIgnoringBatteryOptimizations(context.getPackageName());
 
-        NotificationManager manager = notificationManager();
-        boolean fullScreen =
-            Build.VERSION.SDK_INT < 34 ||
-            manager == null ||
-            manager.canUseFullScreenIntent();
-
         result.put("notifications", notifications);
         result.put("battery", battery);
-        result.put("fullScreen", fullScreen);
-        result.put("overlay", Settings.canDrawOverlays(context));
         result.put("service", prefs().getBoolean("priorityService", false));
         result.put("nudges", FiunNudgePlayer.areNudgesEnabled(context));
         result.put(
@@ -297,41 +290,6 @@ public class FiunAlertsPlugin extends Plugin {
                 call.reject("No se pudo abrir los ajustes de batería.");
                 return;
             }
-        }
-
-        call.resolve(statusObject());
-    }
-
-    @PluginMethod
-    public void requestFullScreenIntent(PluginCall call) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            try {
-                Intent intent = new Intent(
-                    Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                    Uri.parse("package:" + getContext().getPackageName())
-                );
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(intent);
-            } catch (Exception ignored) {
-                // Algunos fabricantes no exponen esta pantalla.
-            }
-        }
-
-        call.resolve(statusObject());
-    }
-
-    @PluginMethod
-    public void requestOverlay(PluginCall call) {
-        try {
-            Intent intent = new Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:" + getContext().getPackageName())
-            );
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
-        } catch (Exception error) {
-            call.reject("No se pudo abrir el permiso para mostrarse encima.");
-            return;
         }
 
         call.resolve(statusObject());

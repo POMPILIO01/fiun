@@ -1,0 +1,512 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  Check,
+  EyeOff,
+  Image as ImageIcon,
+  Loader2,
+  Send,
+  Users,
+  Video,
+  X,
+} from 'lucide-react'
+import {
+  STATUS_BG_PALETTES,
+  normalizeStatusBackground,
+} from '../config/statusPalettes'
+import { useApp } from '../context/AppContext'
+import { getStatusTextFontSize } from '../utils/status'
+import {
+  prepareStatusVideo,
+  readVideoInfo,
+  STATUS_VIDEO_MAX_BYTES,
+  STATUS_VIDEO_MAX_SECONDS,
+  STATUS_VIDEO_SOURCE_MAX_BYTES,
+} from '../utils/video'
+
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024
+
+function formatDuration(durationMs) {
+  const totalSeconds = Math.max(1, Math.round(Number(durationMs) / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+
+  return `${minutes}:${String(seconds).padStart(2, '0')}`
+}
+
+/** Igual que formatDuration, pero permite mostrar 0:00 al inicio del recorte. */
+function formatTrimTime(durationMs) {
+  const totalSeconds = Math.max(0, Math.round(Number(durationMs) / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+
+  return `${minutes}:${String(seconds).padStart(2, '0')}`
+}
+
+export default function StatusComposer({ onClose }) {
+  const {
+    addStatus,
+    currentUser,
+    shareStatusesInCarousels,
+    showToast,
+  } = useApp()
+  const [draft, setDraft] = useState('')
+  const [media, setMedia] = useState(null)
+  const [palette, setPalette] = useState(STATUS_BG_PALETTES[0])
+  const [busy, setBusy] = useState(false)
+  const [busyLabel, setBusyLabel] = useState('')
+  const photoInputRef = useRef(null)
+  const videoInputRef = useRef(null)
+  const textareaRef = useRef(null)
+  const mediaRef = useRef(null)
+
+  useEffect(() => {
+    textareaRef.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    mediaRef.current = media
+  }, [media])
+
+  useEffect(
+    () => () => {
+      const current = mediaRef.current
+      if (current?.url) URL.revokeObjectURL(current.url)
+    },
+    [],
+  )
+
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') onClose()
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
+
+  function resetMedia() {
+    setMedia((previous) => {
+      if (previous?.url) URL.revokeObjectURL(previous.url)
+      return null
+    })
+  }
+
+  async function handleFile(file) {
+    if (!file) return
+
+    const isVideo = String(file.type).startsWith('video/')
+    const isImage = String(file.type).startsWith('image/')
+
+    if (!isVideo && !isImage) {
+      showToast('Elige una foto o un vídeo para tu estado.')
+      return
+    }
+
+    if (isImage && file.size > MAX_IMAGE_BYTES) {
+      showToast('La foto supera los 15 MB. Elige una más ligera.')
+      return
+    }
+
+    if (isVideo && file.size > STATUS_VIDEO_SOURCE_MAX_BYTES) {
+      showToast(
+        'El vídeo supera los 250 MB. Elige uno más ligero para poder comprimirlo.',
+      )
+      return
+    }
+
+    const url = URL.createObjectURL(file)
+
+    if (isVideo) {
+      const info = await readVideoInfo(url)
+
+      if (!info.duration || info.duration <= 0) {
+        URL.revokeObjectURL(url)
+        showToast('No se pudo leer ese vídeo. Prueba con otro archivo.')
+        return
+      }
+
+      resetMedia()
+      setMedia({
+        file,
+        type: 'video',
+        url,
+        durationMs: Math.round(info.duration * 1000),
+        width: info.width,
+        height: info.height,
+        // Si dura más de un minuto, aquí se elige desde dónde empieza el
+        // recorte. Se recorta y comprime al publicar.
+        trimStartMs: 0,
+      })
+      return
+    }
+
+    resetMedia()
+    setMedia({ file, type: 'image', url, durationMs: null })
+  }
+
+  function handleFileInput(event) {
+    const file = event.target.files?.[0] ?? null
+    event.target.value = ''
+    handleFile(file)
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+
+    if (busy) return
+
+    if (!draft.trim() && !media) {
+      showToast('Escribe algo o adjunta una foto o un vídeo.')
+      return
+    }
+
+    setBusy(true)
+    setBusyLabel('')
+
+    try {
+      let mediaFile = media?.file ?? null
+      let videoDurationMs = media?.durationMs ?? null
+
+      if (media?.type === 'video') {
+        const needsPreparation =
+          media.durationMs > (STATUS_VIDEO_MAX_SECONDS + 0.6) * 1000 ||
+          media.file.size > STATUS_VIDEO_MAX_BYTES
+
+        if (needsPreparation) {
+          setBusyLabel('Preparando vídeo… 0%')
+
+          const prepared = await prepareStatusVideo(media.file, {
+            startSeconds: Math.max(0, media.trimStartMs ?? 0) / 1000,
+            onProgress: (progress) => {
+              const percent = Math.round(progress * 100)
+              setBusyLabel(`Preparando vídeo… ${percent}%`)
+            },
+          })
+
+          mediaFile = prepared.file
+          videoDurationMs = prepared.durationMs
+
+          if (prepared.processed) {
+            setBusyLabel('Subiendo vídeo comprimido…')
+          }
+        }
+      }
+
+      const published = await addStatus({
+        text: draft,
+        mediaFile,
+        mediaType: media?.type ?? 'text',
+        videoDurationMs,
+        bgColor: normalizeStatusBackground(palette.background),
+        accent: palette.accent,
+      })
+
+      if (published) onClose()
+    } catch (error) {
+      showToast(error?.message || 'No se pudo preparar el vídeo.')
+    } finally {
+      setBusy(false)
+      setBusyLabel('')
+    }
+  }
+
+  function handleBackdrop(event) {
+    if (event.target === event.currentTarget) onClose()
+  }
+
+  const previewText = draft.trim()
+  const previewSize = getStatusTextFontSize(previewText || 'Tu estado', 'carousel')
+  const videoNeedsTrim = Boolean(
+    media?.type === 'video' &&
+      media.durationMs > (STATUS_VIDEO_MAX_SECONDS + 0.6) * 1000,
+  )
+  const videoNeedsShrink = Boolean(
+    media?.type === 'video' && media.file.size > STATUS_VIDEO_MAX_BYTES,
+  )
+  const trimMaxSeconds = videoNeedsTrim
+    ? Math.max(0, media.durationMs / 1000 - STATUS_VIDEO_MAX_SECONDS)
+    : 0
+  const trimStartSeconds = Math.max(
+    0,
+    Math.min(trimMaxSeconds, (media?.trimStartMs ?? 0) / 1000),
+  )
+  const clipDurationMs = Math.min(
+    media?.durationMs ?? 0,
+    STATUS_VIDEO_MAX_SECONDS * 1000,
+  )
+
+  return (
+    <div
+      className="status-composer-overlay"
+      onMouseDown={handleBackdrop}
+      role="presentation"
+    >
+      <form
+        className="status-composer"
+        onSubmit={handleSubmit}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="status-composer-title"
+      >
+        <header className="status-composer__head">
+          <div className="status-composer__heading">
+            <h2 id="status-composer-title">Nuevo estado</h2>
+            <p>Elige un fondo y comparte lo que piensas</p>
+          </div>
+          <button
+            type="button"
+            className="status-composer__close"
+            onClick={onClose}
+            aria-label="Cerrar compositor de estados"
+          >
+            <X size={20} aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className="status-composer__body">
+          <div
+            className={`status-composer__preview ${
+              media ? 'has-media' : ''
+            }`}
+            style={{ background: palette.background }}
+          >
+            {media?.type === 'image' && (
+              <img
+                className="status-composer__preview-media"
+                src={media.url}
+                alt="Vista previa del estado"
+              />
+            )}
+
+            {media?.type === 'video' && (
+              <video
+                className="status-composer__preview-media"
+                src={media.url}
+                controls
+                muted
+                playsInline
+                preload="metadata"
+              />
+            )}
+
+            {media && (
+              <span
+                className="status-composer__preview-scrim"
+                aria-hidden="true"
+              />
+            )}
+
+            <span
+              className={`status-composer__preview-text ${
+                previewText ? '' : 'is-placeholder'
+              }`}
+              style={{ fontSize: media ? 'clamp(18px, 4vw, 28px)' : previewSize }}
+            >
+              {previewText || '¿Qué estás pensando?'}
+            </span>
+
+            {media && (
+              <>
+                <button
+                  type="button"
+                  className="status-composer__preview-remove"
+                  onClick={resetMedia}
+                  aria-label="Quitar archivo"
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+                <span className="status-composer__preview-meta">
+                  {media.type === 'video'
+                    ? `Vídeo · ${formatDuration(clipDurationMs)} / 1:00`
+                    : 'Foto'}
+                </span>
+              </>
+            )}
+          </div>
+
+          <label className="sr-only" htmlFor="status-composer-text">
+            Escribe tu estado
+          </label>
+          <textarea
+            ref={textareaRef}
+            id="status-composer-text"
+            className="status-composer__editor"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder="Escribe lo que estás pensando…"
+            maxLength={280}
+          />
+
+          <div className="status-composer__media-bar">
+            <button
+              type="button"
+              className="status-composer__media-btn"
+              onClick={() => photoInputRef.current?.click()}
+              disabled={busy}
+            >
+              <ImageIcon size={16} aria-hidden="true" />
+              Foto
+            </button>
+
+            <button
+              type="button"
+              className="status-composer__media-btn"
+              onClick={() => videoInputRef.current?.click()}
+              disabled={busy}
+            >
+              <Video size={16} aria-hidden="true" />
+              Vídeo
+            </button>
+
+            <span className="status-composer__media-hint">
+              Vídeo de 1 minuto máximo · se comprime solo
+            </span>
+          </div>
+
+          {media?.type === 'video' && (videoNeedsTrim || videoNeedsShrink) && (
+            <div className="status-composer__trim">
+              {videoNeedsTrim && (
+                <>
+                  <div className="status-composer__trim-head">
+                    <strong>Recorta tu vídeo a 1 minuto</strong>
+                    <span>
+                      {formatTrimTime(trimStartSeconds * 1000)} –{' '}
+                      {formatTrimTime(
+                        (trimStartSeconds + STATUS_VIDEO_MAX_SECONDS) * 1000,
+                      )}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max={trimMaxSeconds}
+                    step="0.5"
+                    value={trimStartSeconds}
+                    onChange={(event) => {
+                      const nextStart = Number(event.target.value) || 0
+                      setMedia((previous) =>
+                        previous
+                          ? { ...previous, trimStartMs: nextStart * 1000 }
+                          : previous,
+                      )
+                    }}
+                    aria-label="Inicio del recorte del vídeo"
+                  />
+                </>
+              )}
+
+              <p className="status-composer__trim-note">
+                {videoNeedsShrink
+                  ? `El vídeo pesa ${Math.round(
+                      media.file.size / (1024 * 1024),
+                    )} MB. Al publicar se reduce la resolución y el bitrate para que suba ligero.`
+                  : 'Al publicar se recorta al minuto seleccionado antes de subirlo.'}
+              </p>
+            </div>
+          )}
+
+          <section
+            className="status-palette"
+            aria-label="Color de fondo del estado"
+          >
+            <div className="status-palette__head">
+              <h3>Color de fondo</h3>
+              <span>{palette.label}</span>
+            </div>
+
+            <div className="status-palette__grid">
+              {STATUS_BG_PALETTES.map((item) => {
+                const isActive = item.id === palette.id
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`status-palette__item ${
+                      isActive ? 'is-active' : ''
+                    }`}
+                    style={{ '--palette-bg': item.background }}
+                    onClick={() => setPalette(item)}
+                    aria-pressed={isActive}
+                    aria-label={`Fondo ${item.label}`}
+                    title={item.label}
+                  >
+                    <span className="status-palette__swatch">
+                      {isActive && (
+                        <Check size={16} aria-hidden="true" />
+                      )}
+                    </span>
+                    <span className="status-palette__label">{item.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+
+          <p
+            className={`status-composer__privacy ${
+              shareStatusesInCarousels ? 'is-shared' : 'is-private'
+            }`}
+          >
+            {shareStatusesInCarousels ? (
+              <Users size={13} aria-hidden="true" />
+            ) : (
+              <EyeOff size={13} aria-hidden="true" />
+            )}
+            {shareStatusesInCarousels
+              ? 'Tus estados se compartirán en el carrusel de otros usuarios.'
+              : 'Tus estados no aparecerán en el carrusel de otros usuarios.'}
+          </p>
+        </div>
+
+        <footer className="status-composer__foot">
+          <span className="status-composer__count">
+            {draft.length}/280 · {media ? (media.type === 'video' ? 'Vídeo' : 'Foto') : currentUser.nombre}
+          </span>
+
+          <div className="status-composer__actions">
+            <button
+              type="button"
+              className="status-composer__cancel"
+              onClick={onClose}
+              disabled={busy}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="status-composer__publish"
+              disabled={busy || (!draft.trim() && !media)}
+            >
+              {busy ? (
+                <Loader2
+                  size={16}
+                  className="status-compose__spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Send size={16} aria-hidden="true" />
+              )}
+              {busy ? busyLabel || 'Publicando…' : 'Publicar'}
+            </button>
+          </div>
+        </footer>
+
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          onChange={handleFileInput}
+        />
+        <input
+          ref={videoInputRef}
+          type="file"
+          accept="video/*"
+          className="sr-only"
+          onChange={handleFileInput}
+        />
+      </form>
+    </div>
+  )
+}

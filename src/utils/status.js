@@ -4,6 +4,53 @@ export function getStatusAuthorId(status) {
   return status?.userId ?? status?.storeId ?? status?.author ?? ''
 }
 
+function statusTime(status) {
+  const time = new Date(status?.createdAt ?? 0).getTime()
+  return Number.isFinite(time) ? time : 0
+}
+
+/**
+ * Agrupa las publicaciones por contacto para que el carrusel muestre un solo
+ * círculo por persona. `latest` es la publicación que representa al grupo y
+ * `statuses` conserva todas las publicaciones, de la más nueva a la más vieja,
+ * para poder recorrerlas dentro del visor.
+ */
+export function groupStatusesByAuthor(statuses) {
+  const groups = new Map()
+
+  for (const status of statuses ?? []) {
+    if (!status?.id) continue
+
+    const authorId = getStatusAuthorId(status)
+    if (!authorId) continue
+
+    const group = groups.get(authorId)
+
+    if (!group) {
+      groups.set(authorId, {
+        id: authorId,
+        author: status.author,
+        latest: status,
+        statuses: [status],
+      })
+      continue
+    }
+
+    group.statuses.push(status)
+
+    if (statusTime(status) > statusTime(group.latest)) {
+      group.latest = status
+    }
+  }
+
+  return [...groups.values()].map((group) => ({
+    ...group,
+    statuses: [...group.statuses].sort(
+      (first, second) => statusTime(second) - statusTime(first),
+    ),
+  }))
+}
+
 export function getStatusRemainingMs(status, now = Date.now()) {
   const createdAt = new Date(status?.createdAt).getTime()
 
@@ -28,4 +75,37 @@ export function formatStatusExpiry(status, now = Date.now()) {
   const hours = Math.floor(minutes / 60)
 
   return `${hours} h restantes`
+}
+
+const CAROUSEL_TEXT_STEPS = [
+  { max: 10, size: 'clamp(34px, 10.5vw, 64px)' },
+  { max: 18, size: 'clamp(28px, 8vw, 50px)' },
+  { max: 32, size: 'clamp(23px, 6.2vw, 40px)' },
+  { max: 56, size: 'clamp(18px, 4.8vw, 32px)' },
+  { max: 90, size: 'clamp(17px, 4.6vw, 30px)' },
+  { max: 140, size: 'clamp(15px, 4vw, 26px)' },
+  { max: 220, size: 'clamp(13px, 3.4vw, 22px)' },
+  { max: Infinity, size: 'clamp(10px, 2.7vw, 18px)' },
+]
+
+const VIEWER_TEXT_STEPS = [
+  { max: 10, size: 'clamp(46px, 12vw, 112px)' },
+  { max: 18, size: 'clamp(38px, 9.6vw, 90px)' },
+  { max: 32, size: 'clamp(31px, 7.4vw, 72px)' },
+  { max: 56, size: 'clamp(25px, 5.8vw, 56px)' },
+  { max: 90, size: 'clamp(21px, 4.6vw, 44px)' },
+  { max: 140, size: 'clamp(18px, 3.8vw, 34px)' },
+  { max: Infinity, size: 'clamp(15px, 3vw, 28px)' },
+]
+
+/**
+ * Escala el texto según su longitud para que los estados cortos luzcan
+ * protagonistas y los largos sigan cabiendo sin verse diminutos.
+ */
+export function getStatusTextFontSize(text, variant = 'carousel') {
+  const length = String(text ?? '').trim().length
+  const steps = variant === 'viewer' ? VIEWER_TEXT_STEPS : CAROUSEL_TEXT_STEPS
+  const step = steps.find((item) => length <= item.max) ?? steps[steps.length - 1]
+
+  return step.size
 }

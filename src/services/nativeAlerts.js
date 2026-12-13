@@ -25,6 +25,14 @@ export function notifyNativeNudge(senderName, nudgeId) {
   })
 }
 
+/**
+ * Sonido y vibración nativos para cuando Fiun ya está abierto. Usa el volumen
+ * del sistema al máximo sin mostrar notificación ni encender la pantalla.
+ */
+export function playNativeNudgeFeedback() {
+  return callNative(NativeFiunAlerts, 'playNudgeFeedback')
+}
+
 export function getPriorityStatus() {
   return callNative(NativeFiunAlerts, 'getStatus')
 }
@@ -35,14 +43,6 @@ export function requestNotificationPermission() {
 
 export function requestBatteryOptimization() {
   return callNative(NativeFiunAlerts, 'requestBatteryOptimization')
-}
-
-export function requestFullScreenIntent() {
-  return callNative(NativeFiunAlerts, 'requestFullScreenIntent')
-}
-
-export function requestOverlayPermission() {
-  return callNative(NativeFiunAlerts, 'requestOverlay')
 }
 
 export function setPriorityService(enabled) {
@@ -94,6 +94,8 @@ export function setNudgesEnabled(enabled) {
 /**
  * Activa el modo prioridad de Fiun: pide permiso de notificaciones y de
  * batería, y arranca el servicio que mantiene la app lista para los zumbidos.
+ * Fiun nunca se abre sobre el bloqueo ni encima de otras apps, así que no se
+ * piden permisos de pantalla completa ni de superposición.
  * Los permisos de Android se conservan entre actualizaciones mientras la app
  * se instale encima con la misma firma.
  */
@@ -112,14 +114,6 @@ export async function ensureNativePriority() {
 
       if (!status?.battery) {
         await requestBatteryOptimization()
-      }
-
-      if (!status?.overlay) {
-        await requestOverlayPermission()
-      }
-
-      if (!status?.fullScreen) {
-        await requestFullScreenIntent()
       }
 
       window.localStorage.setItem(readyKey, '1')

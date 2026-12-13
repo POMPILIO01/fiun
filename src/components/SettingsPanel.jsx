@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ChevronRight,
   ImagePlus,
-  Layers,
   LoaderCircle,
   ShieldCheck,
   Smartphone,
@@ -25,9 +24,7 @@ import {
   getPriorityStatus,
   isNativeApp,
   requestBatteryOptimization,
-  requestFullScreenIntent,
   requestNotificationPermission,
-  requestOverlayPermission,
   setPriorityService,
 } from '../services/nativeAlerts'
 import {
@@ -863,9 +860,9 @@ export default function SettingsPanel({ onClose }) {
               <div>
                 <h3>Que el zumbido no se escape</h3>
                 <p>
-                  Con estos permisos Fiun muestra el aviso encima de otras
-                  apps, suena fuerte y puede abrirse para temblar aunque estés
-                  usando otra aplicación.
+                  Fiun enciende la pantalla unos segundos y muestra solo el
+                  aviso superior, sin abrirse sobre el bloqueo ni encima de
+                  otras apps.
                 </p>
               </div>
             </div>
@@ -889,28 +886,6 @@ export default function SettingsPanel({ onClose }) {
                 enabled={Boolean(priorityStatus?.battery)}
                 onAction={() =>
                   handlePriorityPermission(requestBatteryOptimization)
-                }
-                busy={priorityBusy}
-              />
-
-              <PriorityRow
-                icon={Layers}
-                title="Aparecer sobre otras apps"
-                description="Permite abrir Fiun por encima de lo que estés usando."
-                enabled={Boolean(priorityStatus?.overlay)}
-                onAction={() =>
-                  handlePriorityPermission(requestOverlayPermission)
-                }
-                busy={priorityBusy}
-              />
-
-              <PriorityRow
-                icon={ShieldCheck}
-                title="Pantalla completa del zumbido"
-                description="En Android 14+ autoriza el aviso de pantalla completa."
-                enabled={Boolean(priorityStatus?.fullScreen)}
-                onAction={() =>
-                  handlePriorityPermission(requestFullScreenIntent)
                 }
                 busy={priorityBusy}
               />
@@ -938,7 +913,9 @@ export default function SettingsPanel({ onClose }) {
 
             <p className="priority-note">
               Android puede pedir confirmación en cada permiso. Vuelve a esta
-              pantalla después de concederlos para comprobar su estado.
+              pantalla después de concederlos para comprobar su estado. Fiun
+              nunca se abre sobre el bloqueo ni encima de otras apps: el
+              zumbido se queda en el aviso superior.
             </p>
           </section>
         )}

@@ -23,7 +23,6 @@ import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
-import android.provider.Settings;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -31,19 +30,20 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Efectos nativos del zumbido: volumen máximo, sonido sintetizado, vibración
- * fuerte, encendido de pantalla, notificación de pantalla completa y apertura
- * de Fiun.
+ * de ~0,65 s, encendido breve de la pantalla (4 s) y notificación superior.
+ * Nunca abre Fiun ni se coloca encima del bloqueo: eso queda para cuando el
+ * usuario toca el aviso.
  * Lo usan tanto el plugin (app abierta) como el servicio en segundo plano
  * (teléfono bloqueado o app cerrada).
  */
 final class FiunNudgePlayer {
 
-    private static final String NUDGE_CHANNEL = "fiun_nudge_v5";
+    private static final String NUDGE_CHANNEL = "fiun_nudge_v6";
     private static final String PREFS = "fiun_native";
     private static final String KEY_SEEN = "seenNudgeIds";
-    private static final long[] NUDGE_VIBRATION_PATTERN = {
-        0, 700, 90, 700, 90, 950, 110, 1200, 140, 1000, 110, 900, 120, 1200,
-    };
+    // Un zumbido corto y seco de ~0,65 s: dos golpes fuertes muy seguidos.
+    private static final long[] NUDGE_VIBRATION_PATTERN = { 0, 300, 80, 260 };
+    private static final long WAKE_LOCK_MS = 4_000;
     private static final AtomicInteger NEXT_NOTIFICATION = new AtomicInteger(7300);
     private static final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -53,6 +53,15 @@ final class FiunNudgePlayer {
     private static PowerManager.WakeLock wakeLock;
     private static int previousAlarmVolume = -1;
     private static int previousMusicVolume = -1;
+
+    /** Suelta la pantalla encendida en cuanto pasa el aviso. */
+    private static final Runnable releaseWakeLock = () -> {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        } catch (Exception ignored) {
+            // El WakeLock ya se liberó solo.
+        }
+    };
 
     private static final Runnable restoreVolumes = () -> {
         try {
@@ -93,6 +102,18 @@ final class FiunNudgePlayer {
         return prefs(context).getBoolean("nudgesEnabled", true);
     }
 
+    /**
+     * Solo sonido + vibración, para cuando el usuario está dentro de Fiun.
+     * No enciende la pantalla ni publica ninguna notificación.
+     */
+    static synchronized void playFeedback(Context context) {
+        if (context == null || !areNudgesEnabled(context)) return;
+
+        appContext = context.getApplicationContext();
+        playAlarmSound(appContext);
+        vibrateStrongly(appContext);
+    }
+
     /** Reproduce el zumbido completo una sola vez por ID. */
     static synchronized void show(
         Context context,
@@ -109,14 +130,16 @@ final class FiunNudgePlayer {
         playAlarmSound(appContext);
         vibrateStrongly(appContext);
         postNudgeNotification(appContext, senderName, nudgeId);
-        bringAppToFront(appContext);
+        // Nunca abrimos Fiun encima del bloqueo ni de otras apps: solo aviso.
         storePendingNudge(appContext, senderName, nudgeId);
     }
 
     static synchronized void stop(Context context) {
         stopAlarmTrack();
         cancelVibration(context);
+        handler.removeCallbacks(releaseWakeLock);
         handler.removeCallbacks(restoreVolumes);
+        releaseWakeLock.run();
         restoreVolumes.run();
     }
 
@@ -209,9 +232,14 @@ final class FiunNudgePlayer {
             }
 
             if (wakeLock.isHeld()) wakeLock.release();
-            wakeLock.acquire(12_000);
+            handler.removeCallbacks(releaseWakeLock);
+            // Enciende la pantalla solo 4 segundos para que se vea el aviso
+            // superior; después se libera y el teléfono vuelve a apagarse.
+            // No se lanza ninguna Activity: Fiun no aparece sobre el bloqueo.
+            wakeLock.acquire(WAKE_LOCK_MS);
+            handler.postDelayed(releaseWakeLock, WAKE_LOCK_MS);
         } catch (Exception ignored) {
-            // La pantalla se encenderá con la notificación de pantalla completa.
+            // La notificación superior seguirá mostrándose igualmente.
         }
     }
 
@@ -280,9 +308,9 @@ final class FiunNudgePlayer {
         try {
             // Mismo diseño que src/utils/nudgeSound.js: base de sierra y
             // cuadrada (92/138/184 Hz), seno subgrave, ráfaga de pulsos a
-            // 32 Hz + 64 Hz, caída final y saturación suave.
+            // 32 Hz + 64 Hz, caída final y saturación suave. Dura ~0,65 s.
             final int sampleRate = 44100;
-            final double seconds = 1.15;
+            final double seconds = 0.65;
             final int sampleCount = (int) (sampleRate * seconds);
             final short[] buffer = new short[sampleCount];
             double lowPhase = 0;
@@ -379,7 +407,7 @@ final class FiunNudgePlayer {
 
             handler.postDelayed(() -> {
                 if (alarmTrack == track) stopAlarmTrack();
-            }, 1400);
+            }, 900);
         } catch (Exception ignored) {
             try {
                 if (toneGenerator == null) {
@@ -419,9 +447,7 @@ final class FiunNudgePlayer {
         vibrator.cancel();
 
         long[] pattern = NUDGE_VIBRATION_PATTERN;
-        int[] amplitudes = {
-            0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255,
-        };
+        int[] amplitudes = { 0, 255, 0, 255 };
 
         if (Build.VERSION.SDK_INT >= 33) {
             VibrationEffect effect = VibrationEffect.createWaveform(
@@ -487,14 +513,6 @@ final class FiunNudgePlayer {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        Intent full = new Intent(open);
-        PendingIntent fullIntent = PendingIntent.getActivity(
-            context,
-            7402,
-            full,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-
         String name = senderName == null || senderName.trim().isEmpty()
             ? "Alguien"
             : senderName;
@@ -515,10 +533,11 @@ final class FiunNudgePlayer {
                     .bigText("Te han enviado un zumbido. " + text)
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            // Sin CATEGORY_CALL ni FullScreenIntent: así Android muestra solo
+            // el aviso superior y jamás abre Fiun sobre el bloqueo.
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent)
-            .setFullScreenIntent(fullIntent, true)
             .setDefaults(0)
             .setAutoCancel(true)
             .setTimeoutAfter(45_000);
@@ -530,28 +549,6 @@ final class FiunNudgePlayer {
             );
         } catch (SecurityException ignored) {
             // Sin permiso de notificaciones: el sonido y la vibración siguen.
-        }
-    }
-
-    private static void bringAppToFront(Context context) {
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            !Settings.canDrawOverlays(context)
-        ) {
-            return;
-        }
-
-        try {
-            Intent open = new Intent(context, MainActivity.class);
-            open.setFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK |
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT |
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
-            );
-            open.putExtra("fiun_nudge", true);
-            context.startActivity(open);
-        } catch (Exception ignored) {
-            // La notificación de pantalla completa sigue siendo el respaldo.
         }
     }
 }

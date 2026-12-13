@@ -38,8 +38,8 @@ jobs:
       - name: Calculate version
         id: version
         run: |
-          VERSION="1.6.${{ github.run_number }}"
-          CODE=$((16000 + ${{ github.run_number }}))
+          VERSION="1.8.${{ github.run_number }}"
+          CODE=$((18000 + ${{ github.run_number }}))
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
 

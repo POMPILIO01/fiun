@@ -16,7 +16,7 @@ import StatusSlider from '../components/StatusSlider'
 import { useApp } from '../context/AppContext'
 import { sortConversationsByRecent } from '../utils/chat'
 import { formatLastSeen } from '../utils/format'
-import { getStatusAuthorId, isStatusActive } from '../utils/status'
+import { getStatusAuthorId, groupStatusesByAuthor, isStatusActive } from '../utils/status'
 
 export default function ChatsPage() {
   const {
@@ -67,6 +67,11 @@ export default function ChatsPage() {
             new Date(first.createdAt).getTime(),
         ),
     [currentUser.id, restrictedCarouselAuthorIds, statuses, statusNow],
+  )
+
+  const carouselGroups = useMemo(
+    () => groupStatusesByAuthor(carouselStatuses),
+    [carouselStatuses],
   )
 
   const sortedContacts = useMemo(
@@ -120,10 +125,10 @@ export default function ChatsPage() {
     >
       {showCarousel && (
         <StatusSlider
-          key={`${carouselStatuses[0]?.id ?? 'status-slider'}-${
-            carouselStatuses.length
+          key={`${carouselGroups[0]?.latest.id ?? 'status-slider'}-${
+            carouselGroups.length
           }`}
-          statuses={carouselStatuses}
+          statuses={carouselGroups.map((group) => group.latest)}
           onOpen={openQuickStatus}
         />
       )}
@@ -317,7 +322,9 @@ export default function ChatsPage() {
 
       {quickStatus && (
         <StatusQuickView
+          key={quickStatus.id}
           status={quickStatus}
+          statuses={carouselStatuses}
           onClose={closeQuickStatus}
           onOpenChat={(storeId) => {
             openChatForStore(storeId)

@@ -1,4 +1,8 @@
 import { supabase } from '../config/supabase'
+import {
+  DEFAULT_STATUS_BG_COLOR,
+  normalizeStatusBackground,
+} from '../config/statusPalettes'
 import { STATUS_TTL_HOURS } from '../config/statusConfig'
 
 const STATUS_COLUMNS = `
@@ -9,6 +13,7 @@ const STATUS_COLUMNS = `
   media_type,
   media_duration_ms,
   background,
+  bg_color,
   created_at,
   expires_at,
   author:profiles!statuses_profile_id_fkey(
@@ -25,6 +30,9 @@ export function mapStatusRow(row) {
   const mediaType =
     row.media_type || (row.media_url ? 'image' : 'text')
   const mediaUrl = row.media_url || null
+  const bgColor = normalizeStatusBackground(
+    row.bg_color || row.background || DEFAULT_STATUS_BG_COLOR,
+  )
 
   return {
     id: row.id,
@@ -35,6 +43,7 @@ export function mapStatusRow(row) {
     photo: author?.avatar_url ?? '',
     emoji: '💬',
     accent: row.background || '#0b6fd1',
+    bgColor,
     mediaType,
     image: mediaType === 'image' ? mediaUrl : null,
     video: mediaType === 'video' ? mediaUrl : null,
@@ -103,7 +112,14 @@ export async function uploadStatusMedia(userId, file) {
 /** Publica un estado de texto, foto o vídeo durante 24 horas. */
 export async function createStatus(
   userId,
-  { text = '', mediaUrl = '', mediaType = 'text', videoDurationMs = null } = {},
+  {
+    text = '',
+    mediaUrl = '',
+    mediaType = 'text',
+    videoDurationMs = null,
+    bgColor = DEFAULT_STATUS_BG_COLOR,
+    accent = '#0b6fd1',
+  } = {},
 ) {
   if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
 
@@ -111,6 +127,9 @@ export async function createStatus(
   const type = ['text', 'image', 'video'].includes(mediaType)
     ? mediaType
     : 'text'
+  const background = /^#[0-9a-fA-F]{6}$/.test(String(accent ?? ''))
+    ? String(accent)
+    : '#0b6fd1'
 
   if (type === 'text' && !body) {
     throw new Error('Escribe algo antes de publicar tu estado.')
@@ -131,6 +150,8 @@ export async function createStatus(
         type === 'video' && Number.isFinite(videoDurationMs)
           ? Math.round(videoDurationMs)
           : null,
+      background,
+      bg_color: normalizeStatusBackground(bgColor),
     })
     .select(STATUS_COLUMNS)
     .single()

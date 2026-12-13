@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Eye, Images } from 'lucide-react'
 import { STATUS_SLIDER_INTERVAL_MS } from '../config/statusConfig'
+import { getStatusBackground } from '../config/statusPalettes'
 import { formatChatListTime } from '../utils/format'
-import { formatStatusExpiry } from '../utils/status'
+import {
+  formatStatusExpiry,
+  getStatusTextFontSize,
+} from '../utils/status'
 import ContactAvatar from './ContactAvatar'
 
 function formatStatusAge(isoDate) {
@@ -24,10 +28,17 @@ function formatStatusAge(isoDate) {
 export default function StatusSlider({ statuses, onOpen }) {
   const [trackIndex, setTrackIndex] = useState(0)
   const [noTransition, setNoTransition] = useState(false)
+  const frameRef = useRef(null)
   const count = statuses.length
   const hasClone = count > 1
   const slides = hasClone ? [...statuses, statuses[0]] : statuses
   const activeIndex = count === 0 ? 0 : trackIndex % count
+
+  // Los botones con foco pueden hacer que el navegador desplace el marco
+  // (overflow oculto) y arrastre consigo los puntos y la barra de progreso.
+  useEffect(() => {
+    if (frameRef.current) frameRef.current.scrollLeft = 0
+  }, [trackIndex])
 
   useEffect(() => {
     if (count <= 1 || noTransition) return undefined
@@ -68,7 +79,13 @@ export default function StatusSlider({ statuses, onOpen }) {
       aria-label="Estados de tus contactos"
       aria-roledescription="carrusel"
     >
-      <div className="status-slider__frame">
+      <div
+        className="status-slider__frame"
+        ref={frameRef}
+        onScroll={(event) => {
+          event.currentTarget.scrollLeft = 0
+        }}
+      >
         <div
           className={`status-slider__track ${
             noTransition ? 'is-no-transition' : ''
@@ -79,20 +96,21 @@ export default function StatusSlider({ statuses, onOpen }) {
           {slides.map((status, index) => {
             const isClone = hasClone && index === count
             const isActive = index === trackIndex
+            const isMedia = Boolean(status.image || status.video)
 
             return (
               <button
                 key={isClone ? `clone-${status.id}` : status.id}
                 type="button"
                 className={`status-slide ${
-                  status.image || status.video ? '' : 'status-slide--text'
+                  isMedia ? 'status-slide--media' : 'status-slide--text'
                 } ${isActive ? 'is-active' : ''}${
                   status.video ? ' status-slide--video' : ''
                 }`}
                 style={
-                  status.image || status.video
+                  isMedia
                     ? undefined
-                    : { '--status-accent': status.accent ?? '#0b6fd1' }
+                    : { background: getStatusBackground(status) }
                 }
                 onClick={() => onOpen(status)}
                 tabIndex={isActive && !isClone ? 0 : -1}
@@ -128,16 +146,23 @@ export default function StatusSlider({ statuses, onOpen }) {
                       className="status-slide__texture"
                       aria-hidden="true"
                     />
-                    <span className="status-slide__emoji" aria-hidden="true">
-                      {status.emoji ?? '💬'}
-                    </span>
                     <span className="status-slide__quote">
-                      <span className="status-slide__quote-text">
+                      <span
+                        className="status-slide__quote-text"
+                        style={{
+                          fontSize: getStatusTextFontSize(
+                            status.text,
+                            'carousel',
+                          ),
+                        }}
+                      >
                         {status.text}
                       </span>
                     </span>
                   </>
                 )}
+
+                <span className="status-slide__aero" aria-hidden="true" />
 
                 <span className="status-slider__badge">
                   <Images size={12} aria-hidden="true" />

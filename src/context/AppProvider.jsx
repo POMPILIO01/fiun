@@ -24,6 +24,10 @@ import {
   THEME_PRESETS,
   THEME_STORAGE_KEY,
 } from '../config/themes'
+import {
+  DEFAULT_STATUS_BG_COLOR,
+  normalizeStatusBackground,
+} from '../config/statusPalettes'
 import { supabase } from '../config/supabase'
 import { INITIAL_CONVERSATIONS } from '../data/conversations'
 import { INITIAL_REVIEWS } from '../data/reviews'
@@ -48,6 +52,7 @@ import {
   ensureNativePriority,
   isNativeApp,
   notifyNativeNudge,
+  playNativeNudgeFeedback,
   setNudgesEnabled as setNativeNudgesEnabled,
 } from '../services/nativeAlerts'
 import { fetchContacts } from '../services/social'
@@ -63,6 +68,7 @@ import {
   playNudgeSound,
   playReceiveBeep,
   shakeScreen,
+  showMessageNotification,
   showNudgeNotification,
   vibrateNudge,
   wakeScreenForNudge,
@@ -234,6 +240,10 @@ export function AppProvider({ children, authUser = null }) {
   const nudgeTimerRef = useRef(0)
   const nudgeBannerTimerRef = useRef(0)
   const lastNudgeSentAtRef = useRef(0)
+  // En Android, document.visibilityState puede seguir en «visible» con la
+  // pantalla apagada. Capacitor sí sabe si la app está realmente en primer
+  // plano, así que lo usamos para no duplicar avisos.
+  const nativeAppActiveRef = useRef(true)
   const messageSoundRef = useRef(new Set())
   const messageSoundTimerRef = useRef(0)
   const [realtimeKey, setRealtimeKey] = useState(0)
@@ -467,30 +477,42 @@ export function AppProvider({ children, authUser = null }) {
 
     nudgeSeenRef.current.add(message.id)
 
+    window.clearTimeout(nudgeTimerRef.current)
+    nudgeTimerRef.current = window.setTimeout(() => {
+      nudgeSeenRef.current.clear()
+    }, 60_000)
+
     // Los zumbidos desactivados desde Herramientas no suenan ni vibran.
     if (!nudgesEnabled) return
 
     const sender = storesRef.current.find((item) => item.id === senderId)
     const senderName = sender?.name ?? 'Alguien'
-    const appVisible = document.visibilityState === 'visible'
+    const appVisible = isNativeApp
+      ? nativeAppActiveRef.current && document.visibilityState === 'visible'
+      : document.visibilityState === 'visible'
 
     if (isNativeApp && !appVisible) {
       // App minimizada o teléfono bloqueado: el aviso nativo enciende la
-      // pantalla, suena y vibra aunque la WebView esté suspendida.
+      // pantalla 4 s, suena y vibra sin abrir Fiun. Dejamos que el zumbido
+      // pendiente se consuma al volver para mostrar el banner y la sacudida.
+      nudgeSeenRef.current.delete(message.id)
       notifyNativeNudge(senderName, message.id)
-      clearPendingNudge(message.id)
+      return
+    }
+
+    // En primer plano: sonido nativo al máximo + vibración (~0,65 s), o el
+    // sintetizador Web Audio en escritorio. La sacudida visual dura lo mismo.
+    if (isNativeApp) {
+      playNativeNudgeFeedback()
     } else {
-      // En primer plano usamos el sintetizador Web Audio y la vibración del
-      // WebView para no duplicar el sonido nativo.
       vibrateNudge()
       playNudgeSound()
       showNudgeNotification(senderName)
       wakeScreenForNudge()
-
-      if (isNativeApp) clearPendingNudge(message.id)
     }
-
     shakeScreen()
+
+    if (isNativeApp) clearPendingNudge(message.id)
 
     setNudgeNotice({
       id: createId('nudge'),
@@ -501,19 +523,40 @@ export function AppProvider({ children, authUser = null }) {
     nudgeBannerTimerRef.current = window.setTimeout(() => {
       setNudgeNotice(null)
     }, 8000)
-
-    window.clearTimeout(nudgeTimerRef.current)
-    nudgeTimerRef.current = window.setTimeout(() => {
-      nudgeSeenRef.current.clear()
-    }, 60_000)
   }, [nudgesEnabled, remoteUserId])
 
   /** Bip para mensajes de texto recibidos; nunca para los enviados. */
-  const playIncomingMessageSound = useCallback((messageId) => {
+  const playIncomingMessageSound = useCallback((message) => {
+    const messageId =
+      typeof message === 'string' ? message : message?.id ?? null
+
     if (!messageId || messageSoundRef.current.has(messageId)) return
 
     messageSoundRef.current.add(messageId)
+
+    const appVisible = isNativeApp
+      ? nativeAppActiveRef.current && document.visibilityState === 'visible'
+      : document.visibilityState === 'visible'
+
+    // Con Fiun en segundo plano, el servicio nativo ya muestra el aviso, hace
+    // vibrar y suena; la WebView no debe duplicarlo.
+    if (isNativeApp && !appVisible) return
+
     playReceiveBeep()
+
+    if (!appVisible) {
+      const senderId =
+        typeof message === 'object'
+          ? message.senderId ?? message.sender_id
+          : null
+      const sender = storesRef.current.find((item) => item.id === senderId)
+      const body =
+        typeof message === 'object' ? message.body ?? message.text : ''
+
+      if (showMessageNotification(sender?.name, body)) {
+        wakeScreenForNudge()
+      }
+    }
 
     window.clearTimeout(messageSoundTimerRef.current)
     messageSoundTimerRef.current = window.setTimeout(() => {
@@ -739,6 +782,7 @@ export function AppProvider({ children, authUser = null }) {
 
     if (Capacitor.isNativePlatform()) {
       CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        nativeAppActiveRef.current = Boolean(isActive)
         if (isActive) handleVisible()
       }).then((handle) => {
         if (active) appListener = handle
@@ -814,7 +858,7 @@ export function AppProvider({ children, authUser = null }) {
           markConversationDelivered(row.conversation_id).catch(() => {})
 
           if (row.kind === 'nudge') triggerNudge(row)
-          else playIncomingMessageSound(row.id)
+          else playIncomingMessageSound(row)
         }
 
         if (!remoteConversationIdsRef.current.has(row.conversation_id)) {
@@ -1555,6 +1599,12 @@ export function AppProvider({ children, authUser = null }) {
         Number(draft.videoDurationMs) > 0
           ? Number(draft.videoDurationMs)
           : null
+      const bgColor = normalizeStatusBackground(
+        draft.bgColor ?? DEFAULT_STATUS_BG_COLOR,
+      )
+      const accent = /^#[0-9a-fA-F]{6}$/.test(String(draft.accent ?? ''))
+        ? String(draft.accent)
+        : '#0b6fd1'
 
       if (mediaType === 'text' && !text) {
         showToast('Escribe algo antes de publicar tu estado.')
@@ -1576,6 +1626,8 @@ export function AppProvider({ children, authUser = null }) {
             mediaUrl,
             mediaType,
             videoDurationMs,
+            bgColor,
+            accent,
           })
 
           if (status) {
@@ -1601,7 +1653,8 @@ export function AppProvider({ children, authUser = null }) {
         author: currentUser.nombre,
         name: currentUser.nombre,
         emoji: '🙂',
-        accent: '#0b6fd1',
+        accent,
+        bgColor,
         mediaType,
         image: mediaType === 'image' ? localUrl : null,
         video: mediaType === 'video' ? localUrl : null,

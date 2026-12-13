@@ -8,12 +8,10 @@ export function playNudgeSound() {
   return playSynthNudgeSound()
 }
 
-/** Patrón de vibración del zumbido: largo, agresivo y repetido. */
+/** Vibración del zumbido: dos golpes secos, ~0,65 s en total. */
 export function vibrateNudge() {
   try {
-    navigator.vibrate?.([
-      700, 90, 700, 90, 950, 110, 1100, 130, 950, 90, 800, 110, 1100,
-    ])
+    navigator.vibrate?.([300, 80, 260])
   } catch {
     // Algunos navegadores no permiten vibrar.
   }
@@ -83,6 +81,45 @@ export function showNudgeNotification(senderName) {
 }
 
 /**
+ * Notificación del sistema para mensajes nuevos en escritorio. Igual que la
+ * del zumbido, solo aparece cuando la ventana no tiene el foco.
+ */
+export function showMessageNotification(senderName, body) {
+  try {
+    if (
+      typeof window === 'undefined' ||
+      !('Notification' in window) ||
+      window.Notification.permission !== 'granted'
+    ) {
+      return false
+    }
+
+    if (document.visibilityState === 'visible' && document.hasFocus()) {
+      return false
+    }
+
+    const name = senderName || 'Alguien'
+    const icon = new URL('fiun-icon-192.png', document.baseURI).href
+    const notification = new window.Notification(name, {
+      body: String(body ?? '').trim() || 'Te ha enviado un mensaje.',
+      tag: 'fiun-message',
+      renotify: true,
+      icon,
+      badge: icon,
+    })
+
+    notification.onclick = () => {
+      window.focus()
+      notification.close()
+    }
+
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Best-effort para mantener la pantalla encendida en escritorio. Los
  * navegadores no permiten encender una pantalla bloqueada por seguridad; si la
  * pestaña está visible, esta llamada evita que se apague durante el zumbido.
@@ -98,10 +135,11 @@ export async function wakeScreenForNudge() {
 
     wakeLockSentinel = await navigator.wakeLock.request('screen')
     window.clearTimeout(wakeLockTimer)
+    // Solo mantenemos la pantalla encendida lo que dura el aviso (4 s).
     wakeLockTimer = window.setTimeout(() => {
       wakeLockSentinel?.release().catch(() => {})
       wakeLockSentinel = null
-    }, 45_000)
+    }, 4_000)
   } catch {
     // Sin Wake Lock: el aviso y el sonido siguen funcionando.
   }
@@ -139,8 +177,8 @@ export function playReceiveBeep() {
   }
 }
 
-/** Hace temblar toda la interfaz durante el zumbido. */
-export function shakeScreen(duration = 2600) {
+/** Hace temblar toda la interfaz durante ~0,65 s, como el zumbido. */
+export function shakeScreen(duration = 650) {
   const root = document.documentElement
   if (!root) return
 

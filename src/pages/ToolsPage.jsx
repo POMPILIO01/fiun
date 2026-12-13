@@ -5,8 +5,6 @@ import {
   BellRing,
   CheckCircle2,
   ChevronRight,
-  Layers,
-  ShieldCheck,
   ShieldOff,
   Smartphone,
   Wrench,
@@ -18,9 +16,7 @@ import {
   isNativeApp,
   notifyNativeNudge,
   requestBatteryOptimization,
-  requestFullScreenIntent,
   requestNotificationPermission,
-  requestOverlayPermission,
   setPriorityService,
 } from '../services/nativeAlerts'
 import {
@@ -36,7 +32,7 @@ const PERMISSION_ROWS = [
     key: 'notifications',
     icon: BellRing,
     title: 'Notificaciones',
-    description: 'Muestra el aviso de zumbido arriba de la pantalla.',
+    description: 'Muestra el aviso superior sin abrir Fiun.',
     action: requestNotificationPermission,
   },
   {
@@ -45,20 +41,6 @@ const PERMISSION_ROWS = [
     title: 'Batería sin restricciones',
     description: 'Android no suspende Fiun cuando está en segundo plano.',
     action: requestBatteryOptimization,
-  },
-  {
-    key: 'overlay',
-    icon: Layers,
-    title: 'Aparecer sobre otras apps',
-    description: 'Abre Fiun encima de lo que estés usando.',
-    action: requestOverlayPermission,
-  },
-  {
-    key: 'fullScreen',
-    icon: ShieldCheck,
-    title: 'Pantalla completa del zumbido',
-    description: 'Enciende la pantalla y se muestra sobre el bloqueo.',
-    action: requestFullScreenIntent,
   },
 ]
 
@@ -242,7 +224,7 @@ export default function ToolsPage() {
                   <h3 id="tool-nudges-title">Zumbidos de Fiun</h3>
                   <p>
                     {nudgesEnabled
-                      ? 'Sonarán al máximo volumen, vibrarán fuerte y encenderán la pantalla aunque el teléfono esté bloqueado.'
+                      ? 'Suenan al máximo, vibran ~0,65 s y muestran el aviso superior sin abrir Fiun, aunque el teléfono esté bloqueado.'
                       : 'Fiun no sonará ni vibrará cuando alguien te envíe un zumbido.'}
                   </p>
                 </div>
@@ -325,6 +307,11 @@ export default function ToolsPage() {
                     />
                   ))}
                 </ul>
+
+                <p className="tool-permissions-note">
+                  Fiun no se abre sobre la pantalla de bloqueo ni encima de
+                  otras apps: solo muestra el aviso superior.
+                </p>
 
                 <button
                   type="button"

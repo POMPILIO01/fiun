@@ -16,6 +16,7 @@ import android.media.AudioTrack;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -26,17 +27,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Avisos de mensajes de texto recibidos con la app cerrada o minimizada.
- * Reproduce un bip sintetizado, vibra suavemente y muestra la notificación
- * con el nombre de quien escribió, sin encender la pantalla ni usar el
- * aviso agresivo reservado para los zumbidos.
+ * Enciende la pantalla 4 s, reproduce un bip sintetizado, vibra ~0,65 s y
+ * muestra la notificación superior con el nombre de quien escribió. No abre
+ * Fiun ni se coloca encima del bloqueo.
  */
 final class FiunMessageNotifier {
 
-    private static final String CHANNEL_ID = "fiun_messages_v1";
+    private static final String CHANNEL_ID = "fiun_messages_v2";
     private static final String PREFS = "fiun_native";
     private static final String KEY_SEEN = "seenMessageIds";
+    private static final long WAKE_LOCK_MS = 4_000;
     private static final AtomicInteger NEXT_NOTIFICATION = new AtomicInteger(8300);
     private static final Handler handler = new Handler(Looper.getMainLooper());
+    private static PowerManager.WakeLock wakeLock;
 
     private FiunMessageNotifier() {}
 
@@ -51,9 +54,48 @@ final class FiunMessageNotifier {
 
         Context appContext = context.getApplicationContext();
         ensureChannel(appContext);
+        wakeScreenBriefly(appContext);
         playMessageSound(appContext);
         vibrate(appContext);
         postNotification(appContext, senderName, body);
+    }
+
+    /**
+     * Enciende la pantalla solo 4 segundos para que se vea el aviso superior
+     * sin abrir Fiun ni dejar la pantalla despierta.
+     */
+    @SuppressWarnings("deprecation")
+    private static void wakeScreenBriefly(Context context) {
+        try {
+            PowerManager power = (PowerManager) context.getSystemService(
+                Context.POWER_SERVICE
+            );
+            if (power == null) return;
+
+            if (wakeLock == null) {
+                wakeLock = power.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "Fiun::mensaje"
+                );
+                wakeLock.setReferenceCounted(false);
+            }
+
+            if (wakeLock.isHeld()) wakeLock.release();
+            wakeLock.acquire(WAKE_LOCK_MS);
+
+            handler.postDelayed(() -> {
+                try {
+                    if (wakeLock != null && wakeLock.isHeld()) {
+                        wakeLock.release();
+                    }
+                } catch (Exception ignored) {
+                    // El WakeLock ya se liberó solo.
+                }
+            }, WAKE_LOCK_MS);
+        } catch (Exception ignored) {
+            // La notificación superior se muestra igualmente.
+        }
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -207,7 +249,8 @@ final class FiunMessageNotifier {
             Vibrator vibrator = getVibrator(context);
             if (vibrator == null || !vibrator.hasVibrator()) return;
 
-            long[] pattern = { 0, 180, 90, 180 };
+            // Vibración de ~0,65 s con el mismo ritmo que el zumbido.
+            long[] pattern = { 0, 240, 90, 240, 80 };
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 vibrator.vibrate(

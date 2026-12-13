@@ -2,10 +2,10 @@
  * Sonido de zumbido sintetizado para Fiun.
  *
  * Reproduce por código (sin archivos de audio ni dependencias) un zumbido
- * mecánico, largo y agresivo de ~1,15 s inspirado en el "nudge" de los
- * mensajeros clásicos: una base grave de sierra y cuadrada, una ráfaga rápida
- * de pulsos a 32 Hz, armónicos altos para que se oiga nítido en el altavoz del
- * teléfono y una saturación suave que lo mantiene fuerte sin distorsionar.
+ * mecánico y agresivo de ~0,65 s inspirado en el "nudge" de los mensajeros
+ * clásicos: una base grave de sierra y cuadrada, una ráfaga rápida de pulsos a
+ * 32 Hz, armónicos altos para que se oiga nítido en el altavoz del teléfono y
+ * una saturación suave que lo mantiene fuerte sin distorsionar.
  */
 
 let audioContext = null
@@ -101,8 +101,10 @@ function getNudgeBus(context) {
   const master = context.createGain()
   const compressor = context.createDynamicsCompressor()
 
-  master.gain.value = 1.15
-  compressor.threshold.value = -8
+  // Ganancia al 100 % de escala, sin amplificar por encima de 0 dBFS: el
+  // compresor mantiene el zumbido fuerte pero limpio, sin distorsión.
+  master.gain.value = 1
+  compressor.threshold.value = -6
   compressor.knee.value = 4
   compressor.ratio.value = 12
   compressor.attack.value = 0.001
@@ -136,7 +138,7 @@ function getSaturationCurve() {
 }
 
 /**
- * Zumbido de ~1,15 s. Devuelve true si el navegador pudo programarlo.
+ * Zumbido de ~0,65 s. Devuelve true si el navegador pudo programarlo.
  */
 export function playNudgeSound() {
   try {
@@ -148,7 +150,7 @@ export function playNudgeSound() {
     }
 
     const start = context.currentTime + 0.01
-    const duration = 1.15
+    const duration = 0.65
     const master = getNudgeBus(context)
 
     // Envolvente general con ataque casi instantáneo y caída corta.

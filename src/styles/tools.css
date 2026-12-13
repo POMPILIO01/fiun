@@ -229,6 +229,13 @@
   margin-top: 12px;
 }
 
+.tool-permissions-note {
+  margin-top: 9px;
+  color: var(--text-soft);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
 .tool-permission {
   display: flex;
   align-items: center;
