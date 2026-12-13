@@ -37,6 +37,16 @@ export function getPriorityStatus() {
   return callNative(NativeFiunAlerts, 'getStatus')
 }
 
+/**
+ * Comprueba si esta build tiene google-services.json y Firebase inicializado.
+ * Sin esta comprobación, el plugin de push lanzaría una excepción nativa al
+ * intentar registrar el token.
+ */
+export async function isNativePushAvailable() {
+  const result = await callNative(NativeFiunAlerts, 'isPushAvailable')
+  return Boolean(result?.available)
+}
+
 export function requestNotificationPermission() {
   return callNative(NativeFiunAlerts, 'requestNotifications')
 }

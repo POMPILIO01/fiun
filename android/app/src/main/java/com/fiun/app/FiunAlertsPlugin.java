@@ -15,6 +15,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.firebase.FirebaseApp;
 
 /**
  * Zumbidos nativos, permisos de prioridad y configuración del vigilante que
@@ -227,6 +228,26 @@ public class FiunAlertsPlugin extends Plugin {
     @PluginMethod
     public void getStatus(PluginCall call) {
         call.resolve(statusObject());
+    }
+
+    /**
+     * Indica si esta build tiene google-services.json y, por tanto, Firebase
+     * inicializado. Evita llamar al plugin de push cuando la app se compiló
+     * sin credenciales (lo que lanzaría una excepción nativa).
+     */
+    @PluginMethod
+    public void isPushAvailable(PluginCall call) {
+        boolean available = false;
+
+        try {
+            available = !FirebaseApp.getApps(getContext()).isEmpty();
+        } catch (Exception ignored) {
+            // Sin Firebase inicializado.
+        }
+
+        JSObject result = new JSObject();
+        result.put("available", available);
+        call.resolve(result);
     }
 
     @PluginMethod

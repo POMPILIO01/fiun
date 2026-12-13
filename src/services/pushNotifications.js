@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { PushNotifications } from '@capacitor/push-notifications'
 import { supabase, SUPABASE_CONFIGURED } from '../config/supabase'
+import { isNativePushAvailable } from './nativeAlerts'
 
 /**
  * Registro del token FCM del dispositivo en Supabase.
@@ -81,6 +82,15 @@ async function removeNativeListeners() {
 
 async function startNative(userId) {
   const tokenPlatform = platform()
+
+  // Sin google-services.json Firebase no está inicializado y el plugin de
+  // push lanzaría una excepción nativa. En ese caso seguimos con el sondeo.
+  if (!(await isNativePushAvailable())) {
+    warnOnce(
+      'Firebase no está configurado en esta build (falta google-services.json).',
+    )
+    return false
+  }
 
   let permission = await PushNotifications.checkPermissions()
 
@@ -270,7 +280,9 @@ export async function stopPushNotifications() {
       await removeNativeListeners()
 
       try {
-        await PushNotifications.unregister()
+        if (await isNativePushAvailable()) {
+          await PushNotifications.unregister()
+        }
       } catch {
         // El dispositivo puede no tener Firebase configurado.
       }
