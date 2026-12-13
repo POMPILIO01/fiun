@@ -11,6 +11,7 @@ export default function StatusPage() {
     openChatForStore,
     openQuickStatus,
     quickStatusId,
+    seenStatusIds,
     statuses,
   } = useApp()
   const [composerOpen, setComposerOpen] = useState(false)
@@ -55,8 +56,11 @@ export default function StatusPage() {
         <div className="status-page__content">
           {sortedStatuses.length > 0 ? (
             <StatusBubbleCarousel
-              key={sortedStatuses[0]?.id ?? 'status-bubbles'}
+              key={`${sortedStatuses[0]?.id ?? 'status-bubbles'}-${
+                seenStatusIds.size
+              }`}
               statuses={sortedStatuses}
+              seenStatusIds={seenStatusIds}
               onOpen={openQuickStatus}
             />
           ) : (

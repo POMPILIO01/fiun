@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Eye, Images } from 'lucide-react'
+import { Check, Eye, Images } from 'lucide-react'
 import { STATUS_SLIDER_INTERVAL_MS } from '../config/statusConfig'
 import { getStatusBackground } from '../config/statusPalettes'
 import { formatChatListTime } from '../utils/format'
@@ -25,14 +25,36 @@ function formatStatusAge(isoDate) {
   return formatChatListTime(isoDate)
 }
 
-export default function StatusSlider({ statuses, onOpen }) {
+export default function StatusSlider({ statuses, onOpen, paused = false }) {
   const [trackIndex, setTrackIndex] = useState(0)
   const [noTransition, setNoTransition] = useState(false)
   const frameRef = useRef(null)
+  const videoRefs = useRef(new Map())
   const count = statuses.length
   const hasClone = count > 1
   const slides = hasClone ? [...statuses, statuses[0]] : statuses
   const activeIndex = count === 0 ? 0 : trackIndex % count
+  const activeTrackKey =
+    count === 0
+      ? null
+      : trackIndex === count
+        ? `clone-${statuses[0].id}`
+        : statuses[activeIndex]?.id ?? null
+
+  // Solo el estado visible reproduce su vídeo, siempre con audio. Los demás
+  // quedan pausados para que no se mezclen varias pistas a la vez.
+  useEffect(() => {
+    videoRefs.current.forEach((video, key) => {
+      if (paused || key !== activeTrackKey) {
+        video.pause()
+        return
+      }
+
+      video.muted = false
+      video.volume = 1
+      video.play?.().catch(() => {})
+    })
+  }, [activeTrackKey, paused, statuses])
 
   // Los botones con foco pueden hacer que el navegador desplace el marco
   // (overflow oculto) y arrastre consigo los puntos y la barra de progreso.
@@ -97,6 +119,7 @@ export default function StatusSlider({ statuses, onOpen }) {
             const isClone = hasClone && index === count
             const isActive = index === trackIndex
             const isMedia = Boolean(status.image || status.video)
+            const isSeen = Boolean(status.seen)
 
             return (
               <button
@@ -106,7 +129,7 @@ export default function StatusSlider({ statuses, onOpen }) {
                   isMedia ? 'status-slide--media' : 'status-slide--text'
                 } ${isActive ? 'is-active' : ''}${
                   status.video ? ' status-slide--video' : ''
-                }`}
+                }${isSeen ? ' is-seen' : ''}`}
                 style={
                   isMedia
                     ? undefined
@@ -114,16 +137,23 @@ export default function StatusSlider({ statuses, onOpen }) {
                 }
                 onClick={() => onOpen(status)}
                 tabIndex={isActive && !isClone ? 0 : -1}
-                aria-label={`Ver estado de ${status.author}`}
+                aria-label={`Ver estado de ${status.author}${
+                  isSeen ? ', ya visto' : ''
+                }`}
                 aria-hidden={isClone || !isActive ? 'true' : undefined}
               >
                 {status.video ? (
                   <>
                     <video
+                      ref={(element) => {
+                        const key = isClone
+                          ? `clone-${status.id}`
+                          : status.id
+                        if (element) videoRefs.current.set(key, element)
+                        else videoRefs.current.delete(key)
+                      }}
                       className="status-slide__video"
                       src={status.video}
-                      autoPlay
-                      muted
                       loop
                       playsInline
                       preload="metadata"
@@ -164,9 +194,18 @@ export default function StatusSlider({ statuses, onOpen }) {
 
                 <span className="status-slide__aero" aria-hidden="true" />
 
-                <span className="status-slider__badge">
-                  <Images size={12} aria-hidden="true" />
-                  Estados
+                <span
+                  className={`status-slider__badge ${
+                    isSeen ? 'is-seen' : ''
+                  }`}
+                >
+                  {isSeen ? (
+                    <Check size={12} aria-hidden="true" />
+                  ) : (
+                    <Images size={12} aria-hidden="true" />
+                  )}
+                  {isSeen ? 'Visto' : 'Estados'}
+                  {status.statusCount > 1 ? ` · ${status.statusCount}` : ''}
                 </span>
 
                 <span className="status-slide__label">

@@ -26,8 +26,28 @@ function isVideoStatus(status) {
   return status.mediaType === 'video' || Boolean(status.video)
 }
 
-export default function StatusBubbleCarousel({ statuses, onOpen }) {
-  const groups = useMemo(() => groupStatusesByAuthor(statuses), [statuses])
+const EMPTY_SEEN_STATUS_IDS = new Set()
+
+export default function StatusBubbleCarousel({
+  statuses,
+  seenStatusIds = EMPTY_SEEN_STATUS_IDS,
+  onOpen,
+}) {
+  const groups = useMemo(() => {
+    const allGroups = groupStatusesByAuthor(statuses)
+
+    return allGroups
+      .map((group, index) => ({
+        ...group,
+        seen: group.statuses.every((status) => seenStatusIds.has(status.id)),
+        order: index,
+      }))
+      .sort(
+        (first, second) =>
+          Number(first.seen) - Number(second.seen) ||
+          first.order - second.order,
+      )
+  }, [seenStatusIds, statuses])
   const scrollerRef = useRef(null)
   const itemRefs = useRef(new Map())
   const scrollFrameRef = useRef(0)
@@ -211,8 +231,8 @@ export default function StatusBubbleCarousel({ statuses, onOpen }) {
                   else itemRefs.current.delete(group.id)
                 }}
                 className={`status-bubble ${isActive ? 'is-active' : ''} ${
-                  isVideoStatus(status) ? 'is-video' : ''
-                }`.trim()}
+                  group.seen ? 'is-seen' : ''
+                } ${isVideoStatus(status) ? 'is-video' : ''}`.trim()}
                 style={{
                   '--bubble-accent': status.accent ?? '#0b6fd1',
                   '--bubble-float-duration': `${5.4 + (index % 4) * 0.55}s`,
@@ -222,7 +242,9 @@ export default function StatusBubbleCarousel({ statuses, onOpen }) {
                 aria-current={isActive ? 'true' : undefined}
                 aria-label={`Ver ${total === 1 ? 'el estado' : `los ${total} estados`} de ${
                   status.author
-                }${isVideoStatus(status) ? ', vídeo' : ''}`}
+                }${isVideoStatus(status) ? ', vídeo' : ''}${
+                  group.seen ? ', ya visto' : ''
+                }`}
               >
                 <span className="status-bubble__lift" aria-hidden="true">
                   <span className="status-bubble__orb">

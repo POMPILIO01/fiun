@@ -20,7 +20,7 @@ import UserAvatar from './UserAvatar'
 
 const TEXT_STATUS_MS = 6200
 const IMAGE_STATUS_MS = 7600
-const VIDEO_FALLBACK_MS = 15000
+const VIDEO_FALLBACK_MS = 60000
 
 export default function StatusQuickView({
   status,
@@ -324,10 +324,15 @@ export default function StatusQuickView({
                   className="status-viewer__media"
                   src={activeStatus.video}
                   autoPlay
-                  muted
                   playsInline
                   controls
                   preload="metadata"
+                  onLoadedMetadata={(event) => {
+                    const video = event.currentTarget
+                    video.muted = false
+                    video.volume = 1
+                    video.play?.().catch(() => {})
+                  }}
                   onEnded={goNext}
                 />
               ) : (

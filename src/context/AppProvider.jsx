@@ -64,6 +64,7 @@ import {
   uploadStatusMedia,
 } from '../services/statuses'
 import { normalizeText } from '../utils/format'
+import { getStatusAuthorId } from '../utils/status'
 import {
   playNudgeSound,
   playReceiveBeep,
@@ -77,6 +78,23 @@ import { AppContext } from './AppContext'
 import { useAuth } from './auth'
 
 const NUDGE_STORAGE_KEY = 'fiun-nudges-enabled'
+const SEEN_STATUSES_STORAGE_KEY = 'fiun-seen-statuses'
+
+function getInitialSeenStatusIds() {
+  try {
+    const stored = JSON.parse(
+      window.localStorage.getItem(SEEN_STATUSES_STORAGE_KEY) ?? '[]',
+    )
+
+    return new Set(
+      Array.isArray(stored)
+        ? stored.filter((id) => typeof id === 'string').slice(-600)
+        : [],
+    )
+  } catch {
+    return new Set()
+  }
+}
 
 function getInitialNudgesEnabled() {
   try {
@@ -219,6 +237,7 @@ export function AppProvider({ children, authUser = null }) {
   const [statuses, setStatuses] = useState(() =>
     isRemoteChat ? [] : INITIAL_STATUSES,
   )
+  const [seenStatusIds, setSeenStatusIds] = useState(getInitialSeenStatusIds)
   const [showStatusSlider, setShowStatusSlider] = useState(true)
   const [showActiveUsers, setShowActiveUsers] = useState(true)
   const [shareStatusesInCarousels, setShareStatusesInCarousels] = useState(true)
@@ -230,6 +249,17 @@ export function AppProvider({ children, authUser = null }) {
   const [quickStatusId, setQuickStatusId] = useState(null)
   const [toast, setToast] = useState(null)
   const [nudgeNotice, setNudgeNotice] = useState(null)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        SEEN_STATUSES_STORAGE_KEY,
+        JSON.stringify([...seenStatusIds].slice(-600)),
+      )
+    } catch {
+      // El almacenamiento puede no estar disponible.
+    }
+  }, [seenStatusIds])
 
   const currentNavigationRef = useRef(BASE_NAVIGATION)
   const pendingTabRef = useRef(null)
@@ -1004,17 +1034,42 @@ export function AppProvider({ children, authUser = null }) {
     if (currentNavigationRef.current.searchOpen) goBack()
   }, [goBack])
 
+  const markStatusSeen = useCallback((statusIds) => {
+    const ids = [...new Set(statusIds ?? [])].filter(Boolean)
+    if (!ids.length) return
+
+    setSeenStatusIds((previous) => {
+      if (ids.every((id) => previous.has(id))) return previous
+
+      const next = new Set(previous)
+      ids.forEach((id) => next.add(id))
+      return next
+    })
+  }, [])
+
   const openQuickStatus = useCallback(
     (status) => {
       const statusId = typeof status === 'string' ? status : status?.id
       if (!statusId) return
 
+      const record =
+        typeof status === 'string'
+          ? statuses.find((item) => item.id === statusId)
+          : status
+      const authorId = getStatusAuthorId(record)
+      const authorStatusIds = authorId
+        ? statuses
+            .filter((item) => getStatusAuthorId(item) === authorId)
+            .map((item) => item.id)
+        : [statusId]
+
+      markStatusSeen(authorStatusIds)
       navigateTo({
         ...currentNavigationRef.current,
         quickStatusId: statusId,
       })
     },
-    [navigateTo],
+    [markStatusSeen, navigateTo, statuses],
   )
 
   const closeQuickStatus = useCallback(() => {
@@ -1704,6 +1759,7 @@ export function AppProvider({ children, authUser = null }) {
     restrictedCarouselAuthorIds,
     saveSignature,
     searchOpen,
+    seenStatusIds,
     selectConversation,
     selectTab,
     selectTheme,

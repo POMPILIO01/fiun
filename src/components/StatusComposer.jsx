@@ -18,6 +18,7 @@ import { getStatusTextFontSize } from '../utils/status'
 import {
   prepareStatusVideo,
   readVideoInfo,
+  STATUS_VIDEO_DIRECT_MAX_BYTES,
   STATUS_VIDEO_MAX_BYTES,
   STATUS_VIDEO_MAX_SECONDS,
   STATUS_VIDEO_SOURCE_MAX_BYTES,
@@ -59,9 +60,16 @@ export default function StatusComposer({ onClose }) {
   const textareaRef = useRef(null)
   const mediaRef = useRef(null)
 
+  // El teclado solo debe abrirse cuando la persona toca el lienzo del estado.
+  // Nunca enfocamos el editor al abrir el compositor.
   useEffect(() => {
-    textareaRef.current?.focus()
-  }, [])
+    const editor = textareaRef.current
+    if (!editor) return
+
+    editor.style.height = 'auto'
+    const maxHeight = media ? 118 : 228
+    editor.style.height = `${Math.min(editor.scrollHeight, maxHeight)}px`
+  }, [draft, media, palette])
 
   useEffect(() => {
     mediaRef.current = media
@@ -120,8 +128,23 @@ export default function StatusComposer({ onClose }) {
       const info = await readVideoInfo(url)
 
       if (!info.duration || info.duration <= 0) {
-        URL.revokeObjectURL(url)
-        showToast('No se pudo leer ese vídeo. Prueba con otro archivo.')
+        // Algunos MP4/MOV del teléfono no exponen la duración al WebView.
+        // No bloqueamos la publicación: se sube el archivo original, que
+        // conserva su pista de audio y su calidad.
+        resetMedia()
+        setMedia({
+          file,
+          type: 'video',
+          url,
+          durationMs: null,
+          width: info.width,
+          height: info.height,
+          trimStartMs: 0,
+          durationUnknown: true,
+        })
+        showToast(
+          'Vídeo listo con su audio original. No se pudo calcular la duración para recortarlo.',
+        )
         return
       }
 
@@ -168,26 +191,42 @@ export default function StatusComposer({ onClose }) {
       let videoDurationMs = media?.durationMs ?? null
 
       if (media?.type === 'video') {
-        const needsPreparation =
-          media.durationMs > (STATUS_VIDEO_MAX_SECONDS + 0.6) * 1000 ||
-          media.file.size > STATUS_VIDEO_MAX_BYTES
+        const durationMs = Number(media.durationMs)
+        const needsTrim =
+          Number.isFinite(durationMs) &&
+          durationMs > (STATUS_VIDEO_MAX_SECONDS + 0.6) * 1000
+        const needsShrink = media.file.size > STATUS_VIDEO_MAX_BYTES
+        const needsPreparation = needsTrim || needsShrink
 
         if (needsPreparation) {
           setBusyLabel('Preparando vídeo… 0%')
 
-          const prepared = await prepareStatusVideo(media.file, {
-            startSeconds: Math.max(0, media.trimStartMs ?? 0) / 1000,
-            onProgress: (progress) => {
-              const percent = Math.round(progress * 100)
-              setBusyLabel(`Preparando vídeo… ${percent}%`)
-            },
-          })
+          try {
+            const prepared = await prepareStatusVideo(media.file, {
+              startSeconds: Math.max(0, media.trimStartMs ?? 0) / 1000,
+              onProgress: (progress) => {
+                const percent = Math.round(progress * 100)
+                setBusyLabel(`Preparando vídeo… ${percent}%`)
+              },
+            })
 
-          mediaFile = prepared.file
-          videoDurationMs = prepared.durationMs
+            mediaFile = prepared.file
+            videoDurationMs = prepared.durationMs
 
-          if (prepared.processed) {
-            setBusyLabel('Subiendo vídeo comprimido…')
+            if (prepared.processed) {
+              setBusyLabel('Subiendo vídeo comprimido…')
+            }
+          } catch (prepareError) {
+            // Si el teléfono no puede procesar el vídeo, nunca lo publicamos
+            // en silencio: subimos el original con su audio si su tamaño lo
+            // permite. Así se evita el error de «no se pudo leer el vídeo».
+            if (media.file.size <= STATUS_VIDEO_DIRECT_MAX_BYTES) {
+              mediaFile = media.file
+              videoDurationMs = media.durationMs ?? null
+              setBusyLabel('Subiendo vídeo original con audio…')
+            } else {
+              throw prepareError
+            }
           }
         }
       }
@@ -215,7 +254,10 @@ export default function StatusComposer({ onClose }) {
   }
 
   const previewText = draft.trim()
-  const previewSize = getStatusTextFontSize(previewText || 'Tu estado', 'carousel')
+  const previewSize = getStatusTextFontSize(
+    previewText || '¿Qué estás pensando?',
+    'carousel',
+  )
   const videoNeedsTrim = Boolean(
     media?.type === 'video' &&
       media.durationMs > (STATUS_VIDEO_MAX_SECONDS + 0.6) * 1000,
@@ -269,6 +311,12 @@ export default function StatusComposer({ onClose }) {
               media ? 'has-media' : ''
             }`}
             style={{ background: palette.background }}
+            onClick={(event) => {
+              if (event.target.closest?.('button, video, input, textarea')) {
+                return
+              }
+              textareaRef.current?.focus()
+            }}
           >
             {media?.type === 'image' && (
               <img
@@ -283,9 +331,13 @@ export default function StatusComposer({ onClose }) {
                 className="status-composer__preview-media"
                 src={media.url}
                 controls
-                muted
                 playsInline
                 preload="metadata"
+                onLoadedMetadata={(event) => {
+                  const video = event.currentTarget
+                  video.muted = false
+                  video.volume = 1
+                }}
               />
             )}
 
@@ -296,14 +348,22 @@ export default function StatusComposer({ onClose }) {
               />
             )}
 
-            <span
-              className={`status-composer__preview-text ${
-                previewText ? '' : 'is-placeholder'
-              }`}
-              style={{ fontSize: media ? 'clamp(18px, 4vw, 28px)' : previewSize }}
-            >
-              {previewText || '¿Qué estás pensando?'}
-            </span>
+            <textarea
+              ref={textareaRef}
+              id="status-composer-text"
+              className="status-composer__preview-editor"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder="¿Qué estás pensando?"
+              maxLength={280}
+              aria-label="Escribe tu estado"
+              spellCheck="true"
+              style={{
+                fontSize: media
+                  ? 'clamp(15px, 3.6vw, 22px)'
+                  : previewSize,
+              }}
+            />
 
             {media && (
               <>
@@ -317,25 +377,14 @@ export default function StatusComposer({ onClose }) {
                 </button>
                 <span className="status-composer__preview-meta">
                   {media.type === 'video'
-                    ? `Vídeo · ${formatDuration(clipDurationMs)} / 1:00`
+                    ? media.durationMs
+                      ? `Vídeo · ${formatDuration(clipDurationMs)} / 1:00`
+                      : 'Vídeo · audio original'
                     : 'Foto'}
                 </span>
               </>
             )}
           </div>
-
-          <label className="sr-only" htmlFor="status-composer-text">
-            Escribe tu estado
-          </label>
-          <textarea
-            ref={textareaRef}
-            id="status-composer-text"
-            className="status-composer__editor"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder="Escribe lo que estás pensando…"
-            maxLength={280}
-          />
 
           <div className="status-composer__media-bar">
             <button

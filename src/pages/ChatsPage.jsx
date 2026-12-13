@@ -32,6 +32,7 @@ export default function ChatsPage() {
     panel,
     quickStatusId,
     restrictedCarouselAuthorIds,
+    seenStatusIds,
     selectConversation,
     showActiveUsers,
     showStatusSlider,
@@ -70,8 +71,29 @@ export default function ChatsPage() {
   )
 
   const carouselGroups = useMemo(
-    () => groupStatusesByAuthor(carouselStatuses),
-    [carouselStatuses],
+    () =>
+      groupStatusesByAuthor(carouselStatuses)
+        .map((group, index) => ({
+          ...group,
+          seen: group.statuses.every((status) => seenStatusIds.has(status.id)),
+          order: index,
+        }))
+        .sort(
+          (first, second) =>
+            Number(first.seen) - Number(second.seen) ||
+            first.order - second.order,
+        ),
+    [carouselStatuses, seenStatusIds],
+  )
+
+  const carouselSlides = useMemo(
+    () =>
+      carouselGroups.map((group) => ({
+        ...group.latest,
+        seen: group.seen,
+        statusCount: group.statuses.length,
+      })),
+    [carouselGroups],
   )
 
   const sortedContacts = useMemo(
@@ -125,10 +147,11 @@ export default function ChatsPage() {
     >
       {showCarousel && (
         <StatusSlider
-          key={`${carouselGroups[0]?.latest.id ?? 'status-slider'}-${
-            carouselGroups.length
-          }`}
-          statuses={carouselGroups.map((group) => group.latest)}
+          key={`${carouselSlides[0]?.id ?? 'status-slider'}-${
+            carouselSlides.length
+          }-${seenStatusIds.size}`}
+          statuses={carouselSlides}
+          paused={Boolean(quickStatus)}
           onOpen={openQuickStatus}
         />
       )}

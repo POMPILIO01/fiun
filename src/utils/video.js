@@ -10,6 +10,8 @@
 export const STATUS_VIDEO_MAX_SECONDS = 60
 export const STATUS_VIDEO_MAX_BYTES = 15 * 1024 * 1024
 export const STATUS_VIDEO_SOURCE_MAX_BYTES = 250 * 1024 * 1024
+/** Tamaño máximo para subir el original si no se puede recodificar. */
+export const STATUS_VIDEO_DIRECT_MAX_BYTES = 50 * 1024 * 1024
 
 const AUDIO_BITS_PER_SECOND = 96_000
 const FRAME_RATE = 30
@@ -56,54 +58,90 @@ export function readVideoInfo(url) {
   return new Promise((resolve) => {
     const video = document.createElement('video')
     let settled = false
+    let timer = 0
+
+    function cleanup() {
+      window.clearTimeout(timer)
+      video.onloadedmetadata = null
+      video.ondurationchange = null
+      video.onloadeddata = null
+      video.ontimeupdate = null
+      video.onerror = null
+      video.removeAttribute('src')
+      try {
+        video.load()
+      } catch {
+        // Liberación best-effort.
+      }
+      video.remove()
+    }
 
     function finish(info) {
       if (settled) return
       settled = true
+      cleanup()
       resolve(info)
+    }
+
+    function readKnownDuration() {
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        finish({
+          duration: video.duration,
+          width: video.videoWidth || 0,
+          height: video.videoHeight || 0,
+        })
+        return true
+      }
+
+      return false
     }
 
     video.preload = 'metadata'
     video.muted = true
     video.playsInline = true
+    // Algunos WebView de Android solo calculan la duración si el vídeo está
+    // en el documento. Lo mantenemos oculto y fuera del flujo.
+    video.setAttribute('aria-hidden', 'true')
+    video.style.position = 'fixed'
+    video.style.left = '-9999px'
+    video.style.top = '0'
+    video.style.width = '1px'
+    video.style.height = '1px'
+    video.style.opacity = '0'
+    video.style.pointerEvents = 'none'
 
     video.onloadedmetadata = () => {
-      if (Number.isFinite(video.duration) && video.duration > 0) {
-        finish({
-          duration: video.duration,
-          width: video.videoWidth || 0,
-          height: video.videoHeight || 0,
-        })
-        return
-      }
+      if (readKnownDuration()) return
 
+      // Duración infinita o desconocida: forzamos un salto al final para que
+      // el navegador termine de calcularla.
       try {
-        video.currentTime = Number.MAX_SAFE_INTEGER
+        if (video.seekable?.length) {
+          video.currentTime = video.seekable.end(video.seekable.length - 1)
+        } else {
+          video.currentTime = 1e7
+        }
       } catch {
-        finish({ duration: 0, width: 0, height: 0 })
+        // Si no se puede buscar, esperamos al tiempo límite.
       }
     }
 
-    video.ondurationchange = () => {
-      if (Number.isFinite(video.duration) && video.duration > 0) {
-        finish({
-          duration: video.duration,
-          width: video.videoWidth || 0,
-          height: video.videoHeight || 0,
-        })
-      }
-    }
-    video.ontimeupdate = () => {
-      if (Number.isFinite(video.duration) && video.duration > 0) {
-        finish({
-          duration: video.duration,
-          width: video.videoWidth || 0,
-          height: video.videoHeight || 0,
-        })
-      }
-    }
-    video.onerror = () => finish({ duration: 0, width: 0, height: 0 })
+    video.ondurationchange = readKnownDuration
+    video.onloadeddata = readKnownDuration
+    video.ontimeupdate = readKnownDuration
+    video.onerror = () =>
+      finish({ duration: 0, width: 0, height: 0 })
+
+    // Nunca bloqueamos la publicación para siempre: si el WebView no expone
+    // metadatos, devolvemos duración 0 y el compositor sube el original.
+    timer = window.setTimeout(
+      () => finish({ duration: 0, width: 0, height: 0 }),
+      7000,
+    )
+
+    document.body.appendChild(video)
     video.src = url
+    video.load()
   })
 }
 
@@ -223,39 +261,47 @@ async function recordClip({
 
   try {
     const AudioCtor = window.AudioContext || window.webkitAudioContext
+    if (!AudioCtor) {
+      throw new Error('Este dispositivo no puede conservar el audio del vídeo.')
+    }
 
-    if (AudioCtor) {
-      const audioContext = new AudioCtor()
-      if (audioContext.state === 'suspended') {
-        await audioContext.resume().catch(() => {})
+    const audioContext = new AudioCtor()
+    if (audioContext.state === 'suspended') {
+      await audioContext.resume().catch(() => {})
+    }
+
+    const sourceNode = audioContext.createMediaElementSource(video)
+    const destination = audioContext.createMediaStreamDestination()
+    sourceNode.connect(destination)
+    audioTrack = destination.stream.getAudioTracks()[0] ?? null
+
+    if (!audioTrack) {
+      throw new Error('El vídeo no tiene una pista de audio que se pueda conservar.')
+    }
+
+    stream.addTrack(audioTrack)
+
+    // El audio se captura pero no se reproduce por el altavoz.
+    closeAudio = () => {
+      try {
+        sourceNode.disconnect()
+      } catch {
+        // Ya estaba desconectado.
       }
-
-      const sourceNode = audioContext.createMediaElementSource(video)
-      const destination = audioContext.createMediaStreamDestination()
-      sourceNode.connect(destination)
-      audioTrack = destination.stream.getAudioTracks()[0] ?? null
-
-      if (audioTrack) stream.addTrack(audioTrack)
-
-      // El audio se captura pero no se reproduce por el altavoz.
-      closeAudio = () => {
-        try {
-          sourceNode.disconnect()
-        } catch {
-          // Ya estaba desconectado.
-        }
-        try {
-          destination.disconnect()
-        } catch {
-          // Ya estaba desconectado.
-        }
-        audioContext.close().catch(() => {})
+      try {
+        destination.disconnect()
+      } catch {
+        // Ya estaba desconectado.
       }
-    } else {
-      video.muted = true
+      audioContext.close().catch(() => {})
     }
   } catch {
-    video.muted = true
+    stream.getTracks().forEach((track) => track.stop())
+    closeAudio?.()
+    URL.revokeObjectURL(url)
+    throw new Error(
+      'No se pudo conservar el audio al comprimir el vídeo. Se intentará subir el original.',
+    )
   }
 
   const recorderOptions = {
@@ -298,18 +344,14 @@ async function recordClip({
   try {
     await video.play()
   } catch {
-    // Si el navegador exige silencio para arrancar, seguimos sin audio.
-    video.muted = true
-    try {
-      await video.play()
-    } catch {
-      recorder.stop()
-      await stopped.catch(() => {})
-      stream.getTracks().forEach((track) => track.stop())
-      closeAudio?.()
-      URL.revokeObjectURL(url)
-      throw new Error('No se pudo reproducir el vídeo para recortarlo.')
-    }
+    recorder.stop()
+    await stopped.catch(() => {})
+    stream.getTracks().forEach((track) => track.stop())
+    closeAudio?.()
+    URL.revokeObjectURL(url)
+    throw new Error(
+      'No se pudo reproducir el vídeo con audio para recortarlo. Se intentará subir el original.',
+    )
   }
 
   await new Promise((resolve) => {
@@ -399,7 +441,21 @@ export async function prepareStatusVideo(
   URL.revokeObjectURL(url)
 
   if (!info.duration || info.duration <= 0) {
-    throw new Error('No se pudo leer la duración de ese vídeo.')
+    // Sin metadatos de duración no podemos recortar, pero subir el original
+    // conserva siempre su audio y evita bloquear la publicación.
+    if (file.size <= STATUS_VIDEO_DIRECT_MAX_BYTES) {
+      return {
+        file,
+        durationMs: null,
+        bytes: file.size,
+        processed: false,
+        audioPreserved: true,
+      }
+    }
+
+    throw new Error(
+      'No se pudo leer la duración y el vídeo supera el tamaño máximo para subirlo sin comprimir.',
+    )
   }
 
   const clipSeconds = Math.min(maxSeconds, Math.max(0.5, info.duration - startSeconds))
