@@ -120,12 +120,10 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            Las respuestas citadas y los reenvíos ya muestran claramente el
-            contenido: las fotos aparecen con su miniatura real (no solo la
-            palabra «Foto»), las notas de voz con su duración y las ubicaciones
-            con su icono. La vista previa se ve al reenviar, en la barra de
-            respuesta del compositor y dentro de la cita de la burbuja, tanto
-            para quien envía como para quien recibe.
+            - Menú de tres puntos en la cabecera del chat con opciones funcionales: Ver perfil, Buscar en el chat, Fotos, videos y archivos, Silenciar notificaciones, Vetar / Bloquear y Vaciar conversación.
+            - Nueva opción «Personalizar» dentro de ese menú: elige entre 10 colores de fondo para el chat.
+            - Cada fondo incluye el logo y el nombre Fiun con estilo acuático, fusionado con el color actual de la aplicación.
+            - El fondo elegido se aplica al instante, se guarda por conversación y se puede quitar cuando quieras.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

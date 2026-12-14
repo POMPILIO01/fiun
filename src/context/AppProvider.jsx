@@ -37,6 +37,12 @@ import {
   readChatDecorations,
   writeChatDecorations,
 } from '../config/chatDecorations'
+import {
+  readClearedChats,
+  readMutedConversationIds,
+  writeClearedChats,
+  writeMutedConversationIds,
+} from '../config/chatPreferences'
 import { supabase } from '../config/supabase'
 import { INITIAL_CONVERSATIONS } from '../data/conversations'
 import {
@@ -522,6 +528,12 @@ export function AppProvider({ children, authUser = null }) {
   const [chatDecorations, setChatDecorations] = useState(() =>
     readChatDecorations(currentUser.id),
   )
+  const [mutedConversationIds, setMutedConversationIds] = useState(() =>
+    readMutedConversationIds(currentUser.id),
+  )
+  const [clearedChats, setClearedChats] = useState(() =>
+    readClearedChats(currentUser.id),
+  )
 
   const blockedUserIds = useMemo(
     () => new Set(blockedUsers.map((contact) => contact.id)),
@@ -571,6 +583,7 @@ export function AppProvider({ children, authUser = null }) {
   const followSignatureRef = useRef('')
   const followSeenRef = useRef(new Set())
   const blockedUserIdsRef = useRef(new Set())
+  const mutedConversationIdsRef = useRef(new Set())
   const chatOriginRef = useRef(null)
   const pendingMessagesRef = useRef(cachedPending)
   const networkFetchedRef = useRef(false)
@@ -591,6 +604,39 @@ export function AppProvider({ children, authUser = null }) {
   useEffect(() => {
     blockedUserIdsRef.current = blockedUserIds
   }, [blockedUserIds])
+
+  useEffect(() => {
+    mutedConversationIdsRef.current = mutedConversationIds
+  }, [mutedConversationIds])
+
+  /**
+   * Los chats «vaciados» conservan la conversación, pero ocultan los mensajes
+   * anteriores al momento en que se vaciaron. Así la lista y el hilo dejan de
+   * mostrar el historial y los mensajes nuevos siguen llegando con normalidad.
+   */
+  const visibleConversations = useMemo(() => {
+    if (Object.keys(clearedChats).length === 0) return conversations
+
+    return conversations.map((conversation) => {
+      const clearedAt = clearedChats[conversation.id]
+      if (!clearedAt) return conversation
+
+      const cutoff = new Date(clearedAt).getTime()
+      if (!Number.isFinite(cutoff)) return conversation
+
+      const messages = Array.isArray(conversation.messages)
+        ? conversation.messages.filter(
+            (message) => messageTimestamp(message) > cutoff,
+          )
+        : []
+
+      if (messages.length === conversation.messages?.length) {
+        return conversation
+      }
+
+      return { ...conversation, messages }
+    })
+  }, [clearedChats, conversations])
 
   useLayoutEffect(() => {
     const theme = getThemeById(themeId)
@@ -1109,11 +1155,16 @@ export function AppProvider({ children, authUser = null }) {
     if (nudgeSeenRef.current.has(message.id)) return
 
     const senderId = message.senderId ?? message.sender_id
+    const conversationId =
+      message.conversationId ?? message.conversation_id ?? null
 
     // Un zumbido enviado desde esta misma cuenta nunca debe sonar en el
     // teléfono que lo envía, y uno de alguien bloqueado no se avisa.
     if (senderId && senderId === remoteUserId) return
     if (senderId && blockedUserIdsRef.current.has(senderId)) return
+    if (conversationId && mutedConversationIdsRef.current.has(conversationId)) {
+      return
+    }
 
     nudgeSeenRef.current.add(message.id)
 
@@ -1185,6 +1236,11 @@ export function AppProvider({ children, authUser = null }) {
 
     // Los mensajes de contactos bloqueados no generan aviso ni sonido.
     if (senderId && blockedUserIdsRef.current.has(senderId)) return
+
+    // Los chats silenciados no suenan ni muestran avisos.
+    if (conversationId && mutedConversationIdsRef.current.has(conversationId)) {
+      return
+    }
 
     const sender = storesRef.current.find((item) => item.id === senderId)
     const senderName = sender?.name?.trim() || 'Alguien'
@@ -3848,6 +3904,70 @@ export function AppProvider({ children, authUser = null }) {
     [currentUser.id],
   )
 
+  /** Silencia o reactiva los avisos de una conversación concreta. */
+  const toggleConversationMute = useCallback(
+    (conversationId) => {
+      if (!conversationId) return false
+
+      const conversation = conversationsRef.current.find(
+        (item) => item.id === conversationId,
+      )
+      const contact = storesRef.current.find(
+        (item) => item.id === conversation?.storeId,
+      )
+      const name = contact?.name ?? 'este chat'
+      const willMute = !mutedConversationIds.has(conversationId)
+
+      setMutedConversationIds((previous) => {
+        const next = new Set(previous)
+        if (willMute) next.add(conversationId)
+        else next.delete(conversationId)
+
+        mutedConversationIdsRef.current = next
+        writeMutedConversationIds(currentUser.id, next)
+        return next
+      })
+
+      showToast(
+        willMute
+          ? `Notificaciones de ${name} silenciadas`
+          : `Notificaciones de ${name} activadas`,
+      )
+      return willMute
+    },
+    [currentUser.id, mutedConversationIds, showToast],
+  )
+
+  /**
+   * Vacía el historial visible de un chat sin eliminarlo. Los mensajes
+   * anteriores quedan ocultos en este dispositivo; los nuevos se muestran.
+   */
+  const clearConversationMessages = useCallback(
+    (conversationId) => {
+      if (!conversationId) return false
+
+      const conversation = conversationsRef.current.find(
+        (item) => item.id === conversationId,
+      )
+
+      if (!conversation?.messages?.length) {
+        showToast('Esta conversación ya está vacía.')
+        return false
+      }
+
+      const clearedAt = new Date().toISOString()
+      setClearedChats((previous) => {
+        const next = { ...previous, [conversationId]: clearedAt }
+        writeClearedChats(currentUser.id, next)
+        return next
+      })
+
+      showToast('Conversación vaciada')
+      return true
+    },
+    [currentUser.id, showToast],
+  )
+
   const toggleFollow = useCallback(
     (storeId) => {
       const wasFollowing = followedStoreIds.has(storeId)
@@ -4067,12 +4187,13 @@ export function AppProvider({ children, authUser = null }) {
     blockContact,
     chatDecorations,
     clearChatDecoration,
+    clearConversationMessages,
     closePanel,
     closeQuickStatus,
     closeSearch,
     closeStoreProfile,
     connectionFor,
-    conversations,
+    conversations: visibleConversations,
     createContactChat,
     currentUser,
     darkMode,
@@ -4099,6 +4220,7 @@ export function AppProvider({ children, authUser = null }) {
     isBlocked,
     markChatRead,
     markStatusViewed,
+    mutedConversationIds,
     nudgeNotice,
     nudgesEnabled,
     openChatForStore,
@@ -4140,6 +4262,7 @@ export function AppProvider({ children, authUser = null }) {
     toast,
     toggleActiveUsers,
     toggleCarouselRestriction,
+    toggleConversationMute,
     toggleDarkMode,
     toggleFollow,
     toggleNudges,

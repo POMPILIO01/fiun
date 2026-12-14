@@ -2,29 +2,42 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
+  Ban,
+  Bell,
+  BellOff,
   BellRing,
+  EllipsisVertical,
+  FileAudio,
   Forward,
+  Images,
   Loader2,
   MapPin,
   Mic,
+  Palette,
   Paperclip,
   Reply,
+  Search,
   Send,
   ShieldAlert,
   Smile,
   Square,
+  Trash2,
+  UserRound,
   X,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import useVoiceRecorder from '../hooks/useVoiceRecorder'
+import { getChatBackground } from '../config/chatBackgrounds'
 import { formatAudioTime } from '../utils/audio'
 import {
   PRESENCE_LABELS,
   groupMessagesByDay,
   resolvePresence,
 } from '../utils/chat'
-import { formatTime } from '../utils/format'
+import { formatTime, normalizeText } from '../utils/format'
 import AudioMessagePlayer from './AudioMessagePlayer'
+import ChatBackgroundArt from './ChatBackgroundArt'
+import ChatBackgroundSheet from './ChatBackgroundSheet'
 import ContactAvatar from './ContactAvatar'
 import ForwardSheet from './ForwardSheet'
 import ImageLightbox from './ImageLightbox'
@@ -37,6 +50,20 @@ function vetoedBody(message) {
   if (message.kind === 'image') return 'Foto'
   if (message.kind === 'nudge') return 'Zumbido'
   return message.text
+}
+
+/** Texto legible de un mensaje para la búsqueda y los resultados. */
+function searchMessageText(message) {
+  if (message.kind === 'audio') return 'Nota de voz'
+  if (message.kind === 'image') return 'Foto'
+  if (message.kind === 'nudge') return 'Zumbido'
+  return String(message.text ?? '')
+}
+
+function searchableMessageText(message, ...extra) {
+  return normalizeText(
+    [searchMessageText(message), message.kind ?? '', ...extra].join(' '),
+  )
 }
 
 const SWIPE_HINT_STORAGE_KEY = 'fiun.chatSwipeHintDismissed.v1'
@@ -88,10 +115,15 @@ export default function ChatThread({ conversation, store, onBack }) {
   const {
     acceptFollowFromStore,
     acceptFollowRequest,
+    blockContact,
+    chatDecorations,
+    clearConversationMessages,
     currentUser,
     followStates,
     forwardMessage,
     markChatRead,
+    mutedConversationIds,
+    openStoreProfile,
     reactToMessage,
     rejectFollowRequest,
     sendAudioMessage,
@@ -99,6 +131,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     sendMessage,
     sendNudge,
     showToast,
+    toggleConversationMute,
   } = useApp()
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState(null)
@@ -112,14 +145,27 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [forwardTarget, setForwardTarget] = useState(null)
   const [highlightedMessageId, setHighlightedMessageId] = useState(null)
   const [showSwipeHint, setShowSwipeHint] = useState(readSwipeHintVisible)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [mediaOpen, setMediaOpen] = useState(false)
+  const [customizeOpen, setCustomizeOpen] = useState(false)
+  const [confirmAction, setConfirmAction] = useState(null)
   const bodyRef = useRef(null)
   const inputRef = useRef(null)
   const imageInputRef = useRef(null)
   const emojiPanelRef = useRef(null)
   const emojiButtonRef = useRef(null)
   const emojiFieldButtonRef = useRef(null)
+  const menuRef = useRef(null)
+  const menuButtonRef = useRef(null)
+  const searchInputRef = useRef(null)
   const highlightTimerRef = useRef(0)
   const hasDraft = Boolean(draft.trim())
+  const isMuted = mutedConversationIds.has(conversation.id)
+  const chatBackground = getChatBackground(
+    chatDecorations[store.id]?.backgroundId,
+  )
 
   const connection = store.connection ?? 'accepted'
   const connected = connection === 'accepted'
@@ -173,6 +219,27 @@ export default function ChatThread({ conversation, store, onBack }) {
       }),
     [currentUser.id, mediaMessages, store.name],
   )
+  const voiceMessages = useMemo(
+    () =>
+      visibleMessages.filter(
+        (message) => message.kind === 'audio' && message.attachmentUrl,
+      ),
+    [visibleMessages],
+  )
+  const searchResults = useMemo(() => {
+    const query = normalizeText(searchQuery)
+    if (!query) return []
+
+    return [...visibleMessages]
+      .reverse()
+      .filter((message) =>
+        searchableMessageText(
+          message,
+          message.senderId === currentUser.id ? 'tú' : store.name,
+        ).includes(query),
+      )
+      .slice(0, 80)
+  }, [currentUser.id, searchQuery, store.name, visibleMessages])
   const viewerIndex = mediaItems.findIndex(
     (item) => item.id === viewerMessageId,
   )
@@ -232,6 +299,49 @@ export default function ChatThread({ conversation, store, onBack }) {
       document.removeEventListener('keydown', handleKeyDown)
     }
   }, [emojiOpen])
+
+  useEffect(() => {
+    if (!menuOpen) return undefined
+
+    function handlePointerDown(event) {
+      if (menuRef.current?.contains(event.target)) return
+      if (menuButtonRef.current?.contains(event.target)) return
+      setMenuOpen(false)
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [menuOpen])
+
+  useEffect(() => {
+    if (!searchOpen) return undefined
+
+    const frame = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus()
+    })
+
+    function handleKeyDown(event) {
+      if (event.key !== 'Escape') return
+      setSearchOpen(false)
+      setSearchQuery('')
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      window.cancelAnimationFrame(frame)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [searchOpen])
 
   useEffect(() => {
     function markIfVisible() {
@@ -542,6 +652,63 @@ export default function ChatThread({ conversation, store, onBack }) {
     setVetoedOpen(false)
   }
 
+  function openMenu() {
+    setEmojiOpen(false)
+    setMenuOpen((open) => !open)
+  }
+
+  function handleOpenProfile() {
+    setMenuOpen(false)
+    setSearchOpen(false)
+    openStoreProfile(store.id)
+  }
+
+  function handleOpenSearch() {
+    setMenuOpen(false)
+    setSearchQuery('')
+    setSearchOpen(true)
+  }
+
+  function handleOpenMedia() {
+    setMenuOpen(false)
+    setMediaOpen(true)
+  }
+
+  function handleOpenCustomize() {
+    setMenuOpen(false)
+    setSearchOpen(false)
+    setCustomizeOpen(true)
+  }
+
+  function handleToggleMute() {
+    setMenuOpen(false)
+    toggleConversationMute(conversation.id)
+  }
+
+  function handleSearchResult(message) {
+    setSearchOpen(false)
+    setSearchQuery('')
+    window.requestAnimationFrame(() => jumpToMessage(message.id))
+  }
+
+  function openGalleryItem(messageId) {
+    setMediaOpen(false)
+    setViewerMessageId(messageId)
+  }
+
+  async function handleConfirmBlock() {
+    setConfirmAction(null)
+    // Cerramos el chat antes de bloquear para que el hilo no quede abierto
+    // mientras la conversación desaparece de la lista.
+    onBack?.()
+    await blockContact(store)
+  }
+
+  function handleConfirmClear() {
+    setConfirmAction(null)
+    clearConversationMessages(conversation.id)
+  }
+
   const presence = resolvePresence(store)
   const presenceLabel = PRESENCE_LABELS[presence]
   const personalStatus =
@@ -593,6 +760,33 @@ export default function ChatThread({ conversation, store, onBack }) {
           >
             <ArrowLeft size={20} aria-hidden="true" />
           </button>
+
+          <div className="thread-head__actions">
+            {isMuted && (
+              <span
+                className="thread-head__muted"
+                title="Notificaciones silenciadas"
+                aria-label="Notificaciones silenciadas"
+              >
+                <BellOff size={15} aria-hidden="true" />
+              </span>
+            )}
+            <button
+              ref={menuButtonRef}
+              type="button"
+              className={`icon-btn thread-head__menu ${
+                menuOpen ? 'is-active' : ''
+              }`.trim()}
+              onClick={openMenu}
+              aria-label="Más opciones del chat"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-controls="thread-options-menu"
+              title="Más opciones"
+            >
+              <EllipsisVertical size={20} aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         <div className="thread-head__content">
@@ -641,7 +835,175 @@ export default function ChatThread({ conversation, store, onBack }) {
         </div>
       </header>
 
-      <div className="thread-body-shell">
+      {menuOpen && (
+        <div
+          ref={menuRef}
+          id="thread-options-menu"
+          className="thread-menu"
+          role="menu"
+          aria-label={`Opciones de la conversación con ${store.name}`}
+        >
+          <button
+            type="button"
+            className="thread-menu__item"
+            role="menuitem"
+            onClick={handleOpenProfile}
+          >
+            <UserRound size={18} aria-hidden="true" />
+            <span>Ver perfil</span>
+          </button>
+          <button
+            type="button"
+            className="thread-menu__item"
+            role="menuitem"
+            onClick={handleOpenSearch}
+          >
+            <Search size={18} aria-hidden="true" />
+            <span>Buscar en el chat</span>
+          </button>
+          <button
+            type="button"
+            className="thread-menu__item"
+            role="menuitem"
+            onClick={handleOpenMedia}
+          >
+            <Images size={18} aria-hidden="true" />
+            <span>Fotos, videos y archivos</span>
+          </button>
+          <button
+            type="button"
+            className="thread-menu__item"
+            role="menuitem"
+            onClick={handleOpenCustomize}
+          >
+            <Palette size={18} aria-hidden="true" />
+            <span>Personalizar</span>
+          </button>
+          <button
+            type="button"
+            className="thread-menu__item"
+            role="menuitem"
+            onClick={handleToggleMute}
+          >
+            {isMuted ? (
+              <Bell size={18} aria-hidden="true" />
+            ) : (
+              <BellOff size={18} aria-hidden="true" />
+            )}
+            <span>
+              {isMuted ? 'Activar notificaciones' : 'Silenciar notificaciones'}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="thread-menu__item thread-menu__item--danger"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false)
+              setConfirmAction('block')
+            }}
+          >
+            <Ban size={18} aria-hidden="true" />
+            <span>Vetar / Bloquear</span>
+            <span className="thread-menu__dot" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="thread-menu__item thread-menu__item--danger"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false)
+              setConfirmAction('clear')
+            }}
+          >
+            <Trash2 size={18} aria-hidden="true" />
+            <span>Vaciar conversación</span>
+          </button>
+        </div>
+      )}
+
+      <div
+        className={`thread-body-shell ${
+          chatBackground ? 'has-custom-bg' : ''
+        }`.trim()}
+      >
+        {chatBackground && (
+          <ChatBackgroundArt
+            background={chatBackground}
+            variant="chat"
+            className="thread-wallpaper"
+          />
+        )}
+        {searchOpen && (
+          <div className="thread-search" role="search">
+            <div className="thread-search__bar">
+              <Search size={17} aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Buscar en el chat…"
+                aria-label="Buscar mensajes en esta conversación"
+                autoComplete="off"
+              />
+              {searchQuery.trim() && (
+                <span className="thread-search__count" aria-live="polite">
+                  {searchResults.length}
+                </span>
+              )}
+              <button
+                type="button"
+                className="thread-search__close"
+                onClick={() => {
+                  setSearchOpen(false)
+                  setSearchQuery('')
+                }}
+                aria-label="Cerrar la búsqueda"
+                title="Cerrar búsqueda"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            {searchQuery.trim() && (
+              <div className="thread-search__panel">
+                {searchResults.length === 0 ? (
+                  <p className="thread-search__empty">
+                    No hay mensajes que coincidan con «{searchQuery.trim()}».
+                  </p>
+                ) : (
+                  <ul className="thread-search__results">
+                    {searchResults.map((message) => (
+                      <li key={message.id}>
+                        <button
+                          type="button"
+                          className="thread-search__result"
+                          onClick={() => handleSearchResult(message)}
+                        >
+                          <span className="thread-search__result-top">
+                            <strong>
+                              {message.senderId === currentUser.id
+                                ? 'Tú'
+                                : store.name}
+                            </strong>
+                            <time dateTime={message.sentAt}>
+                              {formatTime(message.sentAt)}
+                            </time>
+                          </span>
+                          <span className="thread-search__result-text">
+                            {searchMessageText(message)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {showSwipeHint && visibleMessages.length > 0 && (
           <div
             className="thread-swipe-hint"
@@ -677,48 +1039,50 @@ export default function ChatThread({ conversation, store, onBack }) {
           </div>
         )}
 
-        <span className="thread-body__watermark" aria-hidden="true">
-          <svg viewBox="0 0 240 240" fill="none">
-            <path
-              d="M10 176c38 0 50-44 94-44s54 34 100 16 36-26 44-26"
-              stroke="currentColor"
-              strokeWidth="11"
-              strokeLinecap="round"
-              opacity="0.55"
-            />
-            <path
-              d="M18 210c40 0 54-38 98-38s56 28 98 12"
-              stroke="currentColor"
-              strokeWidth="8"
-              strokeLinecap="round"
-              opacity="0.4"
-            />
-            <circle
-              cx="158"
-              cy="62"
-              r="21"
-              stroke="currentColor"
-              strokeWidth="8"
-              opacity="0.45"
-            />
-            <circle
-              cx="198"
-              cy="96"
-              r="10"
-              stroke="currentColor"
-              strokeWidth="6"
-              opacity="0.4"
-            />
-            <circle
-              cx="122"
-              cy="40"
-              r="8"
-              stroke="currentColor"
-              strokeWidth="5"
-              opacity="0.32"
-            />
-          </svg>
-        </span>
+        {!chatBackground && (
+          <span className="thread-body__watermark" aria-hidden="true">
+            <svg viewBox="0 0 240 240" fill="none">
+              <path
+                d="M10 176c38 0 50-44 94-44s54 34 100 16 36-26 44-26"
+                stroke="currentColor"
+                strokeWidth="11"
+                strokeLinecap="round"
+                opacity="0.55"
+              />
+              <path
+                d="M18 210c40 0 54-38 98-38s56 28 98 12"
+                stroke="currentColor"
+                strokeWidth="8"
+                strokeLinecap="round"
+                opacity="0.4"
+              />
+              <circle
+                cx="158"
+                cy="62"
+                r="21"
+                stroke="currentColor"
+                strokeWidth="8"
+                opacity="0.45"
+              />
+              <circle
+                cx="198"
+                cy="96"
+                r="10"
+                stroke="currentColor"
+                strokeWidth="6"
+                opacity="0.4"
+              />
+              <circle
+                cx="122"
+                cy="40"
+                r="8"
+                stroke="currentColor"
+                strokeWidth="5"
+                opacity="0.32"
+              />
+            </svg>
+          </span>
+        )}
 
         <div
           ref={bodyRef}
@@ -1207,6 +1571,137 @@ export default function ChatThread({ conversation, store, onBack }) {
                 La solicitud ya no está disponible.
               </p>
             )}
+          </div>
+        </Sheet>
+      )}
+
+      {customizeOpen && (
+        <ChatBackgroundSheet
+          store={store}
+          onClose={() => setCustomizeOpen(false)}
+        />
+      )}
+
+      {mediaOpen && (
+        <Sheet
+          title="Fotos, videos y archivos"
+          subtitle={`Compartido con ${store.name}`}
+          onClose={() => setMediaOpen(false)}
+          className="sheet--chat-media"
+        >
+          <div className="sheet__body chat-media">
+            <section className="chat-media__section">
+              <h3 className="chat-media__title">
+                <Images size={16} aria-hidden="true" />
+                <span>Fotos y videos</span>
+                <span className="chat-media__count">{mediaItems.length}</span>
+              </h3>
+              {mediaItems.length === 0 ? (
+                <p className="chat-media__empty">
+                  Todavía no hay fotos ni videos en este chat.
+                </p>
+              ) : (
+                <div className="chat-media__grid">
+                  {mediaItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="chat-media__tile"
+                      onClick={() => openGalleryItem(item.id)}
+                      aria-label={`Abrir ${item.alt}`}
+                      title={`${item.alt} · ${item.subtitle}`}
+                    >
+                      <img src={item.src} alt={item.alt} loading="lazy" />
+                      <span className="chat-media__stamp">
+                        {item.subtitle}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="chat-media__section">
+              <h3 className="chat-media__title">
+                <FileAudio size={16} aria-hidden="true" />
+                <span>Notas de voz</span>
+                <span className="chat-media__count">
+                  {voiceMessages.length}
+                </span>
+              </h3>
+              {voiceMessages.length === 0 ? (
+                <p className="chat-media__empty">
+                  No hay notas de voz guardadas en este chat.
+                </p>
+              ) : (
+                <ul className="chat-media__voices">
+                  {voiceMessages.map((message) => (
+                    <li key={message.id} className="chat-media__voice">
+                      <div className="chat-media__voice-meta">
+                        <strong>
+                          {message.senderId === currentUser.id
+                            ? 'Tú'
+                            : store.name}
+                        </strong>
+                        <time dateTime={message.sentAt}>
+                          {formatTime(message.sentAt)}
+                        </time>
+                      </div>
+                      <AudioMessagePlayer
+                        src={message.attachmentUrl}
+                        durationMs={message.audioDurationMs}
+                        isOwn={message.senderId === currentUser.id}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        </Sheet>
+      )}
+
+      {confirmAction && (
+        <Sheet
+          title={
+            confirmAction === 'block'
+              ? `Vetar / Bloquear a ${store.name}`
+              : 'Vaciar conversación'
+          }
+          subtitle={
+            confirmAction === 'block'
+              ? 'Dejará de poder contactarte'
+              : `Mensajes con ${store.name}`
+          }
+          onClose={() => setConfirmAction(null)}
+          className="sheet--chat-confirm"
+        >
+          <div className="sheet__body chat-confirm">
+            <p>
+              {confirmAction === 'block'
+                ? `No podrá enviarte mensajes ni solicitudes de seguimiento. Podrás desbloquearlo más tarde desde Vetados.`
+                : 'Se ocultarán todos los mensajes de este chat en este dispositivo. Los mensajes que lleguen después seguirán apareciendo con normalidad.'}
+            </p>
+            <div className="chat-confirm__actions">
+              <button
+                type="button"
+                className="chat-confirm__cancel"
+                onClick={() => setConfirmAction(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="chat-confirm__danger"
+                onClick={
+                  confirmAction === 'block'
+                    ? handleConfirmBlock
+                    : handleConfirmClear
+                }
+              >
+                {confirmAction === 'block' ? 'Vetar / Bloquear' : 'Vaciar'}
+              </button>
+            </div>
           </div>
         </Sheet>
       )}

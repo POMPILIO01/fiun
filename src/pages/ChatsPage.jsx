@@ -96,6 +96,7 @@ export default function ChatsPage() {
     followRequests,
     followStates,
     isBlocked,
+    mutedConversationIds,
     openChatForStore,
     openQuickStatus,
     openSearch,
@@ -445,6 +446,7 @@ export default function ChatsPage() {
                           conversation={conversation}
                           store={store}
                           decoration={chatDecorations[conversation.storeId]}
+                          muted={mutedConversationIds.has(conversation.id)}
                           isActive={conversation.id === activeConversationId}
                           currentUserId={currentUser.id}
                           onSelect={() => selectConversation(conversation.id)}

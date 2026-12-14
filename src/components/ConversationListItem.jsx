@@ -1,3 +1,4 @@
+import { BellOff } from 'lucide-react'
 import ContactAvatar from './ContactAvatar'
 import { getChatColor, getChatSticker } from '../config/chatDecorations'
 import { formatChatListTime } from '../utils/format'
@@ -10,6 +11,7 @@ export default function ConversationListItem({
   isActive,
   currentUserId,
   decoration,
+  muted = false,
   onSelect,
   onLongPress,
 }) {
@@ -85,6 +87,13 @@ export default function ConversationListItem({
         <span className="chat-item__info">
           <span className="chat-item__top">
             <span className="chat-item__name">{store.name}</span>
+            {muted && (
+              <BellOff
+                size={13}
+                className="chat-item__muted"
+                aria-label="Notificaciones silenciadas"
+              />
+            )}
             {lastMessage && (
               <time
                 className="chat-item__time"

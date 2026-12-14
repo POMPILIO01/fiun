@@ -7,6 +7,8 @@
  * visual de quien mira la lista.
  */
 
+import { getChatBackground } from './chatBackgrounds'
+
 export const CHAT_DECOR_STORAGE_PREFIX = 'fiun-chat-decorations'
 
 export const CHAT_COLORS = [
@@ -114,10 +116,13 @@ export function normalizeChatDecoration(raw) {
 
   const colorId = COLOR_IDS.has(raw.colorId) ? raw.colorId : 'original'
   const stickerId = STICKER_IDS.has(raw.stickerId) ? raw.stickerId : null
+  const backgroundId = getChatBackground(raw.backgroundId)
+    ? raw.backgroundId
+    : null
 
-  if (colorId === 'original' && !stickerId) return null
+  if (colorId === 'original' && !stickerId && !backgroundId) return null
 
-  return { colorId, stickerId }
+  return { colorId, stickerId, backgroundId }
 }
 
 export function readChatDecorations(userId) {
