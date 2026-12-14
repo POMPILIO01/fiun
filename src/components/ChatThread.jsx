@@ -255,44 +255,89 @@ export default function ChatThread({ conversation, store, onBack }) {
         </div>
       </header>
 
-      <div
-        ref={bodyRef}
-        className="thread-body"
-        role="log"
-        aria-label={`Conversación con ${store.name}`}
-      >
-        {visibleMessages.length === 0 && vetoed.length === 0 && (
-          <div className="thread-empty">
-            <ContactAvatar contact={store} size="lg" />
-            <h3>Aún no hay mensajes</h3>
-            <p>Envía el primero y empieza a conversar con {store.name}.</p>
-          </div>
-        )}
+      <div className="thread-body-shell">
+        <span className="thread-body__watermark" aria-hidden="true">
+          <svg viewBox="0 0 240 240" fill="none">
+            <path
+              d="M10 176c38 0 50-44 94-44s54 34 100 16 36-26 44-26"
+              stroke="currentColor"
+              strokeWidth="11"
+              strokeLinecap="round"
+              opacity="0.55"
+            />
+            <path
+              d="M18 210c40 0 54-38 98-38s56 28 98 12"
+              stroke="currentColor"
+              strokeWidth="8"
+              strokeLinecap="round"
+              opacity="0.4"
+            />
+            <circle
+              cx="158"
+              cy="62"
+              r="21"
+              stroke="currentColor"
+              strokeWidth="8"
+              opacity="0.45"
+            />
+            <circle
+              cx="198"
+              cy="96"
+              r="10"
+              stroke="currentColor"
+              strokeWidth="6"
+              opacity="0.4"
+            />
+            <circle
+              cx="122"
+              cy="40"
+              r="8"
+              stroke="currentColor"
+              strokeWidth="5"
+              opacity="0.32"
+            />
+          </svg>
+        </span>
 
-        {!connected && vetoed.length > 0 && (
-          <div className="thread-vetoed-hint">
-            <ShieldAlert size={18} aria-hidden="true" />
-            <p>
-              {vetoed.length === 1
-                ? `${store.name} te envió 1 mensaje`
-                : `${store.name} te envió ${vetoed.length} mensajes`}
-              , pero quedan en <strong>Vetado</strong> hasta que aceptes la
-              solicitud.
-            </p>
-            <button type="button" onClick={() => setVetoedOpen(true)}>
-              Ver vetados
-            </button>
-          </div>
-        )}
+        <div
+          ref={bodyRef}
+          className="thread-body"
+          role="log"
+          aria-label={`Conversación con ${store.name}`}
+        >
+          {visibleMessages.length === 0 && vetoed.length === 0 && (
+            <div className="thread-empty">
+              <ContactAvatar contact={store} size="lg" />
+              <h3>Aún no hay mensajes</h3>
+              <p>Envía el primero y empieza a conversar con {store.name}.</p>
+            </div>
+          )}
 
-        {visibleMessages.map((message) => (
-          <MessageBubble
-            key={message.id}
-            message={message}
-            isOwn={message.senderId === currentUser.id}
-            senderName={store.name}
-          />
-        ))}
+          {!connected && vetoed.length > 0 && (
+            <div className="thread-vetoed-hint">
+              <ShieldAlert size={18} aria-hidden="true" />
+              <p>
+                {vetoed.length === 1
+                  ? `${store.name} te envió 1 mensaje`
+                  : `${store.name} te envió ${vetoed.length} mensajes`}
+                , pero quedan en <strong>Vetado</strong> hasta que aceptes la
+                solicitud.
+              </p>
+              <button type="button" onClick={() => setVetoedOpen(true)}>
+                Ver vetados
+              </button>
+            </div>
+          )}
+
+          {visibleMessages.map((message) => (
+            <MessageBubble
+              key={message.id}
+              message={message}
+              isOwn={message.senderId === currentUser.id}
+              senderName={store.name}
+            />
+          ))}
+        </div>
       </div>
 
       {!connected && (

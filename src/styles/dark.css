@@ -369,8 +369,19 @@
 }
 
 
+[data-mode=dark] .thread-body-shell {
+  background:
+    linear-gradient(180deg, hsla(calc(var(--ui-h,210) + 2), 40%, 30%, .22) 0%, hsla(calc(var(--ui-h,210) + 2), 40%, 30%, 0) 34%),
+    linear-gradient(180deg, hsl(calc(var(--ui-h,210) - 4), 18%, 10.4%) 0%, hsl(calc(var(--ui-h,210) - 2.6), 17%, 8.8%) 55%, hsl(calc(var(--ui-h,210) - 1.4), 16%, 7.4%) 100%)
+}
+
 [data-mode=dark] .thread-body {
-  background:radial-gradient(circle at 50% 0%, hsla(calc(var(--ui-h,210) - 2), 30%, 35%, .16), transparent 55%), linear-gradient(180deg, hsl(calc(var(--ui-h,210) - 5.5), 16%, 9.6%) 0%, hsl(calc(var(--ui-h,210) - 2.2), 15%, 7.2%) 100%)
+  background:transparent
+}
+
+[data-mode=dark] .thread-body__watermark {
+  color:hsl(calc(var(--ui-h,210) - 1), 62%, 80%);
+  opacity:.07
 }
 
 

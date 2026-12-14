@@ -954,7 +954,53 @@
   -webkit-line-clamp: 2;
 }
 
+/* Lienzo de lectura: degradado plano con el color del tema y un brillo
+   «Aero» muy sutil arriba, para no cansar la vista al leer. */
+.thread-body-shell {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.72) 0%,
+      rgba(255, 255, 255, 0.2) 12%,
+      rgba(255, 255, 255, 0) 32%
+    ),
+    linear-gradient(
+      180deg,
+      hsl(calc(var(--ui-h, 210) - 5), 100%, 96.4%) 0%,
+      hsl(calc(var(--ui-h, 210) - 3), 88%, 93.8%) 55%,
+      hsl(calc(var(--ui-h, 210) - 1.6), 80%, 91.6%) 100%
+    );
+}
+
+/* Marca de agua de las ondas y burbujas de Fiun, muy tenue y en la esquina. */
+.thread-body__watermark {
+  position: absolute;
+  right: -14px;
+  bottom: -6px;
+  z-index: 0;
+  width: clamp(180px, 42vw, 290px);
+  color: var(--brand-strong);
+  opacity: 0.055;
+  pointer-events: none;
+  user-select: none;
+}
+
+.thread-body__watermark svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
 .thread-body {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -963,9 +1009,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 14px 11px 16px;
-  background:
-    radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.85), transparent 55%),
-    linear-gradient(180deg, hsl(calc(var(--ui-h, 210) - 5.5), 100%, 95.7%) 0%, hsl(calc(var(--ui-h, 210) - 2.2), 100%, 92%) 100%);
+  background: transparent;
 }
 
 .message-row {
