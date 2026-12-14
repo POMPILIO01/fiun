@@ -232,6 +232,11 @@ export default function MessageBubble({
   }
 
   function handleLostPointerCapture(event) {
+    // Al empezar el arrastre el navegador mueve la captura implícita de la
+    // burbuja a la superficie del gesto. Ese `lostpointercapture` atraviesa
+    // la superficie y no debe cancelar el arrastre que acaba de comenzar.
+    if (event.target !== event.currentTarget) return
+
     const gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
 
