@@ -17,6 +17,7 @@ import { PRESENCE_LABELS, resolvePresence } from '../utils/chat'
 import { formatTime } from '../utils/format'
 import AudioMessagePlayer from './AudioMessagePlayer'
 import ContactAvatar from './ContactAvatar'
+import ImageLightbox from './ImageLightbox'
 import MessageBubble from './MessageBubble'
 import Sheet from './Sheet'
 
@@ -40,6 +41,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     showToast,
   } = useApp()
   const [draft, setDraft] = useState('')
+  const [preview, setPreview] = useState(null)
   const [vetoedOpen, setVetoedOpen] = useState(false)
   const bodyRef = useRef(null)
   const hasDraft = Boolean(draft.trim())
@@ -210,11 +212,25 @@ export default function ChatThread({ conversation, store, onBack }) {
         aria-label={`Conversación con ${store.name}, ${presenceLabel}`}
       >
         {banner && (
-          <div
-            className="thread-head__banner"
-            style={{ backgroundImage: `url("${banner}")` }}
-            aria-hidden="true"
-          />
+          <>
+            <div
+              className="thread-head__banner"
+              style={{ backgroundImage: `url("${banner}")` }}
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              className="thread-head__banner-open"
+              onClick={() =>
+                setPreview({
+                  src: banner,
+                  alt: `Banner de ${store.name}`,
+                })
+              }
+              aria-label={`Ampliar el banner de ${store.name}`}
+              title="Ampliar banner"
+            />
+          </>
         )}
         <span className="thread-head__veil" aria-hidden="true" />
 
@@ -231,13 +247,34 @@ export default function ChatThread({ conversation, store, onBack }) {
         </div>
 
         <div className="thread-head__content">
-          <span className="thread-head__avatar-frame" aria-hidden="true">
-            <ContactAvatar
-              contact={store}
-              size="lg"
-              className="thread-head__avatar"
-            />
-            <span className="thread-head__presence" />
+          <span className="thread-head__avatar-frame">
+            {store.photo ? (
+              <button
+                type="button"
+                className="thread-head__avatar-open"
+                onClick={() =>
+                  setPreview({
+                    src: store.photo,
+                    alt: `Foto de perfil de ${store.name}`,
+                  })
+                }
+                aria-label={`Ampliar la foto de perfil de ${store.name}`}
+                title="Ampliar foto de perfil"
+              >
+                <ContactAvatar
+                  contact={store}
+                  size="lg"
+                  className="thread-head__avatar"
+                />
+              </button>
+            ) : (
+              <ContactAvatar
+                contact={store}
+                size="lg"
+                className="thread-head__avatar"
+              />
+            )}
+            <span className="thread-head__presence" aria-hidden="true" />
           </span>
 
           <div className="thread-head__identity">
@@ -620,6 +657,14 @@ export default function ChatThread({ conversation, store, onBack }) {
             )}
           </div>
         </Sheet>
+      )}
+
+      {preview && (
+        <ImageLightbox
+          image={preview.src}
+          alt={preview.alt}
+          onClose={() => setPreview(null)}
+        />
       )}
     </div>
   )
