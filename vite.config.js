@@ -70,4 +70,19 @@ export default defineConfig({
   // Rutas relativas para que los assets funcionen dentro del WebView de Android.
   base: './',
   plugins: [react(), fiunVersionPlugin()],
+  server: {
+    watch: {
+      // Evita que el servidor de desarrollo siga los archivos generados por
+      // las compilaciones de Android y de producción (reportes de Gradle,
+      // mapas de R8, assets copiados, etc.). Vigilarlos provocaba recargas
+      // innecesarias y podía agotar la memoria de Node durante un build.
+      ignored: [
+        '**/android/**',
+        '**/dist/**',
+        '**/.git/**',
+        '**/.playwright-mcp/**',
+        '**/supabase/.temp/**',
+      ],
+    },
+  },
 })
