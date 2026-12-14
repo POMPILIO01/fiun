@@ -789,8 +789,9 @@ export function AppProvider({ children, authUser = null }) {
       return
     }
 
-    // En primer plano: sonido nativo al máximo + vibración (~0,65 s), o el
-    // sintetizador Web Audio en escritorio. La sacudida visual dura lo mismo.
+    // En primer plano: sonido nativo al máximo + vibración, o el
+    // sintetizador Web Audio en escritorio. La sacudida visual acompaña al
+    // aviso con un temblor fluido y amortiguado.
     if (isNativeApp) {
       playNativeNudgeFeedback()
     } else {

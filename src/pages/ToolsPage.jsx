@@ -67,8 +67,8 @@ export default function ToolsPage() {
   }
 
   function handleTestNudge() {
-    // Igual que un zumbido recibido: toda la pantalla tiembla ~0,65 s y suena
-    // el zumbido clásico de Windows Live Messenger, sin abrir avisos.
+    // Igual que un zumbido recibido: toda la pantalla tiembla ~0,9 s con una
+    // sacudida fluida y suena el zumbido clásico de Windows Live Messenger.
     if (isNativeApp) {
       playNativeNudgeFeedback()
     } else {

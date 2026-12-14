@@ -3320,64 +3320,29 @@
 
 /* ---------- Zumbido (nudge) ---------- */
 
-@keyframes fiun-nudge-shake {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) rotate(0deg);
-  }
-
-  7% {
-    transform: translate3d(-26px, 7px, 0) rotate(-2.4deg) scale(1.02);
-  }
-
-  15% {
-    transform: translate3d(25px, -9px, 0) rotate(2.3deg) scale(1.014);
-  }
-
-  24% {
-    transform: translate3d(-23px, 8px, 0) rotate(-2.1deg) scale(1.018);
-  }
-
-  33% {
-    transform: translate3d(22px, -7px, 0) rotate(2deg) scale(1.012);
-  }
-
-  43% {
-    transform: translate3d(-18px, 6px, 0) rotate(-1.6deg) scale(1.008);
-  }
-
-  53% {
-    transform: translate3d(17px, -6px, 0) rotate(1.5deg);
-  }
-
-  65% {
-    transform: translate3d(-13px, 4px, 0) rotate(-1.1deg);
-  }
-
-  77% {
-    transform: translate3d(11px, -4px, 0) rotate(0.95deg);
-  }
-
-  89% {
-    transform: translate3d(-6px, 2px, 0) rotate(-0.45deg);
-  }
-}
-
 @keyframes fiun-nudge-flash {
-  0%,
-  100% {
+  0% {
     opacity: 0;
   }
 
-  12%,
-  38%,
-  64% {
-    opacity: 1;
+  18% {
+    opacity: 0.85;
+  }
+
+  46% {
+    opacity: 0.28;
+  }
+
+  68% {
+    opacity: 0.52;
+  }
+
+  100% {
+    opacity: 0;
   }
 }
 
 html.is-nudged .app-shell {
-  animation: fiun-nudge-shake 0.65s cubic-bezier(0.36, 0.07, 0.19, 0.97) 1;
   will-change: transform;
 }
 
@@ -3392,7 +3357,7 @@ html.is-nudged body::after {
   );
   content: '';
   pointer-events: none;
-  animation: fiun-nudge-flash 0.65s ease-in-out 1;
+  animation: fiun-nudge-flash 0.9s ease-in-out 1;
 }
 
 .nudge-banner {
@@ -3485,7 +3450,6 @@ html.is-nudged body::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html.is-nudged .app-shell,
   html.is-nudged body::after,
   .nudge-banner,
   .nudge-banner__icon {

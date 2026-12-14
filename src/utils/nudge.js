@@ -177,15 +177,129 @@ export function playReceiveBeep() {
   }
 }
 
-/** Hace temblar toda la interfaz durante ~0,65 s, como el zumbido. */
-export function shakeScreen(duration = 650) {
-  const root = document.documentElement
-  if (!root) return
+const SHAKE_DURATION_MS = 900
+let shakeAnimation = null
 
+function getShakeMetrics() {
+  const width = window.innerWidth || 390
+  const maxX = Math.min(36, Math.max(22, width * 0.07))
+
+  return {
+    maxX,
+    maxY: maxX * 0.35,
+    maxRotation: Math.min(1.8, maxX * 0.06),
+  }
+}
+
+/**
+ * Sacudida amortiguada con varias frecuencias: entra fuerte y se va apagando
+ * como un temblor real, sin saltos bruscos entre fotogramas.
+ */
+function shakeTransform(progress, metrics) {
+  const envelope = (1 - progress) ** 1.45
+  const feel = progress * Math.PI * 2
+
+  const x =
+    metrics.maxX *
+    envelope *
+    (Math.sin(feel * 3.15) * 0.78 +
+      Math.sin(feel * 1.35 + 0.85) * 0.22)
+  const y =
+    metrics.maxY *
+    envelope *
+    (Math.sin(feel * 2.4) * 0.84 + Math.cos(feel * 1.7) * 0.16)
+  const rotation =
+    metrics.maxRotation * envelope * Math.sin(feel * 2.75)
+  const scale = 1 + 0.016 * envelope * Math.sin(feel * 1.9)
+
+  return (
+    `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) ` +
+    `rotate(${rotation.toFixed(3)}deg) scale(${scale.toFixed(4)})`
+  )
+}
+
+function buildShakeFrames(total, metrics) {
+  const steps = Math.max(60, Math.round(total / 12))
+  const frames = []
+
+  for (let index = 0; index <= steps; index += 1) {
+    const progress = index / steps
+    frames.push({
+      offset: progress,
+      transform: shakeTransform(progress, metrics),
+    })
+  }
+
+  return frames
+}
+
+/** Hace temblar toda la interfaz con una sacudida fluida de ~0,9 s. */
+export function shakeScreen(duration = SHAKE_DURATION_MS) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return
+  }
+
+  const shell = document.querySelector('.app-shell')
+  const root = document.documentElement
+  if (!shell || !root) return
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+
+  const total = Math.max(600, Number(duration) || SHAKE_DURATION_MS)
+  const metrics = getShakeMetrics()
+
+  if (shakeAnimation) {
+    if (typeof shakeAnimation.cancel === 'function') {
+      shakeAnimation.cancel()
+    } else {
+      window.cancelAnimationFrame(shakeAnimation)
+    }
+    shakeAnimation = null
+  }
+
+  // Reinicia el destello aunque lleguen dos zumbidos seguidos.
   root.classList.remove('is-nudged')
-  // Reinicia la animación aunque lleguen dos zumbidos seguidos.
   void root.offsetWidth
   root.classList.add('is-nudged')
 
-  window.setTimeout(() => root.classList.remove('is-nudged'), duration)
+  const finish = () => {
+    root.classList.remove('is-nudged')
+    shell.style.transform = ''
+    shell.style.willChange = ''
+  }
+
+  if (typeof shell.animate === 'function') {
+    const animation = shell.animate(buildShakeFrames(total, metrics), {
+      duration: total,
+      easing: 'linear',
+      fill: 'none',
+    })
+
+    shakeAnimation = animation
+    animation.onfinish = () => {
+      if (shakeAnimation === animation) shakeAnimation = null
+      finish()
+    }
+    animation.oncancel = () => {
+      if (shakeAnimation === animation) shakeAnimation = null
+    }
+    return
+  }
+
+  // Respaldo para navegadores sin Web Animations API.
+  const start = performance.now()
+
+  const tick = (now) => {
+    const progress = Math.min(1, (now - start) / total)
+
+    if (progress >= 1) {
+      finish()
+      return
+    }
+
+    shell.style.willChange = 'transform'
+    shell.style.transform = shakeTransform(progress, metrics)
+    shakeAnimation = window.requestAnimationFrame(tick)
+  }
+
+  shakeAnimation = window.requestAnimationFrame(tick)
 }
