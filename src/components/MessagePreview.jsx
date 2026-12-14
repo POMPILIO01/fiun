@@ -8,6 +8,9 @@ function quotePreview(quote) {
 
   if (quote.kind === 'audio') return 'Nota de voz'
   if (quote.kind === 'image') return 'Foto'
+  if (quote.kind === 'status_reaction') {
+    return String(quote.body ?? '').trim() || 'Reacción a una publicación'
+  }
   if (locationUrlFromText(quote.body)) return 'Ubicación compartida'
 
   return String(quote.body ?? '').trim() || 'Mensaje'
@@ -68,6 +71,19 @@ export default function MessagePreview({ message, variant = 'inline' }) {
           <BellRing size={15} />
         </span>
         <span className="message-preview__label">Zumbido</span>
+      </>
+    )
+  } else if (kind === 'status_reaction') {
+    content = (
+      <>
+        <span className="message-preview__icon" aria-hidden="true">
+          <span aria-hidden="true">
+            {message.statusMeta?.emoji ?? '😂'}
+          </span>
+        </span>
+        <span className="message-preview__label">
+          {messagePreview(message)}
+        </span>
       </>
     )
   } else if (locationUrlFromText(message.text)) {

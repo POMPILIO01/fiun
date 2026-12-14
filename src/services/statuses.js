@@ -4,6 +4,7 @@ import {
   normalizeStatusBackground,
 } from '../config/statusPalettes'
 import { STATUS_TTL_HOURS } from '../config/statusConfig'
+import { STATUS_REACTION_KEYS } from '../config/statusReactions'
 
 const STATUS_COLUMNS = `
   id,
@@ -228,8 +229,6 @@ export async function registerStatusView(statusId) {
   return Math.max(0, Number(data) || 0)
 }
 
-const STATUS_REACTIONS = new Set(['like', 'love', 'funny', 'wow'])
-
 export const EMPTY_STATUS_REACTIONS = {
   like: 0,
   love: 0,
@@ -254,7 +253,7 @@ export async function fetchStatusReactions(statusId, userId) {
   const counts = { ...EMPTY_STATUS_REACTIONS }
 
   for (const row of data ?? []) {
-    if (!STATUS_REACTIONS.has(row.reaction)) continue
+    if (!STATUS_REACTION_KEYS.has(row.reaction)) continue
 
     counts[row.reaction] += 1
     if (userId && row.reactor_id === userId) counts.mine = row.reaction
@@ -280,7 +279,7 @@ export async function saveStatusReaction(statusId, userId, reaction) {
     return
   }
 
-  if (!STATUS_REACTIONS.has(reaction)) {
+  if (!STATUS_REACTION_KEYS.has(reaction)) {
     throw new Error('Reacción no válida.')
   }
 

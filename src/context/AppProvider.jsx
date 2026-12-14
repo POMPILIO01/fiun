@@ -1413,7 +1413,14 @@ export function AppProvider({ children, authUser = null }) {
     }
 
     const sender = storesRef.current.find((item) => item.id === senderId)
-    const senderName = sender?.name?.trim() || 'Alguien'
+    const statusMeta =
+      isObject && message.statusMeta && typeof message.statusMeta === 'object'
+        ? message.statusMeta
+        : null
+    const senderName =
+      sender?.name?.trim() ||
+      String(statusMeta?.actorName ?? '').trim() ||
+      'Alguien'
     const kind = isObject ? message.kind : 'text'
     const rawBody = isObject ? message.body ?? message.text : ''
     const preview =

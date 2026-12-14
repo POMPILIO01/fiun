@@ -6471,3 +6471,129 @@ button.message-reaction:focus-visible {
     margin: 5px 14px 0;
   }
 }
+
+/* Reacción a una publicación (estado) registrada en el chat. */
+.message-bubble--status-reaction {
+  min-width: min(230px, 62vw);
+  max-width: min(292px, 78vw);
+  padding: 7px 9px 8px;
+  white-space: normal;
+}
+
+.status-reaction {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.status-reaction__quote {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 38px 6px 6px;
+  border-radius: 10px;
+  border-left: 3px solid var(--brand);
+  background: rgba(8, 62, 112, 0.06);
+}
+
+.message-row.is-own .status-reaction__quote {
+  border-left-color: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.status-reaction__thumb {
+  display: block;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 52px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #0b6fd1;
+  box-shadow: 0 2px 6px -4px rgba(0, 0, 0, 0.45);
+}
+
+.status-reaction__thumb-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.status-reaction__thumb-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 4px;
+  overflow: hidden;
+  color: #ffffff;
+  font-size: 7.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.status-reaction__thumb-fallback--video {
+  color: #ffffff;
+}
+
+.status-reaction__quote-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.status-reaction__quote-label {
+  color: var(--brand-strong);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.message-row.is-own .status-reaction__quote-label {
+  color: #ffffff;
+}
+
+.status-reaction__quote-body {
+  display: -webkit-box;
+  overflow: hidden;
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.32;
+  opacity: 0.86;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.status-reaction__badge {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: #ffffff;
+  font-size: 16px;
+  line-height: 1;
+  box-shadow: 0 2px 7px -2px rgba(3, 20, 40, 0.45);
+}
+
+.status-reaction__sentence {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}

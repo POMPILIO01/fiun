@@ -120,9 +120,10 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Nuevo botón **Descargar** en el menú ⋮ del estado para guardar fotos, vídeos o el texto del estado.
-            - El menú ⋮ del estado ahora solo muestra **Descargar**, **Comentarios** y **Compartir**; las reacciones rápidas siguen disponibles en la barra inferior del visor.
-            - Las reacciones y comentarios a tus estados te llegan como notificación y aparecen en tu bandeja de mensajes como **«Fulano reaccionó a tu estado»** o **«Fulano comentó tu estado»**.
+            - Las reacciones a los estados ahora quedan registradas en el chat, igual que en WhatsApp: verás **«Fulano reaccionó a tu publicación con 😂 Me divierte»** (u otra reacción) con la vista previa de la publicación.
+            - Quien reacciona también ve el registro en su conversación como **«Reaccionaste a la publicación de Fulano con ❤️ Me encanta»**.
+            - La reacción llega al contacto como notificación con el nombre de quien reaccionó y el texto de la reacción, y se conserva en el historial del chat.
+            - Cambiar de reacción actualiza el mensaje ya registrado sin llenar la conversación de avisos repetidos.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

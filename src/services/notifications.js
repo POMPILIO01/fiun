@@ -95,19 +95,19 @@ export function activityNotificationBody(notification) {
   const preview = body.length > 160 ? `${body.slice(0, 157)}…` : body
 
   if (notification?.kind === 'status_like') {
-    return 'reaccionó con 👍 a tu estado'
+    return 'reaccionó a tu publicación con 👍 Me gusta'
   }
 
   if (notification?.kind === 'status_love') {
-    return 'reaccionó con ❤️ a tu estado'
+    return 'reaccionó a tu publicación con ❤️ Me encanta'
   }
 
   if (notification?.kind === 'status_funny') {
-    return 'reaccionó con 😂 a tu estado'
+    return 'reaccionó a tu publicación con 😂 Me divierte'
   }
 
   if (notification?.kind === 'status_wow') {
-    return 'reaccionó con 😮 a tu estado'
+    return 'reaccionó a tu publicación con 😮 Me sorprende'
   }
 
   if (notification?.kind === 'status_comment') {

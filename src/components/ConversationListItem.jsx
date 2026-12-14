@@ -3,6 +3,7 @@ import ContactAvatar from './ContactAvatar'
 import { getChatColor, getChatSticker } from '../config/chatDecorations'
 import { formatChatListTime } from '../utils/format'
 import { getLastMessage } from '../utils/chat'
+import { statusReactionSentence } from '../utils/status'
 import { useLongPress } from '../hooks/useLongPress'
 
 export default function ConversationListItem({
@@ -28,14 +29,23 @@ export default function ConversationListItem({
   const isNudge = lastMessage?.kind === 'nudge'
   const isAudio = lastMessage?.kind === 'audio'
   const isImage = lastMessage?.kind === 'image'
+  const isStatusReaction = lastMessage?.kind === 'status_reaction'
+  const statusReactionPreview = isStatusReaction
+    ? statusReactionSentence(lastMessage, {
+        isOwn: isOwnLastMessage,
+        contactName: store.name,
+      })
+    : ''
   const preview = lastMessage
     ? isNudge
       ? isOwnLastMessage
         ? 'Has enviado un zumbido'
         : `${store.name} te ha enviado un zumbido`
-      : `${isOwnLastMessage ? 'Tú: ' : ''}${
-          isAudio ? 'Nota de voz' : isImage ? 'Foto' : lastMessage.text
-        }`
+      : isStatusReaction
+        ? statusReactionPreview
+        : `${isOwnLastMessage ? 'Tú: ' : ''}${
+            isAudio ? 'Nota de voz' : isImage ? 'Foto' : lastMessage.text
+          }`
     : 'Inicia la conversación'
 
   const color = getChatColor(decoration?.colorId)

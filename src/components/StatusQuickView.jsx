@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { getStatusBackground } from '../config/statusPalettes'
+import { STATUS_REACTIONS } from '../config/statusReactions'
 import { useApp } from '../context/AppContext'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import { formatChatListTime } from '../utils/format'
@@ -44,13 +45,6 @@ const VIDEO_MAX_MS = 30000
 // Mantener presionado este tiempo activa la pausa; al soltar se reanuda.
 const HOLD_TO_PAUSE_MS = 240
 const EMPTY_REACTIONS = { like: 0, love: 0, funny: 0, wow: 0, mine: null }
-
-const STATUS_REACTIONS = [
-  { key: 'like', emoji: '👍', label: 'Me gusta' },
-  { key: 'love', emoji: '❤️', label: 'Me encanta' },
-  { key: 'funny', emoji: '😂', label: 'Me divierte' },
-  { key: 'wow', emoji: '😮', label: 'Me sorprende' },
-]
 
 const REPLY_EMOJIS = ['😂', '❤️', '🙌', '🔥', '👏', '😍', '😮', '🥰']
 

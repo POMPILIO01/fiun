@@ -304,7 +304,11 @@ function messagePreview(kind: unknown, body: unknown) {
     .replace(/\s+/g, ' ')
     .trim()
 
-  if (!text) return 'Nuevo mensaje'
+  if (!text) {
+    return kind === 'status_reaction'
+      ? 'Reaccionó a tu publicación'
+      : 'Nuevo mensaje'
+  }
   return text.length > 160 ? `${text.slice(0, 157)}…` : text
 }
 
@@ -314,16 +318,26 @@ function statusActivityPreview(kind: unknown, body: unknown) {
     .trim()
   const preview = text.length > 160 ? `${text.slice(0, 157)}…` : text
 
-  if (kind === 'status_like') return '👍 Reaccionó a tu estado'
-  if (kind === 'status_love') return '❤️ Reaccionó a tu estado'
-  if (kind === 'status_funny') return '😂 Reaccionó a tu estado'
-  if (kind === 'status_wow') return '😮 Reaccionó a tu estado'
-
-  if (kind === 'status_comment') {
-    return preview ? `💬 Comentó tu estado: “${preview}”` : '💬 Comentó tu estado'
+  if (kind === 'status_like') {
+    return 'Reaccionó a tu publicación con 👍 Me gusta'
+  }
+  if (kind === 'status_love') {
+    return 'Reaccionó a tu publicación con ❤️ Me encanta'
+  }
+  if (kind === 'status_funny') {
+    return 'Reaccionó a tu publicación con 😂 Me divierte'
+  }
+  if (kind === 'status_wow') {
+    return 'Reaccionó a tu publicación con 😮 Me sorprende'
   }
 
-  return '💬 Interactuó con tu estado'
+  if (kind === 'status_comment') {
+    return preview
+      ? `💬 Comentó tu publicación: “${preview}”`
+      : '💬 Comentó tu publicación'
+  }
+
+  return '💬 Interactuó con tu publicación'
 }
 
 function buildFcmMessage(
@@ -503,6 +517,12 @@ Deno.serve(async (request) => {
     }
 
     const isNudge = table === 'nudges'
+    const statusMeta =
+      !isActivity &&
+      record.status_meta &&
+      typeof record.status_meta === 'object'
+        ? (record.status_meta as Record<string, unknown>)
+        : null
     const notificationType = isNudge
       ? 'nudge'
       : isActivity
@@ -528,7 +548,9 @@ Deno.serve(async (request) => {
       // las versiones antiguas de Fiun lo traten como un mensaje normal.
       message_id: String(record.id ?? ''),
       nudge_id: isNudge ? String(record.id ?? '') : '',
-      status_id: isActivity ? String(record.status_id ?? '') : '',
+      status_id: isActivity
+        ? String(record.status_id ?? '')
+        : String(statusMeta?.statusId ?? ''),
       activity_id: isActivity ? String(record.id ?? '') : '',
       activity_kind: isActivity ? String(record.kind ?? '') : '',
       follow_request_id: isFollowRequest ? String(record.id ?? '') : '',

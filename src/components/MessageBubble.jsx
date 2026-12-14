@@ -8,10 +8,17 @@ import {
   Forward,
   Image as ImageIcon,
   MapPin,
+  Play,
   Reply,
+  Type,
 } from 'lucide-react'
+import { normalizeStatusBackground } from '../config/statusPalettes'
 import { locationUrlFromText } from '../utils/chat'
 import { formatTime } from '../utils/format'
+import {
+  getStatusReactionMeta,
+  statusReactionSentence,
+} from '../utils/status'
 import AudioMessagePlayer from './AudioMessagePlayer'
 import ImageLightbox from './ImageLightbox'
 import MessagePreview from './MessagePreview'
@@ -110,6 +117,39 @@ export default function MessageBubble({
   const isNudge = message.kind === 'nudge'
   const isAudio = message.kind === 'audio'
   const isImage = message.kind === 'image' && Boolean(message.attachmentUrl)
+  const isStatusReaction = message.kind === 'status_reaction'
+  const statusReactionMeta = isStatusReaction
+    ? getStatusReactionMeta(message)
+    : null
+  const statusReactionText = isStatusReaction
+    ? statusReactionSentence(message, {
+        isOwn,
+        contactName: senderName,
+      })
+    : ''
+  const statusReactionPreview = String(
+    statusReactionMeta?.statusBody ?? '',
+  ).trim()
+  const statusReactionMediaType =
+    statusReactionMeta?.statusMediaType === 'image' &&
+    statusReactionMeta?.statusMediaUrl
+      ? 'image'
+      : statusReactionMeta?.statusMediaType === 'video'
+        ? 'video'
+        : 'text'
+  const statusReactionBackground = normalizeStatusBackground(
+    statusReactionMeta?.statusBgColor ||
+      statusReactionMeta?.statusBackground ||
+      '',
+  )
+  const statusReactionQuoteLabel = isOwn ? 'Publicación' : 'Tu publicación'
+  const statusReactionQuoteBody =
+    statusReactionPreview ||
+    (statusReactionMediaType === 'video'
+      ? 'Video'
+      : statusReactionMediaType === 'image'
+        ? 'Foto'
+        : 'Publicación')
   const reactionGroups = []
   let myReaction = null
   for (const reaction of Array.isArray(message.reactions)
@@ -122,7 +162,9 @@ export default function MessageBubble({
   }
   const isWaiting = message.status === 'pending'
   const locationUrl =
-    isNudge || isAudio || isImage ? null : locationUrlFromText(message.text)
+    isNudge || isAudio || isImage || isStatusReaction
+      ? null
+      : locationUrlFromText(message.text)
   const nudgeText = isOwn
     ? 'Has enviado un zumbido'
     : `${senderName?.trim() || 'Alguien'} te ha enviado un zumbido`
@@ -421,7 +463,7 @@ export default function MessageBubble({
             isNudge ? 'message-bubble--nudge' : ''
           } ${isAudio ? 'message-bubble--audio' : ''} ${
             isImage ? 'message-bubble--image' : ''
-          }`.trim()}
+          } ${isStatusReaction ? 'message-bubble--status-reaction' : ''}`.trim()}
         >
           {message.forwarded && (
             <span className="message-forwarded">
@@ -463,7 +505,52 @@ export default function MessageBubble({
             </div>
           )}
 
-          {isNudge ? (
+          {isStatusReaction ? (
+            <div className="status-reaction">
+              <div className="status-reaction__quote">
+                <span
+                  className="status-reaction__thumb"
+                  style={{ background: statusReactionBackground }}
+                  aria-hidden="true"
+                >
+                  {statusReactionMediaType === 'image' ? (
+                    <img
+                      className="status-reaction__thumb-image"
+                      src={statusReactionMeta.statusMediaUrl}
+                      alt=""
+                      loading="lazy"
+                      draggable={false}
+                    />
+                  ) : statusReactionMediaType === 'video' ? (
+                    <span className="status-reaction__thumb-fallback status-reaction__thumb-fallback--video">
+                      <Play size={17} fill="currentColor" />
+                    </span>
+                  ) : (
+                    <span className="status-reaction__thumb-fallback status-reaction__thumb-fallback--text">
+                      <Type size={16} />
+                    </span>
+                  )}
+                </span>
+
+                <span className="status-reaction__quote-info">
+                  <span className="status-reaction__quote-label">
+                    {statusReactionQuoteLabel}
+                  </span>
+                  <span className="status-reaction__quote-body">
+                    {statusReactionQuoteBody}
+                  </span>
+                </span>
+
+                <span className="status-reaction__badge" aria-hidden="true">
+                  {statusReactionMeta.emoji}
+                </span>
+              </div>
+
+              <p className="status-reaction__sentence">
+                {statusReactionText}
+              </p>
+            </div>
+          ) : isNudge ? (
             <>
               <BellRing size={15} aria-hidden="true" />
               <span>{nudgeText}</span>

@@ -3,7 +3,7 @@ import { isNetworkError } from '../utils/network'
 import { presenceLabel } from './social'
 
 export const MESSAGE_COLUMNS =
-  'id, conversation_id, sender_id, body, kind, attachment_url, attachment_duration_ms, reply_to_id, forwarded, forward_quote, created_at, edited_at, deleted_at, delivered_at, read_at'
+  'id, conversation_id, sender_id, body, kind, attachment_url, attachment_duration_ms, reply_to_id, forwarded, forward_quote, status_meta, created_at, edited_at, deleted_at, delivered_at, read_at'
 
 export const CONVERSATION_COLUMNS = `
   id,
@@ -53,6 +53,10 @@ export function mapMessage(row, reactions = []) {
     forwardQuote:
       row.forward_quote && typeof row.forward_quote === 'object'
         ? row.forward_quote
+        : null,
+    statusMeta:
+      row.status_meta && typeof row.status_meta === 'object'
+        ? row.status_meta
         : null,
     reactions: Array.isArray(reactions) ? reactions : [],
     sentAt: row.created_at,

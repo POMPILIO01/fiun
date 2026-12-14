@@ -2424,3 +2424,23 @@
   border-color: var(--border-strong);
   background: var(--surface-2);
 }
+
+[data-mode=dark] .status-reaction__quote {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+[data-mode=dark] .status-reaction__quote-label {
+  color: var(--brand-strong);
+}
+
+[data-mode=dark] .message-row.is-own .status-reaction__quote {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+[data-mode=dark] .message-row.is-own .status-reaction__quote-label {
+  color: #ffffff;
+}
+
+[data-mode=dark] .status-reaction__badge {
+  background: #ffffff;
+}

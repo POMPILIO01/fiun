@@ -1,7 +1,55 @@
+import { getStatusReactionOption } from '../config/statusReactions'
 import { STATUS_TTL_MS } from '../config/statusConfig'
 
 export function getStatusAuthorId(status) {
   return status?.userId ?? status?.storeId ?? status?.author ?? ''
+}
+
+/**
+ * Datos de una reacción a un estado guardada como mensaje del chat.
+ * Acepta tanto el formato de la interfaz (`statusMeta`) como el de Supabase.
+ */
+export function getStatusReactionMeta(message) {
+  const raw =
+    message?.statusMeta && typeof message.statusMeta === 'object'
+      ? message.statusMeta
+      : message?.status_meta && typeof message.status_meta === 'object'
+        ? message.status_meta
+        : {}
+  const option = getStatusReactionOption(raw.reaction)
+
+  return {
+    ...raw,
+    reaction: option.key,
+    emoji: raw.emoji || option.emoji,
+    label: raw.label || option.label,
+  }
+}
+
+/**
+ * Frase que se muestra en el chat y en la vista previa de la conversación:
+ * «Fulano reaccionó a tu publicación con 😂 Me divierte» para el dueño del
+ * estado y «Reaccionaste a la publicación de Fulano con 😂 Me divierte» para
+ * quien reaccionó.
+ */
+export function statusReactionSentence(
+  message,
+  { isOwn = false, contactName = '' } = {},
+) {
+  const meta = getStatusReactionMeta(message)
+  const emoji = meta.emoji
+  const label = meta.label
+  const fallbackName = String(contactName ?? '').trim()
+  const ownerName = String(meta.ownerName ?? '').trim()
+  const actorName = String(meta.actorName ?? '').trim()
+
+  if (isOwn) {
+    return `Reaccionaste a la publicación de ${
+      fallbackName || ownerName || 'tu contacto'
+    } con ${emoji} ${label}`
+  }
+
+  return `${fallbackName || actorName || 'Alguien'} reaccionó a tu publicación con ${emoji} ${label}`
 }
 
 function statusTime(status) {
