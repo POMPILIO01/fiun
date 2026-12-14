@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import { App as CapacitorApp } from '@capacitor/app'
+import { Capacitor } from '@capacitor/core'
 import { Maximize2, X } from 'lucide-react'
 
 /**
@@ -22,9 +24,24 @@ export default function ImageLightbox({ image, alt = '', onClose }) {
 
     document.addEventListener('keydown', handleKeyDown)
 
+    // En Android, el botón atrás debe cerrar solo la foto y no el chat.
+    let backHandle = null
+    let active = true
+
+    if (Capacitor.isNativePlatform()) {
+      CapacitorApp.addListener('backButton', () => onClose())
+        .then((handle) => {
+          if (active) backHandle = handle
+          else handle.remove()
+        })
+        .catch(() => {})
+    }
+
     return () => {
+      active = false
       document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', handleKeyDown)
+      backHandle?.remove()
     }
   }, [onClose])
 
