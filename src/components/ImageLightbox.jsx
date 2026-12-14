@@ -41,7 +41,7 @@ export default function ImageLightbox({ image, alt = '', onClose }) {
     }
 
     document.addEventListener('keydown', handleKeyDown)
-    document.addEventListener('fiun:back', handleNativeBack)
+    window.addEventListener('fiun:back', handleNativeBack)
 
     // En la web apilamos una entrada propia para que el atrás del navegador
     // también cierre el visor sin abandonar el chat.
@@ -80,7 +80,7 @@ export default function ImageLightbox({ image, alt = '', onClose }) {
       active = false
       document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', handleKeyDown)
-      document.removeEventListener('fiun:back', handleNativeBack)
+      window.removeEventListener('fiun:back', handleNativeBack)
       window.removeEventListener('popstate', handlePopState)
       backHandle?.remove()
 
