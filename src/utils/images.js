@@ -110,17 +110,17 @@ export function shouldCropProfilePhoto(
 }
 
 /**
- * Recorta el área elegida por el usuario y la deja en un cuadrado optimizado.
+ * Recorta el área elegida por el usuario y la dibuja en el tamaño indicado.
  */
-export function cropProfilePhoto(
+export function cropImage(
   image,
   crop,
-  { size = PROFILE_PHOTO_SIZE, quality = 0.88 } = {},
+  { width, height, quality = 0.88 } = {},
 ) {
-  const { canvas, context } = createCanvas(size, size)
+  const { canvas, context } = createCanvas(width, height)
 
   context.fillStyle = '#ffffff'
-  context.fillRect(0, 0, size, size)
+  context.fillRect(0, 0, width, height)
   context.drawImage(
     image,
     crop.x,
@@ -129,11 +129,37 @@ export function cropProfilePhoto(
     crop.height,
     0,
     0,
-    size,
-    size,
+    width,
+    height,
   )
 
   return canvas.toDataURL('image/jpeg', quality)
+}
+
+/**
+ * Recorta el área elegida por el usuario y la deja en un cuadrado optimizado.
+ */
+export function cropProfilePhoto(
+  image,
+  crop,
+  { size = PROFILE_PHOTO_SIZE, quality = 0.88 } = {},
+) {
+  return cropImage(image, crop, { width: size, height: size, quality })
+}
+
+/**
+ * Recorta el área elegida por el usuario para el banner (proporción 3:1).
+ */
+export function cropBannerImage(
+  image,
+  crop,
+  {
+    width = BANNER_IMAGE_WIDTH,
+    height = BANNER_IMAGE_HEIGHT,
+    quality = 0.84,
+  } = {},
+) {
+  return cropImage(image, crop, { width, height, quality })
 }
 
 /**

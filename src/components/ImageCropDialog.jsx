@@ -11,13 +11,19 @@ function clamp(value, min, max) {
 
 export default function ImageCropDialog({
   source,
+  aspect = 1,
+  title = 'Ajusta tu foto',
+  description = 'Arrastra y acerca para elegir el área',
+  hint = 'El recuadro marca el área que se verá en tu foto de perfil.',
+  applyLabel = 'Usar esta foto',
+  busyLabel = 'Aplicando…',
   busy = false,
   onCancel,
   onApply,
 }) {
   const stageRef = useRef(null)
   const dragRef = useRef(null)
-  const [stageSize, setStageSize] = useState(0)
+  const [stage, setStage] = useState({ width: 0, height: 0 })
   const [zoom, setZoom] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
 
@@ -29,7 +35,13 @@ export default function ImageCropDialog({
     if (!node) return undefined
 
     function measure() {
-      setStageSize(node.clientWidth)
+      const next = { width: node.clientWidth, height: node.clientHeight }
+
+      setStage((previous) =>
+        previous.width === next.width && previous.height === next.height
+          ? previous
+          : next,
+      )
     }
 
     measure()
@@ -57,18 +69,22 @@ export default function ImageCropDialog({
     return () => document.removeEventListener('keydown', handleKeyDown, true)
   }, [onCancel])
 
-  const baseScale = stageSize
-    ? Math.max(stageSize / width, stageSize / height)
+  const stageWidth = stage.width
+  const stageHeight = stage.height
+  const ready = stageWidth > 0 && stageHeight > 0
+  const baseScale = ready
+    ? Math.max(stageWidth / width, stageHeight / height)
     : 0
   const scale = baseScale * zoom
   const displayWidth = width * scale
   const displayHeight = height * scale
-  const maxOffsetX = Math.max(0, (displayWidth - stageSize) / 2)
-  const maxOffsetY = Math.max(0, (displayHeight - stageSize) / 2)
+  const maxOffsetX = Math.max(0, (displayWidth - stageWidth) / 2)
+  const maxOffsetY = Math.max(0, (displayHeight - stageHeight) / 2)
   const x = clamp(offset.x, -maxOffsetX, maxOffsetX)
   const y = clamp(offset.y, -maxOffsetY, maxOffsetY)
 
   function handlePointerDown(event) {
+    if (!ready) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
 
     event.currentTarget.setPointerCapture?.(event.pointerId)
@@ -110,8 +126,8 @@ export default function ImageCropDialog({
   function handleZoomChange(event) {
     const nextZoom = Number(event.target.value)
     const nextScale = baseScale * nextZoom
-    const nextMaxX = Math.max(0, (width * nextScale - stageSize) / 2)
-    const nextMaxY = Math.max(0, (height * nextScale - stageSize) / 2)
+    const nextMaxX = Math.max(0, (width * nextScale - stageWidth) / 2)
+    const nextMaxY = Math.max(0, (height * nextScale - stageHeight) / 2)
 
     setZoom(nextZoom)
     setOffset((previous) => ({
@@ -121,19 +137,20 @@ export default function ImageCropDialog({
   }
 
   function handleApply() {
-    if (!stageSize || busy) return
+    if (!ready || busy) return
 
-    const sourceSize = stageSize / scale
+    const sourceWidth = stageWidth / scale
+    const sourceHeight = stageHeight / scale
 
     onApply({
-      x: width / 2 - sourceSize / 2 - x / scale,
-      y: height / 2 - sourceSize / 2 - y / scale,
-      width: sourceSize,
-      height: sourceSize,
+      x: width / 2 - sourceWidth / 2 - x / scale,
+      y: height / 2 - sourceHeight / 2 - y / scale,
+      width: sourceWidth,
+      height: sourceHeight,
     })
   }
 
-  const canApply = stageSize > 0 && !busy
+  const canApply = ready && !busy
 
   return createPortal(
     <div
@@ -154,8 +171,8 @@ export default function ImageCropDialog({
             <Scan size={18} />
           </span>
           <div className="crop-dialog__heading">
-            <h2 id="crop-title">Ajusta tu foto</h2>
-            <p id="crop-description">Arrastra y acerca para elegir el área</p>
+            <h2 id="crop-title">{title}</h2>
+            <p id="crop-description">{description}</p>
           </div>
           <button
             type="button"
@@ -171,13 +188,14 @@ export default function ImageCropDialog({
           <div
             ref={stageRef}
             className="crop-dialog__stage"
+            style={{ aspectRatio: String(aspect) }}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
             onDragStart={(event) => event.preventDefault()}
           >
-            {stageSize > 0 && (
+            {ready && (
               <img
                 className="crop-dialog__image"
                 src={dataUrl}
@@ -209,15 +227,14 @@ export default function ImageCropDialog({
           <ZoomIn size={16} aria-hidden="true" />
         </div>
 
-        <p className="crop-dialog__hint">
-          Esta foto se verá en el recuadro de tu perfil.
-        </p>
+        <p className="crop-dialog__hint">{hint}</p>
 
         <div className="crop-dialog__actions">
           <button
             type="button"
             className="btn btn--ghost btn--sm"
             onClick={onCancel}
+            disabled={busy}
           >
             Cancelar
           </button>
@@ -228,7 +245,7 @@ export default function ImageCropDialog({
             disabled={!canApply}
           >
             <Check size={15} aria-hidden="true" />
-            {busy ? 'Aplicando…' : 'Usar esta foto'}
+            {busy ? busyLabel : applyLabel}
           </button>
         </div>
       </section>

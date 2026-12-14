@@ -130,7 +130,7 @@ El visor de estados incluye un botón **Compartir**. Abre una hoja con accesos d
 
 ## Perfil
 
-La tabla `profiles` guarda `avatar_url` y `banner_url`. En **Configuración → Cuenta** se puede subir o cambiar el banner y la foto; ambos quedan en el borrador y se aplican con **Guardar cambios**. Dentro de un chat, tocar el banner o la foto de perfil abre la imagen ampliada a pantalla completa.
+La tabla `profiles` guarda `avatar_url` y `banner_url`. En **Configuración → Cuenta** se puede subir o cambiar el banner y la foto; al elegir una imagen se abre un recuadro de recorte (cuadrado para la foto y 3:1 para el banner) donde se arrastra y se acerca para elegir el área visible. Ambos quedan en el borrador y se aplican con **Guardar cambios**. Tocar la foto o el banner en **Configuración → Cuenta** abre la imagen ampliada a pantalla completa; dentro de un chat, tocar el banner o la foto de perfil también abre la imagen ampliada.
 
 ## Verificación de correo
 

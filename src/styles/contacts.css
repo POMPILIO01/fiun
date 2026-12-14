@@ -230,10 +230,48 @@
   box-shadow: 0 12px 24px -20px hsla(210, 80%, 25%, 0.6);
 }
 
-.account-banner > img {
+.account-banner__open {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.account-banner__open > img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 180ms ease;
+}
+
+.account-banner__open:hover > img,
+.account-banner__open:focus-visible > img {
+  transform: scale(1.025);
+}
+
+.account-media-hint {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  color: #ffffff;
+  background: rgba(4, 32, 62, 0.72);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  backdrop-filter: blur(3px);
 }
 
 .account-banner__empty {
@@ -304,10 +342,38 @@
   box-shadow: 0 10px 22px -16px hsla(210, 80%, 25%, 0.55);
 }
 
-.account-avatar > img {
+.account-avatar__open {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.account-avatar__open > img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.account-avatar__hint {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: #ffffff;
+  background: rgba(4, 32, 62, 0.72);
+  box-shadow: 0 2px 6px rgba(3, 18, 38, 0.28);
+  pointer-events: none;
+  backdrop-filter: blur(2px);
 }
 
 .account-avatar__upload {
@@ -316,13 +382,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   padding: 5px 4px;
   color: #ffffff;
   background: rgba(4, 32, 62, 0.72);
   font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
+  white-space: nowrap;
   cursor: pointer;
   backdrop-filter: blur(2px);
 }

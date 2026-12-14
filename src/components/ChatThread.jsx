@@ -22,7 +22,6 @@ import {
   Smile,
   Square,
   Trash2,
-  UserRound,
   X,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
@@ -123,7 +122,6 @@ export default function ChatThread({ conversation, store, onBack }) {
     forwardMessage,
     markChatRead,
     mutedConversationIds,
-    openStoreProfile,
     reactToMessage,
     rejectFollowRequest,
     sendAudioMessage,
@@ -657,12 +655,6 @@ export default function ChatThread({ conversation, store, onBack }) {
     setMenuOpen((open) => !open)
   }
 
-  function handleOpenProfile() {
-    setMenuOpen(false)
-    setSearchOpen(false)
-    openStoreProfile(store.id)
-  }
-
   function handleOpenSearch() {
     setMenuOpen(false)
     setSearchQuery('')
@@ -843,15 +835,6 @@ export default function ChatThread({ conversation, store, onBack }) {
           role="menu"
           aria-label={`Opciones de la conversación con ${store.name}`}
         >
-          <button
-            type="button"
-            className="thread-menu__item"
-            role="menuitem"
-            onClick={handleOpenProfile}
-          >
-            <UserRound size={18} aria-hidden="true" />
-            <span>Ver perfil</span>
-          </button>
           <button
             type="button"
             className="thread-menu__item"

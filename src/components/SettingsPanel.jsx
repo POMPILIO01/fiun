@@ -11,6 +11,7 @@ import {
   LoaderCircle,
   LockKeyhole,
   Mail,
+  Maximize2,
   RefreshCw,
   ShieldCheck,
   Trash2,
@@ -57,13 +58,17 @@ import {
   uploadProfileImage,
 } from '../services/social'
 import {
+  BANNER_IMAGE_HEIGHT,
+  BANNER_IMAGE_WIDTH,
   createBannerImage,
+  cropBannerImage,
   cropProfilePhoto,
   PROFILE_PHOTO_SIZE,
   readImageFile,
   shouldCropProfilePhoto,
 } from '../utils/images'
 import ImageCropDialog from './ImageCropDialog'
+import ImageLightbox from './ImageLightbox'
 import ProfileCover from './ProfileCover'
 import Sheet from './Sheet'
 
@@ -109,6 +114,8 @@ export default function SettingsPanel({ onClose }) {
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [bannerBusy, setBannerBusy] = useState(false)
   const [cropSource, setCropSource] = useState(null)
+  const [accountCrop, setAccountCrop] = useState(null)
+  const [accountPreview, setAccountPreview] = useState(null)
   const [cropBusy, setCropBusy] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteStep, setDeleteStep] = useState('confirm')
@@ -207,30 +214,12 @@ export default function SettingsPanel({ onClose }) {
 
     if (!file || !user?.id || avatarBusy) return
 
-    setAvatarBusy(true)
-
     try {
       const source = await readImageFile(file)
-      const side = Math.min(source.width, source.height)
-      const dataUrl = cropProfilePhoto(
-        source.image,
-        {
-          x: (source.width - side) / 2,
-          y: (source.height - side) / 2,
-          width: side,
-          height: side,
-        },
-        { size: PROFILE_PHOTO_SIZE },
-      )
 
-      const url = await uploadAvatar(user.id, dataUrl)
-
-      setAccountDraft((previous) => ({ ...previous, avatar_url: url }))
-      showToast('Foto lista. Pulsa Guardar cambios para aplicarla.')
+      setAccountCrop({ target: 'avatar', source })
     } catch (error) {
-      showToast(error?.message || 'No se pudo subir la foto de perfil.')
-    } finally {
-      setAvatarBusy(false)
+      showToast(error?.message || 'No se pudo cargar la imagen.')
     }
   }
 
@@ -240,18 +229,59 @@ export default function SettingsPanel({ onClose }) {
 
     if (!file || !user?.id || bannerBusy) return
 
-    setBannerBusy(true)
-
     try {
       const source = await readImageFile(file)
-      const dataUrl = createBannerImage(source.image)
-      const url = await uploadProfileImage(user.id, dataUrl, 'banner')
 
-      setAccountDraft((previous) => ({ ...previous, banner_url: url }))
-      showToast('Banner listo. Pulsa Guardar cambios para aplicarlo.')
+      setAccountCrop({ target: 'banner', source })
     } catch (error) {
-      showToast(error?.message || 'No se pudo subir el banner.')
+      showToast(error?.message || 'No se pudo cargar la imagen.')
+    }
+  }
+
+  function handleAccountCropCancel() {
+    if (cropBusy) return
+
+    setAccountCrop(null)
+  }
+
+  async function handleAccountCropApply(crop) {
+    if (!accountCrop || !user?.id || cropBusy) return
+
+    const { target, source } = accountCrop
+
+    setCropBusy(true)
+
+    if (target === 'avatar') setAvatarBusy(true)
+    else setBannerBusy(true)
+
+    try {
+      if (target === 'avatar') {
+        const dataUrl = cropProfilePhoto(source.image, crop, {
+          size: PROFILE_PHOTO_SIZE,
+        })
+        const url = await uploadAvatar(user.id, dataUrl)
+
+        setAccountDraft((previous) => ({ ...previous, avatar_url: url }))
+        showToast('Foto lista. Pulsa Guardar cambios para aplicarla.')
+      } else {
+        const dataUrl = cropBannerImage(source.image, crop)
+        const url = await uploadProfileImage(user.id, dataUrl, 'banner')
+
+        setAccountDraft((previous) => ({ ...previous, banner_url: url }))
+        showToast('Banner listo. Pulsa Guardar cambios para aplicarlo.')
+      }
+
+      setAccountCrop(null)
+    } catch (error) {
+      showToast(
+        error?.message ||
+          (target === 'avatar'
+            ? 'No se pudo subir la foto de perfil.'
+            : 'No se pudo subir el banner.'),
+      )
     } finally {
+      setCropBusy(false)
+      setAvatarBusy(false)
       setBannerBusy(false)
     }
   }
@@ -800,7 +830,7 @@ export default function SettingsPanel({ onClose }) {
       onClose={handleClose}
       onBack={view === 'menu' ? undefined : handleBack}
       className="sheet--settings"
-      escapeDisabled={Boolean(cropSource)}
+      escapeDisabled={Boolean(cropSource || accountCrop || accountPreview)}
     >
       <div className="sheet__body customize">
         {view === 'menu' && (
@@ -877,7 +907,28 @@ export default function SettingsPanel({ onClose }) {
           >
             <div className="account-banner">
               {accountDraft.banner_url ? (
-                <img src={accountDraft.banner_url} alt="Tu banner de perfil" />
+                <button
+                  type="button"
+                  className="account-banner__open"
+                  onClick={() =>
+                    setAccountPreview({
+                      src: accountDraft.banner_url,
+                      alt: 'Tu banner de perfil',
+                      title: 'Tu banner',
+                    })
+                  }
+                  aria-label="Ver banner de perfil ampliado"
+                  title="Toca para ampliar el banner"
+                >
+                  <img
+                    src={accountDraft.banner_url}
+                    alt="Tu banner de perfil"
+                  />
+                  <span className="account-media-hint" aria-hidden="true">
+                    <Maximize2 size={12} />
+                    Ver
+                  </span>
+                </button>
               ) : (
                 <span className="account-banner__empty">
                   Tu banner aparecerá aquí
@@ -914,14 +965,40 @@ export default function SettingsPanel({ onClose }) {
             <div className="account-hero">
               <span className="account-avatar">
                 {accountDraft.avatar_url ? (
-                  <img src={accountDraft.avatar_url} alt="Tu foto de perfil" />
+                  <button
+                    type="button"
+                    className="account-avatar__open"
+                    onClick={() =>
+                      setAccountPreview({
+                        src: accountDraft.avatar_url,
+                        alt: 'Tu foto de perfil',
+                        title: 'Tu foto de perfil',
+                      })
+                    }
+                    aria-label="Ver foto de perfil ampliada"
+                    title="Toca para ampliar la foto"
+                  >
+                    <img
+                      src={accountDraft.avatar_url}
+                      alt="Tu foto de perfil"
+                    />
+                    <span className="account-avatar__hint" aria-hidden="true">
+                      <Maximize2 size={11} />
+                    </span>
+                  </button>
                 ) : (
                   <UserRound size={34} aria-hidden="true" />
                 )}
 
                 <label className="account-avatar__upload">
                   <Camera size={13} aria-hidden="true" />
-                  <span>{avatarBusy ? 'Subiendo…' : 'Cambiar foto'}</span>
+                  <span>
+                    {avatarBusy
+                      ? 'Subiendo…'
+                      : accountDraft.avatar_url
+                        ? 'Cambiar'
+                        : 'Agregar'}
+                  </span>
                   <input
                     type="file"
                     accept="image/*"
@@ -1886,6 +1963,46 @@ export default function SettingsPanel({ onClose }) {
           busy={cropBusy}
           onCancel={handleCropCancel}
           onApply={handleCropApply}
+        />
+      )}
+
+      {accountCrop && (
+        <ImageCropDialog
+          source={accountCrop.source}
+          aspect={
+            accountCrop.target === 'banner'
+              ? BANNER_IMAGE_WIDTH / BANNER_IMAGE_HEIGHT
+              : 1
+          }
+          title={
+            accountCrop.target === 'banner'
+              ? 'Ajusta tu banner'
+              : 'Ajusta tu foto'
+          }
+          description="Arrastra y acerca para elegir el área visible"
+          hint={
+            accountCrop.target === 'banner'
+              ? 'El recuadro marca el área que se verá en tu banner.'
+              : 'El recuadro marca el área que se verá en tu foto de perfil.'
+          }
+          applyLabel={
+            accountCrop.target === 'banner'
+              ? 'Usar este banner'
+              : 'Usar esta foto'
+          }
+          busy={cropBusy}
+          onCancel={handleAccountCropCancel}
+          onApply={handleAccountCropApply}
+        />
+      )}
+
+      {accountPreview && (
+        <ImageLightbox
+          image={accountPreview.src}
+          alt={accountPreview.alt}
+          title={accountPreview.title}
+          subtitle="Configuración · Cuenta"
+          onClose={() => setAccountPreview(null)}
         />
       )}
     </Sheet>
