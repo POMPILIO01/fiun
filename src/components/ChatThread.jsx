@@ -67,16 +67,6 @@ function searchableMessageText(message, ...extra) {
   )
 }
 
-const SWIPE_HINT_STORAGE_KEY = 'fiun.chatSwipeHintDismissed.v1'
-
-function readSwipeHintVisible() {
-  try {
-    return window.localStorage.getItem(SWIPE_HINT_STORAGE_KEY) !== '1'
-  } catch {
-    return true
-  }
-}
-
 const QUICK_EMOJIS = [
   '😀',
   '😄',
@@ -149,7 +139,6 @@ export default function ChatThread({ conversation, store, onBack }) {
   )
   const [forwardTarget, setForwardTarget] = useState(null)
   const [highlightedMessageId, setHighlightedMessageId] = useState(null)
-  const [showSwipeHint, setShowSwipeHint] = useState(readSwipeHintVisible)
   const [menuOpen, setMenuOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -580,16 +569,6 @@ export default function ChatThread({ conversation, store, onBack }) {
           }
         : inheritedQuote,
     })
-  }
-
-  function dismissSwipeHint() {
-    setShowSwipeHint(false)
-
-    try {
-      window.localStorage.setItem(SWIPE_HINT_STORAGE_KEY, '1')
-    } catch {
-      // Si el almacenamiento no está disponible, solo se oculta en esta sesión.
-    }
   }
 
   function openMedia(message) {
@@ -1116,41 +1095,6 @@ export default function ChatThread({ conversation, store, onBack }) {
                 )}
               </div>
             )}
-          </div>
-        )}
-
-        {showSwipeHint && !selectionMode && visibleMessages.length > 0 && (
-          <div
-            className="thread-swipe-hint"
-            role="note"
-            aria-label="Desliza un mensaje a la derecha para responder o a la izquierda para reenviar"
-          >
-            <span className="thread-swipe-hint__lead" aria-hidden="true">
-              Desliza:
-            </span>
-            <span
-              className="thread-swipe-hint__tip thread-swipe-hint__tip--reply"
-              aria-hidden="true"
-            >
-              <span className="thread-swipe-hint__arrow">→</span>
-              Responder
-            </span>
-            <span
-              className="thread-swipe-hint__tip thread-swipe-hint__tip--forward"
-              aria-hidden="true"
-            >
-              <span className="thread-swipe-hint__arrow">←</span>
-              Reenviar
-            </span>
-            <button
-              type="button"
-              className="thread-swipe-hint__close"
-              onClick={dismissSwipeHint}
-              aria-label="Ocultar sugerencia de gestos"
-              title="Ocultar sugerencia"
-            >
-              <X size={13} aria-hidden="true" />
-            </button>
           </div>
         )}
 

@@ -218,42 +218,6 @@
 }
 
 
-[data-mode=dark] .status-activity-inbox {
-  border-bottom-color:var(--border)
-}
-
-
-[data-mode=dark] .status-activity-inbox__head h3 {
-  color:var(--text-soft)
-}
-
-
-[data-mode=dark] .status-activity-inbox__head span {
-  color:var(--brand)
-}
-
-
-[data-mode=dark] .status-activity-item.is-unread {
-  border-color:var(--brand);
-  background:hsl(calc(var(--ui-h,210) - 2.9), 17%, 14.6%)
-}
-
-
-[data-mode=dark] .status-activity-item.is-unread .chat-item__snippet {
-  color:var(--text)
-}
-
-
-[data-mode=dark] .status-activity-item__badge,[data-mode=dark] .status-activity-item__dot {
-  border-color:var(--surface)
-}
-
-
-[data-mode=dark] .status-activity-item__badge {
-  background:linear-gradient(180deg, hsl(calc(var(--ui-h,210) - 2.9), 18%, 20%) 0%, hsl(calc(var(--ui-h,210) - 4.3), 18%, 14%) 100%)
-}
-
-
 [data-mode=dark] .chat-item.has-color {
   border-color:color-mix(in srgb, var(--chat-deco-border) 42%, var(--border));
   background:linear-gradient(180deg, color-mix(in srgb, var(--chat-deco-top) 18%, hsl(calc(var(--ui-h,210) - 2.9), 18%, 15.5%)) 0%, color-mix(in srgb, var(--chat-deco-bottom) 24%, hsl(calc(var(--ui-h,210) - 4.3), 17%, 11%)) 100%);
@@ -596,14 +560,6 @@
 
 [data-mode=dark] .thread-body {
   background:transparent
-}
-
-[data-mode=dark] .thread-swipe-hint {
-  box-shadow:0 3px 10px -6px #000000d9,inset 0 1px 0 #ffffff0a
-}
-
-[data-mode=dark] .thread-swipe-hint__lead {
-  color:var(--text-soft)
 }
 
 [data-mode=dark] .thread-body__watermark {

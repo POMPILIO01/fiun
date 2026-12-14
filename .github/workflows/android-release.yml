@@ -120,10 +120,10 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Las reacciones a los estados quedan únicamente dentro del chat del contacto: ya no se duplica el contacto en «Actividad de estados».
-            - Las reacciones antiguas se migraron al chat y se limpiaron los avisos duplicados de la bandeja.
-            - Nuevo modo **Seleccionar mensajes** en el menú del chat para elegir varios mensajes y eliminarlos.
-            - Nuevo botón **Marcar todo como leído** en la pantalla principal de chats.
+            - La pantalla principal de chats ya no muestra el bloque «Actividad de estados» como si fuera una conversación más.
+            - Las reacciones a los estados aparecen únicamente dentro del chat directo con la persona que reaccionó.
+            - Se eliminó la bandeja de avisos de actividad duplicada y el contador de esa sección.
+            - Los comentarios y las solicitudes de seguimiento mantienen su aviso habitual.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true
