@@ -57,7 +57,6 @@ export async function verifyWithDevice(reason) {
     allowDeviceCredential: true,
     iosFallbackTitle: 'Usar código',
     androidTitle: 'Eliminar cuenta de Fiun',
-    androidSubtitle: reason,
     androidConfirmationRequired: false,
     androidBiometryStrength: AndroidBiometryStrength.weak,
   })

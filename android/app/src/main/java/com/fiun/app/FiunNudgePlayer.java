@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * de ~0,65 s, encendido breve de la pantalla (4 s) y notificación superior.
  * Nunca abre Fiun ni se coloca encima del bloqueo: eso queda para cuando el
  * usuario toca el aviso.
- * Lo usan tanto el plugin (app abierta) como el servicio en segundo plano
+ * Lo usan tanto el plugin (app abierta) como la notificación push nativa
  * (teléfono bloqueado o app cerrada).
  */
 final class FiunNudgePlayer {

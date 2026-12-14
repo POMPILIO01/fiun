@@ -1,4 +1,4 @@
-import { BellRing, Check } from 'lucide-react'
+import { AlertCircle, BellRing, Check, Clock3 } from 'lucide-react'
 import { formatTime } from '../utils/format'
 import AudioMessagePlayer from './AudioMessagePlayer'
 
@@ -6,18 +6,31 @@ const STATUS_META = {
   sent: { className: 'is-sent', label: 'Enviado' },
   delivered: { className: 'is-delivered', label: 'Recibido' },
   read: { className: 'is-read', label: 'Leído' },
+  pending: { className: 'is-pending', label: 'Pendiente' },
+  failed: { className: 'is-failed', label: 'No enviado' },
+}
+
+function StatusIcon({ status }) {
+  if (status === 'pending') return <Clock3 size={12} aria-hidden="true" />
+  if (status === 'failed') return <AlertCircle size={12} aria-hidden="true" />
+  return <Check size={12} strokeWidth={2.6} aria-hidden="true" />
 }
 
 export default function MessageBubble({ message, isOwn, senderName }) {
   const status = STATUS_META[message.status] ?? STATUS_META.sent
   const isNudge = message.kind === 'nudge'
   const isAudio = message.kind === 'audio'
+  const isWaiting = message.status === 'pending'
   const nudgeText = isOwn
     ? 'Has enviado un zumbido'
     : `${senderName?.trim() || 'Alguien'} te ha enviado un zumbido`
 
   return (
-    <div className={`message-row ${isOwn ? 'is-own' : ''}`}>
+    <div
+      className={`message-row ${isOwn ? 'is-own' : ''} ${
+        isWaiting ? 'is-waiting' : ''
+      }`.trim()}
+    >
       <div
         className={`message-bubble ${
           isNudge ? 'message-bubble--nudge' : ''
@@ -42,7 +55,7 @@ export default function MessageBubble({ message, isOwn, senderName }) {
         <time dateTime={message.sentAt}>{formatTime(message.sentAt)}</time>
         {isOwn && (
           <span className={`message-status ${status.className}`}>
-            <Check size={12} strokeWidth={2.6} aria-hidden="true" />
+            <StatusIcon status={message.status} />
             {status.label}
           </span>
         )}

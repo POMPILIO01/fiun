@@ -55,13 +55,10 @@ export function requestBatteryOptimization() {
   return callNative(NativeFiunAlerts, 'requestBatteryOptimization')
 }
 
-export function setPriorityService(enabled) {
-  return callNative(NativeFiunAlerts, 'setPriorityService', { enabled })
-}
-
 /**
- * Configura el servicio nativo que consulta zumbidos y mensajes nuevos con la
- * app cerrada. Se actualiza cada vez que Supabase renueva los tokens de sesión.
+ * Guarda la sesión que usa el plugin nativo para recuperar la cuenta si el
+ * WebView pierde su almacenamiento. Ya no arranca ningún servicio en primer
+ * plano: los avisos con la app cerrada llegan por FCM.
  */
 export function setNudgeWatcher({
   userId,
@@ -82,6 +79,15 @@ export function setNudgeWatcher({
 
 export function clearNudgeWatcher() {
   return callNative(NativeFiunAlerts, 'setNudgeWatcher', { enabled: false })
+}
+
+/**
+ * Devuelve la copia de la sesión que guarda el servicio nativo. Se usa solo
+ * para recuperar la sesión si el WebView perdió su almacenamiento; el servicio
+ * nativo nunca renueva tokens (eso cerraría la sesión del usuario).
+ */
+export function getNudgeWatcherSession() {
+  return callNative(NativeFiunAlerts, 'getNudgeWatcherSession')
 }
 
 /** Recoge el último zumbido que el servicio nativo mostró al abrir la app. */
@@ -109,10 +115,9 @@ export function setNudgeSound(sound) {
 }
 
 /**
- * Activa el modo prioridad de Fiun: pide permiso de notificaciones y de
- * batería, y arranca el servicio que mantiene la app lista para los zumbidos.
- * Fiun nunca se abre sobre el bloqueo ni encima de otras apps, así que no se
- * piden permisos de pantalla completa ni de superposición.
+ * Prepara los permisos nativos de Fiun: notificaciones y batería. No inicia
+ * ningún servicio en primer plano, así que la app nunca deja un aviso fijo en
+ * la barra de estado. Los avisos con Fiun cerrada llegan por FCM.
  * Los permisos de Android se conservan entre actualizaciones mientras la app
  * se instale encima con la misma firma.
  */
@@ -134,12 +139,6 @@ export async function ensureNativePriority() {
       }
 
       window.localStorage.setItem(readyKey, '1')
-    }
-
-    // Tras una actualización el servicio puede haberse detenido: lo volvemos a
-    // arrancar sin pedir nada otra vez. Los permisos ya concedidos siguen ahí.
-    if (window.localStorage.getItem(readyKey) === '1' && status?.notifications) {
-      setPriorityService(true)
     }
 
     return getPriorityStatus()

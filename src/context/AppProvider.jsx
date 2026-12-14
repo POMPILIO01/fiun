@@ -31,6 +31,7 @@ import {
   DEFAULT_STATUS_BG_COLOR,
   normalizeStatusBackground,
 } from '../config/statusPalettes'
+import { STATUS_TTL_MS } from '../config/statusConfig'
 import {
   normalizeChatDecoration,
   readChatDecorations,
@@ -63,6 +64,16 @@ import {
   uploadChatAudio,
 } from '../services/messaging'
 import {
+  beginOfflineSession,
+  buildOfflineSnapshot,
+  readCachedSnapshot,
+  readCachedSnapshotSync,
+  readPendingMessages,
+  readPendingMessagesSync,
+  writeCachedSnapshot,
+  writePendingMessages,
+} from '../services/offlineCache'
+import {
   clearPendingNudge,
   consumePendingNudge,
   ensureNativePriority,
@@ -72,6 +83,12 @@ import {
   setNudgeSound as setNativeNudgeSound,
   setNudgesEnabled as setNativeNudgesEnabled,
 } from '../services/nativeAlerts'
+import {
+  cacheStatusMedia,
+  deleteStatusMedia,
+  prefetchStatusMedia,
+  pruneStatusMedia,
+} from '../services/statusMediaCache'
 import {
   CONNECTION,
   acceptFollowAgain,
@@ -100,6 +117,7 @@ import {
   uploadStatusMedia,
 } from '../services/statuses'
 import { normalizeText } from '../utils/format'
+import { isBrowserOnline, isNetworkError } from '../utils/network'
 import { getNudgeSoundPresetId } from '../utils/nudgeSound'
 import { getStatusAuthorId } from '../utils/status'
 import {
@@ -197,6 +215,57 @@ function createId(prefix) {
   }
 
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+function messageTimestamp(message) {
+  const time = new Date(message?.sentAt ?? 0).getTime()
+  return Number.isFinite(time) ? time : 0
+}
+
+function sortMessages(messages) {
+  return [...messages].sort(
+    (first, second) => messageTimestamp(first) - messageTimestamp(second),
+  )
+}
+
+/**
+ * Vuelve a colocar los mensajes pendientes de la cola en sus conversaciones.
+ * Sirve cuando Supabase reemplaza la lista (al arrancar o al refrescar) y evita
+ * que un mensaje escrito sin conexión desaparezca de la interfaz.
+ */
+function attachPendingToConversations(conversations, pendingMessages) {
+  if (!Array.isArray(conversations)) return []
+
+  const pending = Array.isArray(pendingMessages) ? pendingMessages : []
+  if (pending.length === 0) return conversations
+
+  const byConversation = new Map()
+
+  for (const message of pending) {
+    if (!message?.conversationId) continue
+    const list = byConversation.get(message.conversationId) ?? []
+    list.push(message)
+    byConversation.set(message.conversationId, list)
+  }
+
+  if (byConversation.size === 0) return conversations
+
+  return conversations.map((conversation) => {
+    const list = byConversation.get(conversation.id)
+    if (!list?.length) return conversation
+
+    const knownIds = new Set(
+      conversation.messages.map((message) => message.id),
+    )
+    const missing = list.filter((message) => !knownIds.has(message.id))
+
+    if (missing.length === 0) return conversation
+
+    return {
+      ...conversation,
+      messages: sortMessages([...conversation.messages, ...missing]),
+    }
+  })
 }
 
 /** Traduce errores crudos de Postgres/Supabase a algo entendible. */
@@ -332,23 +401,46 @@ export function AppProvider({ children, authUser = null }) {
   const [darkMode, setDarkMode] = useState(getStoredDarkMode)
   const [signature, setSignature] = useState(getInitialSignature)
   const [activeTab, setActiveTab] = useState('chats')
-  const [stores, setStores] = useState(() =>
-    isRemoteChat ? [] : [...STORES, ...DEV_FOLLOW_CONTACTS],
-  )
-  const [conversations, setConversations] = useState(() =>
-    isRemoteChat
+
+  // Caché offline aislada por usuario. La copia compacta de localStorage se
+  // lee de forma sincrónica para pintar contactos, chats y estados en el primer
+  // render; IndexedDB completa la hidratación justo después.
+  const cacheUserId = remoteUserId ?? currentUser.id
+  const [bootCache] = useState(() => ({
+    snapshot: readCachedSnapshotSync(cacheUserId),
+    pending: readPendingMessagesSync(cacheUserId),
+  }))
+  const cachedSnapshot = bootCache.snapshot
+  const cachedPending = bootCache.pending
+
+  const [stores, setStores] = useState(() => {
+    if (cachedSnapshot) return cachedSnapshot.contacts ?? []
+    return isRemoteChat ? [] : [...STORES, ...DEV_FOLLOW_CONTACTS]
+  })
+  const [conversations, setConversations] = useState(() => {
+    if (cachedSnapshot) {
+      return attachPendingToConversations(
+        cachedSnapshot.conversations ?? [],
+        cachedPending,
+      )
+    }
+
+    return isRemoteChat
       ? []
-      : [...INITIAL_CONVERSATIONS, ...DEV_FOLLOW_CONVERSATIONS],
-  )
+      : [...INITIAL_CONVERSATIONS, ...DEV_FOLLOW_CONVERSATIONS]
+  })
+  const [pendingMessages, setPendingMessages] = useState(cachedPending)
+  const [cacheReady, setCacheReady] = useState(false)
   const [activeConversationId, setActiveConversationId] = useState(null)
   const [selectedStoreId, setSelectedStoreId] = useState(null)
   const [followedStoreIds, setFollowedStoreIds] = useState(
     () => new Set(['store_pizza_mia', 'store_burger_lab']),
   )
   const [reviewsByStore, setReviewsByStore] = useState(INITIAL_REVIEWS)
-  const [statuses, setStatuses] = useState(() =>
-    isRemoteChat ? [] : INITIAL_STATUSES,
-  )
+  const [statuses, setStatuses] = useState(() => {
+    if (cachedSnapshot) return cachedSnapshot.statuses ?? []
+    return isRemoteChat ? [] : INITIAL_STATUSES
+  })
   // En modo de prueba las reacciones, comentarios y vistas viven en memoria
   // para poder probar toda la experiencia sin base de datos.
   const [, setLocalStatusReactions] = useState({})
@@ -366,17 +458,23 @@ export function AppProvider({ children, authUser = null }) {
   const [quickStatusId, setQuickStatusId] = useState(null)
   const [toast, setToast] = useState(null)
   const [nudgeNotice, setNudgeNotice] = useState(null)
-  const [followStates, setFollowStates] = useState(() =>
-    isRemoteChat ? new Map() : new Map(DEV_FOLLOW_STATES),
-  )
-  const [followRequests, setFollowRequests] = useState(() =>
-    isRemoteChat ? [] : DEV_FOLLOW_REQUESTS,
-  )
-  const [followContacts, setFollowContacts] = useState([])
+  const [followStates, setFollowStates] = useState(() => {
+    if (cachedSnapshot) return new Map(cachedSnapshot.follow?.states ?? [])
+    return isRemoteChat ? new Map() : new Map(DEV_FOLLOW_STATES)
+  })
+  const [followRequests, setFollowRequests] = useState(() => {
+    if (cachedSnapshot) return cachedSnapshot.follow?.requests ?? []
+    return isRemoteChat ? [] : DEV_FOLLOW_REQUESTS
+  })
+  const [followContacts, setFollowContacts] = useState(() => {
+    if (cachedSnapshot) return cachedSnapshot.follow?.contacts ?? []
+    return []
+  })
   const [followNotice, setFollowNotice] = useState(null)
-  const [blockedUsers, setBlockedUsers] = useState(() =>
-    isRemoteChat ? [] : getInitialBlockedUsers(localCurrentUser.id),
-  )
+  const [blockedUsers, setBlockedUsers] = useState(() => {
+    if (cachedSnapshot) return cachedSnapshot.follow?.blocked ?? []
+    return isRemoteChat ? [] : getInitialBlockedUsers(localCurrentUser.id)
+  })
   const [chatDecorations, setChatDecorations] = useState(() =>
     readChatDecorations(currentUser.id),
   )
@@ -396,6 +494,16 @@ export function AppProvider({ children, authUser = null }) {
       // El almacenamiento puede no estar disponible.
     }
   }, [seenStatusIds])
+
+  // Precarga los archivos de los estados activos y retira de la caché los que
+  // ya caducaron. Todo ocurre en segundo plano, sin bloquear el primer render.
+  useEffect(() => {
+    prefetchStatusMedia(statuses)
+  }, [statuses])
+
+  useEffect(() => {
+    pruneStatusMedia().catch(() => {})
+  }, [])
 
   const currentNavigationRef = useRef(BASE_NAVIGATION)
   const pendingTabRef = useRef(null)
@@ -420,6 +528,9 @@ export function AppProvider({ children, authUser = null }) {
   const followSeenRef = useRef(new Set())
   const blockedUserIdsRef = useRef(new Set())
   const chatOriginRef = useRef(null)
+  const pendingMessagesRef = useRef(cachedPending)
+  const networkFetchedRef = useRef(false)
+  const flushingPendingRef = useRef(false)
   const [realtimeKey, setRealtimeKey] = useState(0)
 
   useEffect(() => {
@@ -578,6 +689,193 @@ export function AppProvider({ children, authUser = null }) {
     window.clearTimeout(nudgeBannerTimerRef.current)
   }, [])
 
+  /** Reemplaza la cola local de mensajes pendientes y la persiste. */
+  const replacePendingQueue = useCallback(
+    (nextQueue) => {
+      const next = Array.isArray(nextQueue) ? nextQueue : []
+      pendingMessagesRef.current = next
+      setPendingMessages(next)
+
+      if (cacheUserId) writePendingMessages(cacheUserId, next)
+    },
+    [cacheUserId],
+  )
+
+  /** Quita un mensaje de la cola pendiente (por ejemplo, al llegar del servidor). */
+  const forgetPendingMessage = useCallback(
+    (messageId) => {
+      if (!messageId) return
+      const current = pendingMessagesRef.current
+      const next = current.filter((message) => message.id !== messageId)
+
+      if (next.length !== current.length) replacePendingQueue(next)
+    },
+    [replacePendingQueue],
+  )
+
+  /** Cambia la burbuja pendiente por el mensaje real devuelto por Supabase. */
+  const replacePendingWithServerMessage = useCallback(
+    (conversationId, pendingId, message) => {
+      if (!conversationId || !pendingId || !message?.id) return
+
+      setConversations((previous) =>
+        previous.map((conversation) => {
+          if (conversation.id !== conversationId) return conversation
+
+          if (
+            conversation.messages.some(
+              (existingMessage) => existingMessage.id === message.id,
+            )
+          ) {
+            return {
+              ...conversation,
+              messages: conversation.messages.filter(
+                (existingMessage) => existingMessage.id !== pendingId,
+              ),
+            }
+          }
+
+          let replaced = false
+          const messages = conversation.messages.map((existingMessage) => {
+            if (existingMessage.id !== pendingId) return existingMessage
+            replaced = true
+            return message
+          })
+
+          return {
+            ...conversation,
+            messages: sortMessages(
+              replaced ? messages : [...conversation.messages, message],
+            ),
+          }
+        }),
+      )
+    },
+    [],
+  )
+
+  /** Aplica una «foto» guardada sin esperar a Supabase. */
+  const applyCachedSnapshot = useCallback((snapshot) => {
+    if (!snapshot) return
+
+    if (Array.isArray(snapshot.contacts)) {
+      setStores(snapshot.contacts)
+    }
+
+    if (Array.isArray(snapshot.conversations)) {
+      setConversations(
+        attachPendingToConversations(
+          snapshot.conversations,
+          pendingMessagesRef.current,
+        ),
+      )
+    }
+
+    if (Array.isArray(snapshot.statuses)) {
+      setStatuses(snapshot.statuses)
+    }
+
+    const follow = snapshot.follow
+
+    if (follow) {
+      if (Array.isArray(follow.states)) {
+        setFollowStates(new Map(follow.states))
+      }
+
+      if (Array.isArray(follow.requests)) {
+        setFollowRequests(follow.requests)
+      }
+
+      if (Array.isArray(follow.contacts)) {
+        setFollowContacts(follow.contacts)
+      }
+
+      if (Array.isArray(follow.blocked)) {
+        setBlockedUsers(follow.blocked)
+      }
+    }
+  }, [])
+
+  // Hidratación completa desde IndexedDB. La copia sincrónica de localStorage
+  // ya pintó la interfaz; esto añade el historial más largo si existe.
+  useEffect(() => {
+    beginOfflineSession(cacheUserId)
+  }, [cacheUserId])
+
+  useEffect(() => {
+    let active = true
+
+    if (!cacheUserId) return undefined
+
+    async function hydrate() {
+      try {
+        const [snapshot, pending] = await Promise.all([
+          readCachedSnapshot(cacheUserId),
+          readPendingMessages(cacheUserId),
+        ])
+
+        if (!active) return
+
+        if (pending.length > 0) replacePendingQueue(pending)
+
+        if (snapshot && !networkFetchedRef.current) {
+          const isNewer =
+            (snapshot.savedAt ?? 0) >= (cachedSnapshot?.savedAt ?? 0)
+
+          if (isNewer) applyCachedSnapshot(snapshot)
+        }
+      } catch {
+        // Sin IndexedDB seguimos con la copia de localStorage.
+      } finally {
+        if (active) setCacheReady(true)
+      }
+    }
+
+    hydrate()
+
+    return () => {
+      active = false
+    }
+  }, [
+    applyCachedSnapshot,
+    cacheUserId,
+    cachedSnapshot,
+    replacePendingQueue,
+  ])
+
+  // Guarda contactos, conversaciones, estados y seguimientos con un pequeño
+  // retardo para no escribir en cada render.
+  useEffect(() => {
+    if (!cacheUserId || !cacheReady) return undefined
+
+    const timer = window.setTimeout(() => {
+      const snapshot = buildOfflineSnapshot({
+        userId: cacheUserId,
+        contacts: stores,
+        conversations,
+        statuses,
+        followStates,
+        followRequests,
+        followContacts,
+        blockedUsers,
+      })
+
+      writeCachedSnapshot(cacheUserId, snapshot).catch(() => {})
+    }, 350)
+
+    return () => window.clearTimeout(timer)
+  }, [
+    blockedUsers,
+    cacheReady,
+    cacheUserId,
+    conversations,
+    followContacts,
+    followRequests,
+    followStates,
+    statuses,
+    stores,
+  ])
+
   /** Construye la lista de contactos remotos combinando chats y seguimientos. */
   const mergeRemoteStores = useCallback(
     (chatProfiles, graph) => {
@@ -684,7 +982,7 @@ export function AppProvider({ children, authUser = null }) {
     setFollowNotice(null)
   }, [])
 
-  // En Android pedimos una vez prioridad para notificaciones y batería.
+  // En Android pedimos una vez permiso de notificaciones y batería.
   useEffect(() => {
     if (!isNativeApp) return undefined
 
@@ -701,7 +999,7 @@ export function AppProvider({ children, authUser = null }) {
     setNativeNudgesEnabled(nudgesEnabled)
   }, [nudgesEnabled])
 
-  // El servicio nativo también necesita conocer el sonido elegido.
+  // El plugin nativo también necesita conocer el sonido elegido.
   useEffect(() => {
     if (!isNativeApp) return
     setNativeNudgeSound(getNudgeSoundPresetId())
@@ -737,13 +1035,22 @@ export function AppProvider({ children, authUser = null }) {
 
       if (graph) applyFollowGraph(graph)
 
-      setStores(mergeRemoteStores(chatData.profiles, graph))
-      setConversations(chatData.conversations)
-      markDeliveredForConversations(chatData.conversations)
-    } catch (error) {
-      showToast(
-        error?.message || 'No se pudieron cargar tus conversaciones.',
+      networkFetchedRef.current = true
+
+      const nextConversations = attachPendingToConversations(
+        chatData.conversations,
+        pendingMessagesRef.current,
       )
+
+      setStores(mergeRemoteStores(chatData.profiles, graph))
+      setConversations(nextConversations)
+      markDeliveredForConversations(nextConversations)
+    } catch (error) {
+      if (!isNetworkError(error)) {
+        showToast(
+          error?.message || 'No se pudieron cargar tus conversaciones.',
+        )
+      }
     }
   }, [
     applyFollowGraph,
@@ -848,8 +1155,8 @@ export function AppProvider({ children, authUser = null }) {
       ? nativeAppActiveRef.current && document.visibilityState === 'visible'
       : document.visibilityState === 'visible' && document.hasFocus()
 
-    // Con Fiun en segundo plano, el servicio nativo ya muestra el aviso, hace
-    // vibrar y suena; la WebView no debe duplicarlo.
+    // Con Fiun en segundo plano, la notificación push nativa ya muestra el
+    // aviso, hace vibrar y suena; la WebView no debe duplicarlo.
     if (isNativeApp && !appVisible) return
 
     playReceiveBeep()
@@ -875,9 +1182,9 @@ export function AppProvider({ children, authUser = null }) {
   }, [showToast])
 
   /**
-   * Si el servicio nativo recibió el zumbido con la app cerrada, al abrir Fiun
-   * mostramos el banner y hacemos temblar la interfaz. El sonido y la vibración
-   * ya los ejecutó el servicio.
+   * Si la notificación push nativa recibió el zumbido con la app cerrada, al
+   * abrir Fiun mostramos el banner y hacemos temblar la interfaz. El sonido y la
+   * vibración ya los ejecutó el proceso nativo.
    */
   const showNativePendingNudge = useCallback(async () => {
     if (!isNativeApp) return
@@ -934,6 +1241,8 @@ export function AppProvider({ children, authUser = null }) {
 
         if (graph) applyFollowGraph(graph)
 
+        networkFetchedRef.current = true
+
         const knownIds = new Set(
           conversationsRef.current.flatMap((conversation) =>
             conversation.messages.map((message) => message.id),
@@ -989,20 +1298,39 @@ export function AppProvider({ children, authUser = null }) {
             )
 
             if (added.length > 0) {
+              const ownBodies = new Set(
+                added
+                  .filter((message) => message.senderId === remoteUserId)
+                  .map((message) => message.text),
+              )
+              const mergedMessages = [...existing.messages, ...added]
+                .filter(
+                  (message) =>
+                    !(
+                      message.pending &&
+                      message.senderId === remoteUserId &&
+                      ownBodies.has(message.text)
+                    ),
+                )
+                .sort(
+                  (first, second) =>
+                    messageTimestamp(first) - messageTimestamp(second),
+                )
+
               byId.set(incoming.id, {
                 ...existing,
                 ...incoming,
-                messages: [...existing.messages, ...added].sort(
-                  (first, second) =>
-                    new Date(first.sentAt).getTime() -
-                    new Date(second.sentAt).getTime(),
-                ),
+                messages: mergedMessages,
               })
               changed = true
             }
           }
 
-          return changed ? [...byId.values()] : previous
+          const next = changed ? [...byId.values()] : previous
+          return attachPendingToConversations(
+            next,
+            pendingMessagesRef.current,
+          )
         })
 
         for (const message of incomingNudges) triggerNudge(message)
@@ -1010,7 +1338,7 @@ export function AppProvider({ children, authUser = null }) {
           playIncomingMessageSound(message)
         }
       } catch (error) {
-        if (!silent) {
+        if (!silent && !isNetworkError(error)) {
           showToast(
             error?.message || 'No se pudieron actualizar tus conversaciones.',
           )
@@ -1033,6 +1361,11 @@ export function AppProvider({ children, authUser = null }) {
     try {
       const rows = await fetchStatuses()
       setStatuses(rows)
+
+      // La UI ya está pintada: descargar los archivos en segundo plano y
+      // limpiar lo que ya no está publicado (o ha caducado).
+      prefetchStatusMedia(rows)
+      pruneStatusMedia(new Set(rows.map((row) => row.id))).catch(() => {})
     } catch {
       // Se reintenta al recuperar el foco o en el siguiente sondeo.
     }
@@ -1164,12 +1497,19 @@ export function AppProvider({ children, authUser = null }) {
 
         if (graph) applyFollowGraph(graph)
 
+        networkFetchedRef.current = true
+
+        const nextConversations = attachPendingToConversations(
+          chatData.conversations,
+          pendingMessagesRef.current,
+        )
+
         setStores(mergeRemoteStores(chatData.profiles, graph))
-        setConversations(chatData.conversations)
-        markDeliveredForConversations(chatData.conversations)
+        setConversations(nextConversations)
+        markDeliveredForConversations(nextConversations)
       })
       .catch((error) => {
-        if (!active) return
+        if (!active || isNetworkError(error)) return
         showToast(
           error?.message || 'No se pudieron cargar tus conversaciones.',
         )
@@ -1207,21 +1547,47 @@ export function AppProvider({ children, authUser = null }) {
         }
 
         const message = mapMessage(row)
+        const pendingMatch =
+          row.sender_id === remoteUserId
+            ? (conversationsRef.current
+                .find(
+                  (conversation) =>
+                    conversation.id === row.conversation_id,
+                )
+                ?.messages.find(
+                  (existingMessage) =>
+                    existingMessage.pending &&
+                    existingMessage.senderId === row.sender_id &&
+                    existingMessage.text === row.body,
+                ) ?? null)
+            : null
+
+        if (pendingMatch) forgetPendingMessage(pendingMatch.id)
 
         setConversations((previous) =>
           previous.map((conversation) => {
             if (conversation.id !== row.conversation_id) return conversation
+
+            const messages = pendingMatch
+              ? conversation.messages.filter(
+                  (existingMessage) =>
+                    existingMessage.id !== pendingMatch.id,
+                )
+              : conversation.messages
+
             if (
-              conversation.messages.some(
+              messages.some(
                 (existingMessage) => existingMessage.id === message.id,
               )
             ) {
-              return conversation
+              return messages === conversation.messages
+                ? conversation
+                : { ...conversation, messages }
             }
 
             return {
               ...conversation,
-              messages: [...conversation.messages, message],
+              messages: sortMessages([...messages, message]),
             }
           }),
         )
@@ -1255,6 +1621,7 @@ export function AppProvider({ children, authUser = null }) {
 
     return () => unsubscribeFromMessages(channel)
   }, [
+    forgetPendingMessage,
     playIncomingMessageSound,
     realtimeKey,
     reloadRemoteChats,
@@ -1690,6 +2057,7 @@ export function AppProvider({ children, authUser = null }) {
       localStatusCommentsRef.current = comments
       localStatusViewersRef.current = viewers
 
+      deleteStatusMedia(statusId).catch(() => {})
       showToast('Tu estado se eliminó.')
       return true
     },
@@ -2025,12 +2393,174 @@ export function AppProvider({ children, authUser = null }) {
     [showToast, stores],
   )
 
+  /** Guarda un texto en la cola local y lo pinta como pendiente. */
+  const queuePendingMessage = useCallback(
+    (conversationId, text) => {
+      if (!conversationId || !text || !remoteUserId) return null
+
+      const message = {
+        id: createId('pending'),
+        conversationId,
+        senderId: remoteUserId,
+        text,
+        kind: 'text',
+        sentAt: new Date().toISOString(),
+        status: 'pending',
+        pending: true,
+      }
+
+      replacePendingQueue([...pendingMessagesRef.current, message])
+
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                messages: sortMessages([...conversation.messages, message]),
+              }
+            : conversation,
+        ),
+      )
+
+      return message
+    },
+    [remoteUserId, replacePendingQueue],
+  )
+
+  /**
+   * Envía en orden los mensajes que quedaron en espera. Si la red vuelve a
+   * fallar se detiene y conserva el resto de la cola para el próximo intento.
+   */
+  const flushPendingMessages = useCallback(async () => {
+    if (!remoteUserId || flushingPendingRef.current) return 0
+    if (!isBrowserOnline()) return 0
+    if (pendingMessagesRef.current.length === 0) return 0
+
+    flushingPendingRef.current = true
+    let sent = 0
+
+    try {
+      const queue = [...pendingMessagesRef.current]
+
+      for (const item of queue) {
+        try {
+          const row = await sendTextMessage(
+            item.conversationId,
+            remoteUserId,
+            item.text,
+          )
+
+          replacePendingWithServerMessage(
+            item.conversationId,
+            item.id,
+            mapMessage(row),
+          )
+          forgetPendingMessage(item.id)
+          sent += 1
+        } catch (error) {
+          if (isNetworkError(error)) break
+
+          // Error del servidor: se muestra una vez y deja de reintentarse.
+          forgetPendingMessage(item.id)
+          setConversations((previous) =>
+            previous.map((conversation) =>
+              conversation.id === item.conversationId
+                ? {
+                    ...conversation,
+                    messages: conversation.messages.map((message) =>
+                      message.id === item.id
+                        ? {
+                            ...message,
+                            status: 'failed',
+                            pending: false,
+                            failed: true,
+                          }
+                        : message,
+                    ),
+                  }
+                : conversation,
+            ),
+          )
+          showToast(
+            error?.message || 'No se pudo enviar un mensaje pendiente.',
+          )
+        }
+      }
+    } finally {
+      flushingPendingRef.current = false
+    }
+
+    if (sent > 0) {
+      showToast(
+        sent === 1
+          ? 'Mensaje enviado al recuperar la conexión.'
+          : `${sent} mensajes enviados al recuperar la conexión.`,
+      )
+      refreshRemoteChats({ silent: true })
+    }
+
+    return sent
+  }, [
+    forgetPendingMessage,
+    refreshRemoteChats,
+    remoteUserId,
+    replacePendingWithServerMessage,
+    showToast,
+  ])
+
+  // Al volver la conexión se envía la cola pendiente y se refrescan los datos.
+  useEffect(() => {
+    if (!remoteUserId) return undefined
+
+    function handleOnline() {
+      flushPendingMessages()
+      refreshRemoteChats({ silent: true })
+      refreshStatuses()
+      refreshFollows()
+    }
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      if (pendingMessagesRef.current.length > 0) flushPendingMessages()
+    }, 8000)
+
+    window.addEventListener('online', handleOnline)
+
+    if (cacheReady && isBrowserOnline()) flushPendingMessages()
+
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.clearInterval(timer)
+    }
+  }, [
+    cacheReady,
+    flushPendingMessages,
+    refreshFollows,
+    refreshRemoteChats,
+    refreshStatuses,
+    remoteUserId,
+  ])
+
   const sendMessage = useCallback(
     async (conversationId, rawText) => {
       const text = rawText.trim()
       if (!conversationId || !text) return
 
       if (remoteUserId) {
+        const enqueuePending = () => {
+          queuePendingMessage(conversationId, text)
+          showToast(
+            isBrowserOnline()
+              ? 'No se pudo enviar el mensaje. Quedó en espera y se reintentará.'
+              : 'Sin conexión. Tu mensaje quedó en espera y se enviará al reconectar.',
+          )
+        }
+
+        if (!isBrowserOnline()) {
+          enqueuePending()
+          return
+        }
+
         try {
           const row = await sendTextMessage(
             conversationId,
@@ -2052,11 +2582,19 @@ export function AppProvider({ children, authUser = null }) {
 
               return {
                 ...conversation,
-                messages: [...conversation.messages, message],
+                messages: sortMessages([
+                  ...conversation.messages,
+                  message,
+                ]),
               }
             }),
           )
         } catch (error) {
+          if (isNetworkError(error)) {
+            enqueuePending()
+            return
+          }
+
           showToast(
             error?.message || 'No se pudo enviar el mensaje. Inténtalo de nuevo.',
           )
@@ -2076,12 +2614,18 @@ export function AppProvider({ children, authUser = null }) {
       setConversations((previous) =>
         previous.map((conversation) =>
           conversation.id === conversationId
-            ? { ...conversation, messages: [...conversation.messages, message] }
+            ? {
+                ...conversation,
+                messages: sortMessages([
+                  ...conversation.messages,
+                  message,
+                ]),
+              }
             : conversation,
         ),
       )
     },
-    [currentUser.id, remoteUserId, showToast],
+    [currentUser.id, queuePendingMessage, remoteUserId, showToast],
   )
 
   const sendAudioMessage = useCallback(
@@ -2091,6 +2635,11 @@ export function AppProvider({ children, authUser = null }) {
       const audioDurationMs = Math.max(0, Math.round(Number(durationMs) || 0))
 
       if (remoteUserId) {
+        if (!isBrowserOnline()) {
+          showToast('Sin conexión. No puedes enviar notas de voz hasta reconectar.')
+          return false
+        }
+
         try {
           const audioUrl = await uploadChatAudio(
             remoteUserId,
@@ -2165,6 +2714,11 @@ export function AppProvider({ children, authUser = null }) {
       }
 
       if (remoteUserId) {
+        if (!isBrowserOnline()) {
+          showToast('Sin conexión. El zumbido se enviará cuando vuelvas a tener internet.')
+          return false
+        }
+
         try {
           const row = await sendNudgeMessage(conversationId, remoteUserId)
           lastNudgeSentAtRef.current = Date.now()
@@ -2933,6 +3487,18 @@ export function AppProvider({ children, authUser = null }) {
           })
 
           if (status) {
+            if (mediaFile) {
+              // El archivo que acaba de elegir la persona se guarda ya en la
+              // caché multimedia: se reproduce al instante y sin conexión.
+              try {
+                await cacheStatusMedia(status, mediaFile, {
+                  sourceUrl: mediaUrl,
+                })
+              } catch {
+                // La publicación sigue siendo válida aunque falle la caché.
+              }
+            }
+
             setStatuses((previous) =>
               previous.some((item) => item.id === status.id)
                 ? previous
@@ -2973,6 +3539,17 @@ export function AppProvider({ children, authUser = null }) {
         videoDurationMs,
         text,
         createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + STATUS_TTL_MS).toISOString(),
+      }
+
+      if (mediaFile) {
+        // También se cachea al publicar sin conexión, para que el archivo siga
+        // disponible tras cerrar y volver a abrir la app.
+        try {
+          await cacheStatusMedia(status, mediaFile, { sourceUrl: localUrl })
+        } catch {
+          // El estado local se mantiene aunque no se pueda persistir el archivo.
+        }
       }
 
       setStatuses((previous) => [status, ...previous])
@@ -3035,6 +3612,7 @@ export function AppProvider({ children, authUser = null }) {
     openStoreProfile,
     openTools,
     panel,
+    pendingMessageCount: pendingMessages.length,
     quickStatusId,
     reactToStatus,
     refreshFollows,

@@ -1,5 +1,7 @@
 package com.fiun.app;
 
+import android.app.NotificationManager;
+import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
 import android.webkit.WebView;
@@ -16,6 +18,10 @@ public class MainActivity extends BridgeActivity {
 
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+
+        // Al actualizar desde una versión con servicio en primer plano, quita el
+        // aviso fijo "Fiun está activo" que algunos teléfonos no dejan cerrar.
+        clearLegacyForegroundNotification();
 
         // Fiun nunca debe aparecer encima del bloqueo ni encenderse solo.
         // Los avisos se quedan en la notificación superior.
@@ -50,6 +56,32 @@ public class MainActivity extends BridgeActivity {
     public void onPause() {
         FiunAppState.setForeground(false);
         super.onPause();
+    }
+
+    /**
+     * Las versiones anteriores mantenían un servicio en primer plano con una
+     * notificación fija (id 4101). Al actualizar, Android puede conservarla en
+     * la barra de estado porque era NO_CLEAR. La cancelamos y borramos su canal.
+     */
+    private void clearLegacyForegroundNotification() {
+        NotificationManager manager = (NotificationManager) getSystemService(
+            Context.NOTIFICATION_SERVICE
+        );
+        if (manager == null) return;
+
+        try {
+            manager.cancel(4101);
+        } catch (Exception ignored) {
+            // Sin notificación pendiente.
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                manager.deleteNotificationChannel("fiun_priority_v1");
+            } catch (Exception ignored) {
+                // El canal ya no existía.
+            }
+        }
     }
 
     private void disableLockScreenPresentation() {

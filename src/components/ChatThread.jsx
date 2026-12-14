@@ -13,11 +13,11 @@ import {
 import { useApp } from '../context/AppContext'
 import useVoiceRecorder from '../hooks/useVoiceRecorder'
 import { formatAudioTime } from '../utils/audio'
+import { PRESENCE_LABELS, resolvePresence } from '../utils/chat'
 import { formatTime } from '../utils/format'
 import AudioMessagePlayer from './AudioMessagePlayer'
 import ContactAvatar from './ContactAvatar'
 import MessageBubble from './MessageBubble'
-import ProfileCover from './ProfileCover'
 import Sheet from './Sheet'
 
 function vetoedBody(message) {
@@ -42,6 +42,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [draft, setDraft] = useState('')
   const [vetoedOpen, setVetoedOpen] = useState(false)
   const bodyRef = useRef(null)
+  const hasDraft = Boolean(draft.trim())
 
   const connection = store.connection ?? 'accepted'
   const connected = connection === 'accepted'
@@ -190,36 +191,69 @@ export default function ChatThread({ conversation, store, onBack }) {
     setVetoedOpen(false)
   }
 
-  const contactProfile = {
-    nombre: store.name,
-    photo: store.photo ?? '',
-    banner: store.banner ?? '',
-    phrase: store.phrase ?? store.description ?? '',
-    avatarEmoji: store.emoji,
-    accent: store.accent,
-  }
-
-  const hasCover = Boolean(
-    contactProfile.banner ||
-      contactProfile.photo ||
-      contactProfile.phrase.trim(),
-  )
+  const presence = resolvePresence(store)
+  const presenceLabel = PRESENCE_LABELS[presence]
+  const personalStatus =
+    String(store.phrase ?? store.statusMessage ?? '').trim() || presenceLabel
+  const subStatus =
+    personalStatus.toLocaleLowerCase('es') === presenceLabel.toLocaleLowerCase('es')
+      ? 'Sin frase personal'
+      : personalStatus
+  const banner = String(store.banner ?? '').trim()
 
   return (
     <div className="chat-thread">
-      <div className={`thread-cover ${hasCover ? '' : 'is-empty'}`.trim()}>
-        <ProfileCover profile={contactProfile} />
+      <header
+        className={`thread-head thread-head--${presence} ${
+          banner ? 'has-banner' : ''
+        }`.trim()}
+        aria-label={`Conversación con ${store.name}, ${presenceLabel}`}
+      >
+        {banner && (
+          <div
+            className="thread-head__banner"
+            style={{ backgroundImage: `url("${banner}")` }}
+            aria-hidden="true"
+          />
+        )}
+        <span className="thread-head__veil" aria-hidden="true" />
 
-        <button
-          type="button"
-          className="icon-btn thread-back"
-          onClick={onBack}
-          aria-label="Volver a la lista de chats"
-          title="Volver a los chats"
-        >
-          <ArrowLeft size={21} aria-hidden="true" />
-        </button>
-      </div>
+        <div className="thread-head__topbar">
+          <button
+            type="button"
+            className="icon-btn thread-head__back"
+            onClick={onBack}
+            aria-label="Volver a la lista de chats"
+            title="Volver a los chats"
+          >
+            <ArrowLeft size={20} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="thread-head__content">
+          <span className="thread-head__avatar-frame" aria-hidden="true">
+            <ContactAvatar
+              contact={store}
+              size="lg"
+              className="thread-head__avatar"
+            />
+            <span className="thread-head__presence" />
+          </span>
+
+          <div className="thread-head__identity">
+            <div className="thread-head__title-row">
+              <h2 className="thread-head__name">{store.name}</h2>
+              <span className="thread-head__state">
+                <span className="thread-head__state-dot" aria-hidden="true" />
+                {presenceLabel}
+              </span>
+            </div>
+            <p className="thread-head__status" title={subStatus}>
+              {subStatus}
+            </p>
+          </div>
+        </div>
+      </header>
 
       <div
         ref={bodyRef}
@@ -338,21 +372,19 @@ export default function ChatThread({ conversation, store, onBack }) {
                 <BellRing size={19} aria-hidden="true" />
               </button>
               <button
-                type="button"
-                className="composer__mic"
-                onClick={voice.start}
-                aria-label="Grabar una nota de voz"
-                title="Grabar nota de voz"
+                type={hasDraft ? 'submit' : 'button'}
+                className={hasDraft ? 'composer__send' : 'composer__mic'}
+                onClick={hasDraft ? undefined : voice.start}
+                aria-label={
+                  hasDraft ? 'Enviar mensaje' : 'Grabar una nota de voz'
+                }
+                title={hasDraft ? 'Enviar mensaje' : 'Grabar nota de voz'}
               >
-                <Mic size={19} aria-hidden="true" />
-              </button>
-              <button
-                type="submit"
-                className="composer__send"
-                disabled={!draft.trim()}
-                aria-label="Enviar mensaje"
-              >
-                <Send size={19} aria-hidden="true" />
+                {hasDraft ? (
+                  <Send size={19} aria-hidden="true" />
+                ) : (
+                  <Mic size={19} aria-hidden="true" />
+                )}
               </button>
             </>
           ) : voice.status === 'preview' && voice.draft ? (

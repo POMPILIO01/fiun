@@ -46,29 +46,9 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
-        <receiver
-            android:name=".FiunBootReceiver"
-            android:enabled="true"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-            </intent-filter>
-        </receiver>
-
-        <service
-            android:name=".FiunPriorityService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Mantiene la conexión de mensajería de Fiun para recibir zumbidos al instante." />
-        </service>
-
         <!-- FCM de alta prioridad: muestra el aviso con el estilo propio de
-             Fiun y comparte la lista de IDs ya avisados con el sondeo. Se
-             reemplaza el servicio genérico del plugin para no duplicar. -->
+             Fiun y comparte la lista de IDs ya avisados. Se reemplaza el
+             servicio genérico del plugin para no duplicar. -->
         <service
             android:name="com.capacitorjs.plugins.pushnotifications.MessagingService"
             tools:node="remove" />
@@ -90,9 +70,6 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>

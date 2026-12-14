@@ -14,9 +14,9 @@ import java.util.Map;
  * bloqueado y reutiliza los avisos nativos de siempre: sonido propio, vibración,
  * encendido breve de pantalla y notificación superior sin abrir la app.
  *
- * El servicio de sondeo (FiunPriorityService) sigue activo como respaldo. Ambos
- * comparten la lista de IDs ya mostrados, así que un mismo mensaje o zumbido
- * nunca se avisa dos veces.
+ * Con la app cerrada o el teléfono bloqueado, este servicio es el único
+ * encargado de mostrar el aviso: Fiun ya no mantiene un servicio en primer
+ * plano, así que no deja ninguna notificación fija en la barra de estado.
  */
 public class FiunFirebaseMessagingService extends FirebaseMessagingService {
 

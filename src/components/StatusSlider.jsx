@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Eye, Images, Volume2, VolumeX } from 'lucide-react'
 import { STATUS_SLIDER_INTERVAL_MS } from '../config/statusConfig'
 import { getStatusBackground } from '../config/statusPalettes'
+import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import { formatChatListTime } from '../utils/format'
 import {
   formatStatusExpiry,
@@ -23,6 +24,77 @@ function formatStatusAge(isoDate) {
   if (hours < 24) return `Hace ${hours} h`
 
   return formatChatListTime(isoDate)
+}
+
+/**
+ * Miniatura del estado. Usa el archivo cacheado (ObjectURL) cuando ya está
+ * disponible y, si no, la URL remota. Se separa en su propio componente para
+ * poder usar el hook por cada estado del carrusel.
+ */
+function StatusSlideMedia({
+  status,
+  isClone,
+  active,
+  paused,
+  soundEnabled,
+  registerVideo,
+}) {
+  const videoSrc = useStatusMediaUrl(status, 'video')
+  const imageSrc = useStatusMediaUrl(status, 'image')
+
+  if (status.video) {
+    return (
+      <>
+        <video
+          ref={(element) => registerVideo(
+            isClone ? `clone-${status.id}` : status.id,
+            element,
+          )}
+          className="status-slide__video"
+          src={videoSrc ?? undefined}
+          loop
+          playsInline
+          muted={!soundEnabled}
+          preload="auto"
+          onCanPlay={(event) => {
+            if (!active || paused) return
+            event.currentTarget.play?.().catch(() => {})
+          }}
+        />
+        <span className="status-slide__shade" aria-hidden="true" />
+      </>
+    )
+  }
+
+  if (status.image) {
+    return (
+      <>
+        <img
+          className="status-slide__image"
+          src={imageSrc ?? undefined}
+          alt={status.imageAlt ?? `Estado de ${status.author}`}
+          draggable="false"
+        />
+        <span className="status-slide__shade" aria-hidden="true" />
+      </>
+    )
+  }
+
+  return (
+    <>
+      <span className="status-slide__texture" aria-hidden="true" />
+      <span className="status-slide__quote">
+        <span
+          className="status-slide__quote-text"
+          style={{
+            fontSize: getStatusTextFontSize(status.text, 'carousel'),
+          }}
+        >
+          {status.text}
+        </span>
+      </span>
+    </>
+  )
 }
 
 export default function StatusSlider({ statuses, onOpen, paused = false }) {
@@ -144,56 +216,17 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
                 }`}
                 aria-hidden={isClone || !isActive ? 'true' : undefined}
               >
-                {status.video ? (
-                  <>
-                    <video
-                      ref={(element) => {
-                        const key = isClone
-                          ? `clone-${status.id}`
-                          : status.id
-                        if (element) videoRefs.current.set(key, element)
-                        else videoRefs.current.delete(key)
-                      }}
-                      className="status-slide__video"
-                      src={status.video}
-                      loop
-                      playsInline
-                      muted={!soundEnabled}
-                      preload="metadata"
-                    />
-                    <span className="status-slide__shade" aria-hidden="true" />
-                  </>
-                ) : status.image ? (
-                  <>
-                    <img
-                      className="status-slide__image"
-                      src={status.image}
-                      alt={status.imageAlt ?? `Estado de ${status.author}`}
-                      draggable="false"
-                    />
-                    <span className="status-slide__shade" aria-hidden="true" />
-                  </>
-                ) : (
-                  <>
-                    <span
-                      className="status-slide__texture"
-                      aria-hidden="true"
-                    />
-                    <span className="status-slide__quote">
-                      <span
-                        className="status-slide__quote-text"
-                        style={{
-                          fontSize: getStatusTextFontSize(
-                            status.text,
-                            'carousel',
-                          ),
-                        }}
-                      >
-                        {status.text}
-                      </span>
-                    </span>
-                  </>
-                )}
+                <StatusSlideMedia
+                  status={status}
+                  isClone={isClone}
+                  active={isActive}
+                  paused={paused}
+                  soundEnabled={soundEnabled}
+                  registerVideo={(key, element) => {
+                    if (element) videoRefs.current.set(key, element)
+                    else videoRefs.current.delete(key)
+                  }}
+                />
 
                 <span className="status-slide__aero" aria-hidden="true" />
 

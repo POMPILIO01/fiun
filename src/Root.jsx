@@ -18,23 +18,32 @@ export default function Root() {
   }
 
   if (!auth.isDev) {
+    // El bloqueo se aplica en cuanto hay usuario, aunque el perfil todavía se
+    // esté cargando: así al reabrir la app nunca se ve la interfaz antes de
+    // pedir el PIN o la huella.
     if (!auth.profile) {
-      if (auth.profileError && !auth.profileLoading) {
-        return (
-          <AuthSplash
-            message="No pudimos cargar tu perfil."
-            error={auth.profileError}
-            onRetry={auth.refreshProfile}
-            onSignOut={auth.signOut}
-          />
-        )
-      }
-
-      return <AuthSplash message="Cargando tu perfil…" />
+      return (
+        <AppLockGate key={auth.user.id} userId={auth.user.id}>
+          {auth.profileError && !auth.profileLoading ? (
+            <AuthSplash
+              message="No pudimos cargar tu perfil."
+              error={auth.profileError}
+              onRetry={auth.refreshProfile}
+              onSignOut={auth.signOut}
+            />
+          ) : (
+            <AuthSplash message="Cargando tu perfil…" />
+          )}
+        </AppLockGate>
+      )
     }
 
     if (!auth.profile.username) {
-      return <UsernameScreen />
+      return (
+        <AppLockGate key={auth.user.id} userId={auth.user.id}>
+          <UsernameScreen />
+        </AppLockGate>
+      )
     }
   }
 

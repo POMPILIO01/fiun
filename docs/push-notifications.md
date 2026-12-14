@@ -17,8 +17,10 @@ prioridad en segundo plano.
    muestra el aviso con el sonido, la vibración y el encendido breve de pantalla
    propios de Fiun. Nunca abre la app por encima del bloqueo: solo deja la
    notificación superior. Al tocarla se abre Fiun con normalidad.
-5. El sondeo de `FiunPriorityService` sigue activo como respaldo de batería y
-   comparte la lista de IDs ya avisados, así que no hay avisos duplicados.
+5. Fiun no mantiene servicios en primer plano ni deja una notificación fija en la
+   barra de estado. Con la app abierta, Supabase Realtime y la WebView se
+   encargan de la interfaz; con la app cerrada, FCM es la única vía de entrega y
+   nunca se duplican avisos.
 
 El secreto compartido entre los triggers y la función se genera solo en la
 migración y se guarda cifrado en **Supabase Vault**. No hay que copiarlo a mano.

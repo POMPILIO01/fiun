@@ -8,12 +8,52 @@ import {
   Type,
 } from 'lucide-react'
 import { getStatusBackground } from '../config/statusPalettes'
+import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import { formatChatListTime } from '../utils/format'
 import {
   formatStatusExpiry,
   getStatusTextFontSize,
 } from '../utils/status'
 import ContactAvatar from './ContactAvatar'
+
+/**
+ * Vista previa del estado propio (héroe o miniatura). Igual que en el visor,
+ * intenta primero el archivo local cacheado para que se vea sin conexión.
+ */
+function OwnStatusMedia({ status, variant = 'hero' }) {
+  const imageSrc = useStatusMediaUrl(status, 'image')
+  const videoSrc = useStatusMediaUrl(status, 'video')
+  const isHero = variant === 'hero'
+
+  if (status.image) {
+    return (
+      <img
+        className={isHero ? 'status-own__media' : undefined}
+        src={imageSrc ?? undefined}
+        alt=""
+        aria-hidden="true"
+        draggable="false"
+      />
+    )
+  }
+
+  if (status.video) {
+    return (
+      <video
+        className={isHero ? 'status-own__media' : undefined}
+        src={videoSrc ?? undefined}
+        autoPlay={isHero}
+        muted
+        loop={isHero}
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+      />
+    )
+  }
+
+  return null
+}
 
 function statusKind(status) {
   if (status?.video || status?.mediaType === 'video') {
@@ -109,28 +149,7 @@ export default function StatusOwnSpotlight({
           views === 1 ? 'vista' : 'vistas'
         }`}
       >
-        {latest.image && (
-          <img
-            className="status-own__media"
-            src={latest.image}
-            alt=""
-            aria-hidden="true"
-            draggable="false"
-          />
-        )}
-
-        {latest.video && (
-          <video
-            className="status-own__media"
-            src={latest.video}
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            aria-hidden="true"
-          />
-        )}
+        <OwnStatusMedia status={latest} variant="hero" />
 
         <span className="status-own__veil" aria-hidden="true" />
         <span className="status-own__gloss" aria-hidden="true" />
@@ -211,17 +230,7 @@ export default function StatusOwnSpotlight({
                 }`}
               >
                 <span className="status-own__chip-preview">
-                  {status.image && (
-                    <img src={status.image} alt="" draggable="false" />
-                  )}
-                  {status.video && (
-                    <video
-                      src={status.video}
-                      muted
-                      playsInline
-                      preload="metadata"
-                    />
-                  )}
+                  <OwnStatusMedia status={status} variant="chip" />
                   {!status.image && !status.video && (
                     <KindIcon size={18} aria-hidden="true" />
                   )}

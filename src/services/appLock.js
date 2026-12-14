@@ -289,7 +289,6 @@ export async function verifyAppLockBiometric(reason) {
     cancelTitle: 'Cancelar',
     allowDeviceCredential: false,
     androidTitle: 'Fiun',
-    androidSubtitle: reason,
     androidConfirmationRequired: false,
     androidBiometryStrength: AndroidBiometryStrength.weak,
   })

@@ -3,6 +3,7 @@ import AppHeader from './components/AppHeader'
 import FollowNotice from './components/FollowNotice'
 import MainDock from './components/MainDock'
 import NudgeBanner from './components/NudgeBanner'
+import OfflineNotice from './components/OfflineNotice'
 import SignatureBanner from './components/SignatureBanner'
 import Toast from './components/Toast'
 import UpdateNotice from './components/UpdateNotice'
@@ -20,6 +21,7 @@ import './styles/stores.css'
 import './styles/personalization.css'
 import './styles/contacts.css'
 import './styles/tools.css'
+import './styles/admin.css'
 import './styles/dark.css'
 
 function App() {
@@ -61,7 +63,9 @@ function App() {
             showDock ? 'has-dock' : ''
           }`.trim()}
         >
-          <AppHeader />
+          {!activeConversationId && <AppHeader />}
+
+          <OfflineNotice />
 
           {showSignature && <SignatureBanner />}
 

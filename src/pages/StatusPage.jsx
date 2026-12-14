@@ -109,24 +109,12 @@ export default function StatusPage() {
               <h3>
                 {ownStatuses.length > 0
                   ? 'Aún no hay estados de tus contactos'
-                  : 'Todavía no hay estados'}
+                  : 'Todavía no hay estados de tus contactos'}
               </h3>
               <p>
-                {ownStatuses.length > 0
-                  ? 'Tu estado ya está publicado arriba. Cuando tus contactos compartan algo, aparecerá aquí como un círculo flotante.'
-                  : 'Cuando tus contactos publiquen algo, aparecerá aquí como un círculo flotante.'}
+                Cuando publiquen una foto, un vídeo o un texto, aparecerá aquí
+                como un círculo flotante durante 24 horas.
               </p>
-              <button
-                type="button"
-                className="status-create-btn"
-                onClick={() => setComposerOpen(true)}
-              >
-                <StatusPencilIcon
-                  className="status-create-btn__icon"
-                  size={28}
-                />
-                <span className="status-create-btn__label">Crear estado</span>
-              </button>
             </div>
           )}
         </div>

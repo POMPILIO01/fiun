@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { getStatusBackground } from '../config/statusPalettes'
 import { useApp } from '../context/AppContext'
+import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import { formatChatListTime } from '../utils/format'
 import {
   formatStatusExpiry,
@@ -118,6 +119,10 @@ export default function StatusQuickView({
   const views = Math.max(0, Number(activeStatus.views) || 0)
   const interactionPaused =
     menuOpen || commentsOpen || viewersOpen || deleteOpen || shareOpen
+  // Primero se intenta el archivo cacheado localmente; si aún no está, se usa
+  // la URL remota. Los ObjectURL se revocan solos al cambiar de estado.
+  const videoSrc = useStatusMediaUrl(activeStatus, 'video')
+  const imageSrc = useStatusMediaUrl(activeStatus, 'image')
 
   const duration = useMemo(() => {
     if (isVideo) {
@@ -216,7 +221,7 @@ export default function StatusQuickView({
   // y se ofrece el botón de sonido. Así nunca se queda una imagen "tiesa".
   useEffect(() => {
     const video = videoRef.current
-    if (!video) return undefined
+    if (!video || !videoSrc) return undefined
 
     if (interactionPaused) {
       video.pause()
@@ -244,7 +249,15 @@ export default function StatusQuickView({
     return () => {
       cancelled = true
     }
-  }, [activeStatus.id, interactionPaused])
+  }, [activeStatus.id, interactionPaused, videoSrc])
+
+  function handleVideoCanPlay(event) {
+    if (interactionPaused) return
+
+    // Si el archivo ya está completo en la caché, el navegador puede pausarlo
+    // al cambiar la fuente. Reanudamos en cuanto hay fotogramas disponibles.
+    event.currentTarget.play?.().catch(() => {})
+  }
 
   function handleToggleSound() {
     const video = videoRef.current
@@ -488,7 +501,7 @@ export default function StatusQuickView({
         {isImage && (
           <img
             className="status-viewer__backdrop"
-            src={activeStatus.image}
+            src={imageSrc ?? undefined}
             alt=""
             aria-hidden="true"
           />
@@ -617,10 +630,11 @@ export default function StatusQuickView({
                   key={activeStatus.id}
                   ref={videoRef}
                   className="status-viewer__media"
-                  src={activeStatus.video}
+                  src={videoSrc ?? undefined}
                   autoPlay
                   playsInline
                   preload="auto"
+                  onCanPlay={handleVideoCanPlay}
                   onEnded={() => {
                     if (!interactionPaused) goNext()
                   }}
@@ -628,7 +642,7 @@ export default function StatusQuickView({
               ) : (
                 <img
                   className="status-viewer__media"
-                  src={activeStatus.image}
+                  src={imageSrc ?? undefined}
                   alt={
                     activeStatus.imageAlt ??
                     `Estado de ${activeStatus.author}`

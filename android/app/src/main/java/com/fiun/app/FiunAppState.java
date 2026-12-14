@@ -1,7 +1,7 @@
 package com.fiun.app;
 
 /**
- * Estado compartido entre la Activity y el servicio en segundo plano.
+ * Estado compartido entre la Activity y el servicio de mensajes push.
  * Nos permite no mostrar una notificación nativa cuando la WebView ya está
  * reproduciendo el sonido y actualizando la interfaz en primer plano.
  */

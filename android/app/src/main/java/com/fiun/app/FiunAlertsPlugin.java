@@ -63,7 +63,7 @@ public class FiunAlertsPlugin extends Plugin {
         call.resolve(result);
     }
 
-    /** Guarda el sonido de zumbido elegido (lo usa también el servicio). */
+    /** Guarda el sonido de zumbido elegido (lo usa también FCM). */
     @PluginMethod
     public void setNudgeSound(PluginCall call) {
         String sound = call.getString("sound", "classic");
@@ -77,14 +77,14 @@ public class FiunAlertsPlugin extends Plugin {
     }
 
     /**
-     * Guarda la sesión que usará el servicio en segundo plano para consultar
-     * zumbidos sin depender de que la WebView siga viva.
+     * Guarda una copia de la sesión para recuperarla si el WebView pierde su
+     * almacenamiento. Ya no arranca ningún servicio de sondeo: los avisos con
+     * la app cerrada llegan por FCM.
      */
     @PluginMethod
     public void setNudgeWatcher(PluginCall call) {
         Boolean requested = call.getBoolean("enabled", true);
         boolean enabled = requested == null || requested;
-        Context context = getContext();
         SharedPreferences preferences = prefs();
 
         if (!enabled) {
@@ -102,9 +102,8 @@ public class FiunAlertsPlugin extends Plugin {
                 .remove("pendingNudgeSender")
                 .remove("pendingNudgeId")
                 .remove("pendingNudgeAt")
-                .putBoolean("priorityService", false)
+                .remove("watcherStaleToken")
                 .apply();
-            context.stopService(new Intent(context, FiunPriorityService.class));
 
             JSObject result = statusObject();
             result.put("watcher", false);
@@ -140,31 +139,29 @@ public class FiunAlertsPlugin extends Plugin {
             .putString("watcherAccessToken", accessToken)
             .putString("watcherRefreshToken", refreshToken)
             .putString("watcherSupabaseUrl", supabaseUrl)
-            .putString("watcherAnonKey", anonKey)
-            .putBoolean("priorityService", true);
-
-        if (!preferences.contains("watcherLastNudgeAt")) {
-            editor.putLong("watcherLastNudgeAt", System.currentTimeMillis());
-        }
-
-        if (!preferences.contains("watcherLastMessageAt")) {
-            editor.putLong("watcherLastMessageAt", System.currentTimeMillis());
-        }
+            .putString("watcherAnonKey", anonKey);
 
         editor.apply();
 
-        try {
-            ContextCompat.startForegroundService(
-                context,
-                new Intent(context, FiunPriorityService.class)
-            );
-        } catch (Exception error) {
-            call.reject("No se pudo iniciar el servicio de zumbidos.");
-            return;
-        }
-
         JSObject result = statusObject();
         result.put("watcher", true);
+        call.resolve(result);
+    }
+
+    /** Devuelve la copia de la sesión guardada para el vigilante nativo. */
+    @PluginMethod
+    public void getNudgeWatcherSession(PluginCall call) {
+        SharedPreferences preferences = prefs();
+        JSObject result = new JSObject();
+        result.put("userId", preferences.getString("watcherUserId", ""));
+        result.put(
+            "accessToken",
+            preferences.getString("watcherAccessToken", "")
+        );
+        result.put(
+            "refreshToken",
+            preferences.getString("watcherRefreshToken", "")
+        );
         call.resolve(result);
     }
 
@@ -229,7 +226,9 @@ public class FiunAlertsPlugin extends Plugin {
 
         result.put("notifications", notifications);
         result.put("battery", battery);
-        result.put("service", prefs().getBoolean("priorityService", false));
+        // Fiun ya no usa un servicio en primer plano (evita el aviso fijo que
+        // algunos teléfonos no dejan quitar). Los avisos llegan por FCM.
+        result.put("service", false);
         result.put("nudges", FiunNudgePlayer.areNudgesEnabled(context));
         result.put(
             "watcher",
@@ -330,27 +329,15 @@ public class FiunAlertsPlugin extends Plugin {
         call.resolve(statusObject());
     }
 
+    /**
+     * Método conservado por compatibilidad con versiones antiguas de la web.
+     * Fiun ya no arranca servicios en primer plano: las notificaciones llegan
+     * por FCM y no se deja ningún aviso fijo en la barra de estado.
+     */
     @PluginMethod
     public void setPriorityService(PluginCall call) {
-        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
-        Context context = getContext();
-        Intent service = new Intent(context, FiunPriorityService.class);
-
-        try {
-            if (enabled) {
-                ContextCompat.startForegroundService(context, service);
-            } else {
-                context.stopService(service);
-            }
-
-            prefs().edit().putBoolean("priorityService", enabled).apply();
-        } catch (Exception error) {
-            call.reject("No se pudo cambiar el servicio en segundo plano.");
-            return;
-        }
-
         JSObject result = statusObject();
-        result.put("service", enabled);
+        result.put("service", false);
         call.resolve(result);
     }
 }

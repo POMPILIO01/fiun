@@ -6,6 +6,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Wrench,
 } from 'lucide-react'
@@ -14,12 +15,14 @@ import { APP_CONFIG } from '../config/appConfig'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
 import { useUpdate } from '../context/update'
+import AdminPanel from './AdminPanel'
 import ContactActionsSheet from './ContactActionsSheet'
 import ContactPickerPanel from './ContactPickerPanel'
 import PersonalizationPanel from './PersonalizationPanel'
 import SettingsPanel from './SettingsPanel'
 
 function HeaderActions({
+  onAdmin,
   onSearch,
   onPersonalize,
   onSettings,
@@ -68,6 +71,11 @@ function HeaderActions({
     }
   }, [menuOpen])
 
+  function handleAdmin() {
+    setMenuOpen(false)
+    onAdmin?.()
+  }
+
   function handleSearch() {
     setMenuOpen(false)
     onSearch()
@@ -105,6 +113,21 @@ function HeaderActions({
 
   return (
     <div className="header-actions">
+      {onAdmin && (
+        <button
+          type="button"
+          className="header-icon-btn header-icon-btn--admin"
+          onClick={handleAdmin}
+          aria-label="Abrir panel de administrador"
+          title="Administración"
+        >
+          <span className="header-admin-mark" aria-hidden="true">
+            <img src={fiunLogo} alt="" draggable="false" />
+            <ShieldCheck size={10} />
+          </span>
+        </button>
+      )}
+
       <button
         type="button"
         className="header-icon-btn"
@@ -228,10 +251,11 @@ export default function AppHeader() {
     quickStatusId,
     searchOpen,
   } = useApp()
-  const { enableRealAuth, isDev, signOut } = useAuth()
+  const { enableRealAuth, isAdmin, isDev, signOut } = useAuth()
 
   const [personalizationOpen, setPersonalizationOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [adminOpen, setAdminOpen] = useState(false)
   const [contactOptions, setContactOptions] = useState(null)
 
   const isMainChat =
@@ -245,12 +269,20 @@ export default function AppHeader() {
     openChatForStore(storeId)
   }
 
+  function handleOpenAdmin() {
+    setPersonalizationOpen(false)
+    setSettingsOpen(false)
+    setAdminOpen(true)
+  }
+
   function handleOpenPersonalization() {
+    setAdminOpen(false)
     setSettingsOpen(false)
     setPersonalizationOpen(true)
   }
 
   function handleOpenSettings() {
+    setAdminOpen(false)
     setPersonalizationOpen(false)
     setSettingsOpen(true)
   }
@@ -274,6 +306,7 @@ export default function AppHeader() {
 
       {isMainChat && (
         <HeaderActions
+          onAdmin={isAdmin ? handleOpenAdmin : null}
           onSearch={openSearch}
           onPersonalize={handleOpenPersonalization}
           onSettings={handleOpenSettings}
@@ -283,6 +316,8 @@ export default function AppHeader() {
           userName={currentUser.nombre}
         />
       )}
+
+      {adminOpen && <AdminPanel onClose={() => setAdminOpen(false)} />}
 
       {personalizationOpen && (
         <PersonalizationPanel

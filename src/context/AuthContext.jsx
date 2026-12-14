@@ -7,9 +7,11 @@ import {
 import { App as CapacitorApp } from '@capacitor/app'
 import { Browser } from '@capacitor/browser'
 import { Capacitor } from '@capacitor/core'
+import { ADMIN_PREVIEW, isAdminEmail } from '../config/admin'
 import { DEV_MODE, DEV_USER } from '../config/devAuth'
 import { prepareAppearanceForUser } from '../config/themes'
 import {
+  AUTH_STORAGE_KEY,
   cleanAuthCallbackUrl,
   NATIVE_AUTH_REDIRECT_URL,
   supabase,
@@ -19,15 +21,19 @@ import {
 } from '../config/supabase'
 import {
   clearNudgeWatcher,
+  getNudgeWatcherSession,
   setNudgeWatcher,
 } from '../services/nativeAlerts'
 import {
   startPushNotifications,
   stopPushNotifications,
 } from '../services/pushNotifications'
+import { clearOfflineCache } from '../services/offlineCache'
 import { AuthContext } from './auth'
 
 const FORCE_AUTH_KEY = 'fiun-force-auth'
+const PROFILE_CACHE_PREFIX = 'fiun-auth-profile'
+const AUTH_USER_CACHE_KEY = 'fiun-auth-user'
 
 /**
  * Supabase Realtime solo recibe los cambios que la RLS permite al usuario.
@@ -42,6 +48,149 @@ function syncRealtimeAuth(nextSession) {
     // Realtime puede no estar disponible; los datos siguen cargando por REST.
   }
 }
+
+/** Lee la sesión guardada sin esperar a la red (arranque instantáneo). */
+function readStoredAuthSession() {
+  if (typeof window === 'undefined') return null
+
+  try {
+    const raw = window.localStorage.getItem(AUTH_STORAGE_KEY)
+    if (!raw) return null
+
+    const parsed = JSON.parse(raw)
+
+    if (
+      !parsed?.user?.id ||
+      !parsed?.access_token ||
+      !parsed?.refresh_token
+    ) {
+      return null
+    }
+
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function writeStoredAuthSession(nextSession) {
+  if (typeof window === 'undefined' || !nextSession) return
+
+  try {
+    window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextSession))
+  } catch {
+    // Sin almacenamiento disponible.
+  }
+}
+
+/** Guarda el último usuario válido para poder recuperar la sesión si el
+ * almacenamiento del WebView se borra (limpieza de datos, poca memoria…). */
+function readCachedAuthUser() {
+  if (typeof window === 'undefined') return null
+
+  try {
+    const raw = window.localStorage.getItem(AUTH_USER_CACHE_KEY)
+    if (!raw) return null
+
+    const parsed = JSON.parse(raw)
+    return parsed?.id ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function writeCachedAuthUser(user) {
+  if (typeof window === 'undefined') return
+
+  try {
+    if (user?.id) {
+      window.localStorage.setItem(AUTH_USER_CACHE_KEY, JSON.stringify(user))
+    } else {
+      window.localStorage.removeItem(AUTH_USER_CACHE_KEY)
+    }
+  } catch {
+    // Sin almacenamiento disponible.
+  }
+}
+
+function readCachedProfile(userId) {
+  if (!userId || typeof window === 'undefined') return null
+
+  try {
+    const raw = window.localStorage.getItem(
+      `${PROFILE_CACHE_PREFIX}:${userId}`,
+    )
+    if (!raw) return null
+
+    const parsed = JSON.parse(raw)
+    return parsed?.id === userId ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function writeCachedProfile(profile) {
+  if (!profile?.id || typeof window === 'undefined') return
+
+  try {
+    window.localStorage.setItem(
+      `${PROFILE_CACHE_PREFIX}:${profile.id}`,
+      JSON.stringify(profile),
+    )
+  } catch {
+    // Sin almacenamiento disponible.
+  }
+}
+
+function readJwtExpiry(token) {
+  try {
+    const payload = String(token ?? '').split('.')[1]
+    if (!payload) return 0
+
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')
+    const parsed = JSON.parse(window.atob(padded))
+
+    return Number(parsed?.exp) || 0
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * Si el WebView perdió su sesión (por ejemplo Android liberó el almacenamiento)
+ * la reconstruimos con la copia que guarda el servicio nativo. Esto solo se usa
+ * cuando no hay ninguna sesión local: nunca pisa una sesión válida.
+ */
+async function restoreSessionFromNativeBackup() {
+  if (!Capacitor.isNativePlatform() || !supabase) return
+
+  if (readStoredAuthSession()) return
+
+  try {
+    const native = await getNudgeWatcherSession()
+    if (!native?.accessToken || !native?.refreshToken) return
+
+    const user = readCachedAuthUser()
+    if (!user?.id || user.id !== native.userId) return
+
+    const expiresAt =
+      readJwtExpiry(native.accessToken) ||
+      Math.floor(Date.now() / 1000) + 3600
+
+    writeStoredAuthSession({
+      access_token: native.accessToken,
+      refresh_token: native.refreshToken,
+      token_type: 'bearer',
+      expires_in: Math.max(0, expiresAt - Math.floor(Date.now() / 1000)),
+      expires_at: expiresAt,
+      user,
+    })
+  } catch {
+    // Sin copia nativa: el usuario simplemente verá el login si hace falta.
+  }
+}
+
 
 const DEV_AUTH_USER = Object.freeze({
   id: DEV_USER.id,
@@ -87,14 +236,26 @@ function readAuthPreference() {
 
 export function AuthProvider({ children }) {
   const preference = useMemo(() => readAuthPreference(), [])
-  const [session, setSession] = useState(null)
-  const [profile, setProfile] = useState(null)
-  const [loading, setLoading] = useState(Boolean(supabase))
+  const devMode = DEV_MODE && !preference.forced
+  const initialSession = useMemo(
+    () => (supabase ? readStoredAuthSession() : null),
+    [],
+  )
+  const [session, setSession] = useState(initialSession)
+  const [profile, setProfile] = useState(() =>
+    initialSession?.user?.id
+      ? readCachedProfile(initialSession.user.id)
+      : null,
+  )
+  // Si hay sesión guardada (o estamos en modo de prueba) mostramos la interfaz
+  // al instante. La comprobación y la renovación del token siguen en segundo
+  // plano, sin una pantalla de carga intermedia.
+  const [loading, setLoading] = useState(
+    () => Boolean(supabase) && !initialSession && !devMode,
+  )
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState(null)
   const [authCallbackError, setAuthCallbackError] = useState(null)
-
-  const devMode = DEV_MODE && !preference.forced
 
   const loadProfile = useCallback(async (userId) => {
     if (!supabase || !userId) return
@@ -112,6 +273,11 @@ export function AuthProvider({ children }) {
         .maybeSingle()
 
       if (error) throw error
+
+      if (data) {
+        // La caché evita que un arranque sin red deje la app bloqueada.
+        writeCachedProfile(data)
+      }
 
       setProfile(data ?? null)
 
@@ -139,49 +305,71 @@ export function AuthProvider({ children }) {
     }
 
     let active = true
+    let subscription = null
 
-    supabase.auth.getSession().then(({ data, error }) => {
+    if (initialSession?.user) {
+      prepareAppearanceForUser(initialSession.user)
+      syncRealtimeAuth(initialSession)
+    }
+
+    function applySession(nextSession) {
       if (!active) return
 
-      if (error) {
-        setProfileError(error.message)
+      if (nextSession?.user) {
+        prepareAppearanceForUser(nextSession.user)
+        writeCachedAuthUser(nextSession.user)
+
+        const cached = readCachedProfile(nextSession.user.id)
+        setProfile((current) => {
+          if (cached) return current?.id === cached.id ? current : cached
+          return current?.id === nextSession.user.id ? current : null
+        })
+      } else {
+        writeCachedAuthUser(null)
       }
 
-      const nextSession = data?.session ?? null
-      if (nextSession?.user) prepareAppearanceForUser(nextSession.user)
       syncRealtimeAuth(nextSession)
-      setSession(nextSession)
+      setSession(nextSession ?? null)
       setLoading(false)
 
       if (nextSession?.user) {
         loadProfile(nextSession.user.id)
         cleanAuthCallbackUrl()
+      } else {
+        setProfile(null)
+        setProfileError(null)
       }
-    })
+    }
 
-    const { data: subscription } = supabase.auth.onAuthStateChange(
-      (_event, nextSession) => {
-        if (!active) return
+    async function start() {
+      // El servicio nativo guarda una copia de la última sesión buena. Solo se
+      // usa si el WebView se quedó sin almacenamiento; nunca pisa una sesión.
+      await restoreSessionFromNativeBackup()
+      if (!active) return
 
-        if (nextSession?.user) prepareAppearanceForUser(nextSession.user)
-        syncRealtimeAuth(nextSession)
-        setSession(nextSession ?? null)
+      const { data: subscriptionData } =
+        supabase.auth.onAuthStateChange((_event, nextSession) => {
+          applySession(nextSession)
+        })
+      subscription = subscriptionData.subscription
 
-        if (nextSession?.user) {
-          loadProfile(nextSession.user.id)
-          cleanAuthCallbackUrl()
-        } else {
-          setProfile(null)
-          setProfileError(null)
-        }
-      },
-    )
+      const { data, error } = await supabase.auth.getSession()
+      if (!active) return
+
+      if (error) {
+        setProfileError((current) => current ?? error.message)
+      }
+
+      applySession(data?.session ?? null)
+    }
+
+    start()
 
     return () => {
       active = false
-      subscription.subscription.unsubscribe()
+      subscription?.unsubscribe()
     }
-  }, [loadProfile])
+  }, [initialSession, loadProfile])
 
   // Mantiene el vigilante nativo sincronizado con la sesión de Supabase.
   useEffect(() => {
@@ -212,13 +400,22 @@ export function AuthProvider({ children }) {
   }, [loading, session?.user?.id])
 
   const signOut = useCallback(async () => {
-    // Quita este dispositivo de los tokens push antes de borrar la sesión.
+    const offlineUserId = session?.user?.id ?? (DEV_MODE ? DEV_USER.id : null)
+
+    // Quita este dispositivo de los tokens push y del vigilante nativo antes de
+    // borrar la sesión, para que no pueda restaurarse sola.
     await stopPushNotifications().catch(() => {})
+    await clearNudgeWatcher().catch(() => {})
 
     // scope: 'local' borra la sesión del dispositivo siempre, incluso si no hay
     // conexión. La revocación remota del token es secundaria.
     if (supabase) await supabase.auth.signOut({ scope: 'local' })
     syncRealtimeAuth(null)
+    writeCachedAuthUser(null)
+
+    // Cierra sesión también en la caché offline: los contactos, chats y
+    // estados guardados en este dispositivo no deben quedar accesibles.
+    await clearOfflineCache(offlineUserId).catch(() => {})
 
     setSession(null)
     setProfile(null)
@@ -237,7 +434,7 @@ export function AuthProvider({ children }) {
 
       window.location.reload()
     }
-  }, [])
+  }, [session?.user?.id])
 
   const enableDevMode = useCallback(() => {
     try {
@@ -362,6 +559,9 @@ export function AuthProvider({ children }) {
     : devMode
       ? DEV_AUTH_PROFILE
       : null
+  // El correo de Auth es la única fuente fiable: el perfil se puede editar
+  // desde la app y no debe servir para conceder acceso al panel.
+  const isAdmin = isAdminEmail(user?.email) || ADMIN_PREVIEW
 
   const value = useMemo(
     () => ({
@@ -369,6 +569,7 @@ export function AuthProvider({ children }) {
       clearAuthCallbackError,
       enableDevMode,
       enableRealAuth,
+      isAdmin,
       isDev: !session?.user && devMode,
       loading,
       profile: effectiveProfile,
@@ -387,6 +588,7 @@ export function AuthProvider({ children }) {
       enableDevMode,
       enableRealAuth,
       effectiveProfile,
+      isAdmin,
       loading,
       profileError,
       profileLoading,

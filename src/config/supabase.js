@@ -14,13 +14,31 @@ export const SUPABASE_URL = rawUrl
 export const SUPABASE_ANON_KEY = rawKey
 export const SUPABASE_CONFIGURED = Boolean(rawUrl && rawKey)
 
+/**
+ * Clave donde Supabase guarda la sesión. La calculamos igual que
+ * `supabase-js` para poder leerla al instante al abrir la app.
+ */
+export const AUTH_STORAGE_KEY = (() => {
+  if (!SUPABASE_CONFIGURED) return ''
+
+  try {
+    const projectRef = new URL(rawUrl).hostname.split('.')[0]
+    return projectRef ? `sb-${projectRef}-auth-token` : ''
+  } catch {
+    return ''
+  }
+})()
+
 export const supabase = SUPABASE_CONFIGURED
   ? createClient(rawUrl, rawKey, {
       auth: {
-        // localStorage mantiene la sesión tras cerrar la pestaña, el navegador
-        // o reiniciar el dispositivo. Solo se borra al cerrar sesión a mano.
+        // La sesión vive en localStorage y solo la borra el cierre de sesión
+        // manual. Importante: la WebView es la ÚNICA que renueva el token; si
+        // otro cliente (servicio nativo) rota el refresh token, Supabase lo
+        // marca como reutilizado y cierra la sesión.
         storage:
           typeof window !== 'undefined' ? window.localStorage : undefined,
+        ...(AUTH_STORAGE_KEY ? { storageKey: AUTH_STORAGE_KEY } : {}),
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,

@@ -133,6 +133,8 @@ export default function SettingsPanel({ onClose }) {
   const [pinFormOpen, setPinFormOpen] = useState(false)
   const [pinDraft, setPinDraft] = useState('')
   const [pinConfirm, setPinConfirm] = useState('')
+  const [removePinOpen, setRemovePinOpen] = useState(false)
+  const [removePinDraft, setRemovePinDraft] = useState('')
   const [lockError, setLockError] = useState('')
   const [lockBusy, setLockBusy] = useState(false)
   const isBusy = Boolean(busyField)
@@ -383,6 +385,8 @@ export default function SettingsPanel({ onClose }) {
     setPinFormOpen(false)
     setPinDraft('')
     setPinConfirm('')
+    setRemovePinOpen(false)
+    setRemovePinDraft('')
     setLockError('')
     setView('lock')
 
@@ -397,6 +401,8 @@ export default function SettingsPanel({ onClose }) {
   function startPinForm() {
     setPinDraft('')
     setPinConfirm('')
+    setRemovePinOpen(false)
+    setRemovePinDraft('')
     setLockError('')
     setPinFormOpen(true)
   }
@@ -445,33 +451,95 @@ export default function SettingsPanel({ onClose }) {
     }
   }
 
-  function handleRemovePin() {
+  function startRemovePin() {
+    setPinDraft('')
+    setPinConfirm('')
+    setPinFormOpen(false)
+    setRemovePinDraft('')
+    setLockError('')
+    setRemovePinOpen(true)
+  }
+
+  function cancelRemovePin() {
+    if (lockBusy) return
+
+    setRemovePinDraft('')
+    setLockError('')
+    setRemovePinOpen(false)
+  }
+
+  async function handleRemovePin(event) {
+    event.preventDefault()
+
     if (!user?.id || lockBusy) return
 
-    const next = removeAppLockPin(user.id)
+    if (removePinDraft.length < APP_LOCK_MIN_PIN) {
+      setLockError(
+        `El PIN debe tener entre ${APP_LOCK_MIN_PIN} y ${APP_LOCK_MAX_PIN} dígitos.`,
+      )
+      return
+    }
 
-    setAppLock(next)
-    setPinFormOpen(false)
+    setLockBusy(true)
     setLockError('')
-    showToast(
-      hasAppLock(next)
-        ? 'PIN eliminado. Seguirás protegido con tu huella.'
-        : 'Bloqueo desactivado. Fiun ya no pedirá contraseña.',
-    )
+
+    try {
+      const valid = await verifyAppLockPin(user.id, removePinDraft)
+
+      if (!valid) {
+        setRemovePinDraft('')
+        setLockError('PIN incorrecto. No se ha quitado la contraseña.')
+        return
+      }
+
+      const next = removeAppLockPin(user.id)
+
+      setAppLock(next)
+      setPinFormOpen(false)
+      setRemovePinOpen(false)
+      setRemovePinDraft('')
+      showToast(
+        hasAppLock(next)
+          ? 'PIN eliminado. Seguirás protegido con tu huella.'
+          : 'Bloqueo desactivado. Fiun ya no pedirá contraseña.',
+      )
+    } catch (error) {
+      setRemovePinDraft('')
+      setLockError(error?.message || 'No se pudo comprobar el PIN.')
+    } finally {
+      setLockBusy(false)
+    }
   }
 
   async function handleToggleBiometric() {
     if (!user?.id || lockBusy) return
 
     if (appLock.biometric) {
-      const next = setAppLockBiometric(user.id, false)
+      setLockBusy(true)
+      setLockError('')
 
-      setAppLock(next)
-      showToast(
-        hasAppLock(next)
-          ? 'Huella desactivada.'
-          : 'Bloqueo desactivado. Fiun ya no pedirá contraseña.',
-      )
+      try {
+        await verifyAppLockBiometric(
+          'Confirma tu huella para desactivar el bloqueo con huella.',
+        )
+
+        const next = setAppLockBiometric(user.id, false)
+
+        setAppLock(next)
+        showToast(
+          hasAppLock(next)
+            ? 'Huella desactivada.'
+            : 'Bloqueo desactivado. Fiun ya no pedirá contraseña.',
+        )
+      } catch (error) {
+        if (!isAppLockBiometricCancel(error)) {
+          setLockError(
+            error?.message || 'No se pudo verificar tu huella. No se desactivó.',
+          )
+        }
+      } finally {
+        setLockBusy(false)
+      }
       return
     }
 
@@ -1116,8 +1184,8 @@ export default function SettingsPanel({ onClose }) {
                     <button
                       type="button"
                       className="btn btn--ghost btn--sm account-lock__remove"
-                      onClick={handleRemovePin}
-                      disabled={lockBusy}
+                      onClick={startRemovePin}
+                      disabled={lockBusy || removePinOpen}
                     >
                       Quitar
                     </button>
@@ -1134,6 +1202,63 @@ export default function SettingsPanel({ onClose }) {
                 )}
               </div>
             </div>
+
+            {removePinOpen && (
+              <form className="account-lock__form" onSubmit={handleRemovePin}>
+                <label className="customize-field">
+                  <span className="customize-field__label">
+                    Escribe tu PIN actual
+                  </span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="current-password"
+                    pattern="[0-9]*"
+                    maxLength={APP_LOCK_MAX_PIN}
+                    value={removePinDraft}
+                    placeholder="PIN actual"
+                    autoFocus
+                    onChange={(event) => {
+                      setRemovePinDraft(normalizePin(event.target.value))
+                      setLockError('')
+                    }}
+                  />
+                </label>
+
+                {lockError && (
+                  <p className="account-lock__error" role="alert">
+                    {lockError}
+                  </p>
+                )}
+
+                <div className="account-lock__form-actions">
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={cancelRemovePin}
+                    disabled={lockBusy}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn--danger btn--sm"
+                    disabled={
+                      lockBusy || removePinDraft.length < APP_LOCK_MIN_PIN
+                    }
+                  >
+                    {lockBusy ? (
+                      <LoaderCircle
+                        size={15}
+                        className="auth-spin"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    Quitar PIN
+                  </button>
+                </div>
+              </form>
+            )}
 
             {pinFormOpen && (
               <form className="account-lock__form" onSubmit={handleSavePin}>
@@ -1233,7 +1358,7 @@ export default function SettingsPanel({ onClose }) {
               </div>
             </div>
 
-            {!pinFormOpen && lockError && (
+            {!pinFormOpen && !removePinOpen && lockError && (
               <p className="account-lock__error" role="alert">
                 {lockError}
               </p>

@@ -17,6 +17,47 @@ Enlace espejo estable para descargar siempre la última versión:
 
 Supabase guarda la sesión en `localStorage` (`persistSession` + `autoRefreshToken`), así que se mantiene al cerrar la pestaña, el navegador o reiniciar el dispositivo. Solo se cierra desde el menú **⋮ → Cerrar sesión**.
 
+La WebView es el **único cliente que renueva el refresh token**. El plugin nativo guarda una copia de la sesión solo para recuperarla si el WebView pierde su almacenamiento, pero nunca llama a `/auth/v1/token`: Supabase rota el refresh token en cada renovación y, si dos clientes usan el mismo, lo marca como reutilizado y revoca la sesión (la app volvería al login sola). Por eso la sesión solo puede terminar con el cierre manual. Al arrancar, la app lee la sesión guardada y el perfil en caché al instante, y valida/renueva en segundo plano.
+
+## Funcionamiento sin conexión
+
+Fiun guarda una copia local por cuenta para que la pantalla principal siga
+mostrando contactos, solicitudes, conversaciones, historial de chat y estados
+aunque no haya señal.
+
+- **Almacenamiento:** IndexedDB (`fiun-offline-v1`) es la fuente principal y
+  localStorage guarda una copia compacta que permite pintar la interfaz en el
+  primer render sin esperar a que abra la base de datos. Todas las claves incluyen
+  el `id` del usuario y se borran al cerrar sesión.
+- **Carga cache-first / stale-while-revalidate:** al arrancar o abrir un chat se
+  hidrata primero el estado guardado y después se consulta Supabase. Si la
+  petición responde, la UI y la caché se actualizan; si falla por falta de red,
+  las listas y los mensajes ya cargados se conservan.
+- **Estados:** se guardan los estados activos con sus metadatos y URL de foto o
+  vídeo. En la web, el service worker (`public/sw.js`) mantiene también los
+  archivos multimedia públicos ya vistos para que puedan mostrarse offline.
+- **Aviso de conexión:** una banda fina estilo Windows Live Messenger aparece al
+  perder la conexión («Sin conexión · Mostrando datos guardados») y muestra
+  «Conexión restablecida» durante unos segundos al volver.
+- **Mensajes pendientes:** si envías un texto sin conexión, se guarda en una
+  cola local, se muestra como **Pendiente** y se envía automáticamente al
+  recuperar la red. Si el servidor rechaza el envío, la burbuja queda como
+  **No enviado** para no reintentarlo en bucle. Las notas de voz requieren
+  conexión para subir el archivo.
+
+En Android los archivos de la app ya viven dentro del WebView, así que la
+recarga sin conexión funciona sin depender del service worker. En la web de
+producción el service worker cachea la cáscara de la app y los archivos
+estáticos para que una recarga offline siga abriendo Fiun.
+
+## Administración
+
+Solo la cuenta **`frankeliezers@gmail.com`** puede administrar Fiun. En la pantalla principal aparece un pequeño logo con un escudo dorado junto a la búsqueda; al pulsarlo se abre el panel con todos los usuarios registrados.
+
+Desde el panel se pueden cambiar nombre, `@usuario`, correo, estado, mensaje, foto, portada y contraseña, además de suspender o eliminar cuentas. Las contraseñas actuales **nunca se muestran**: Supabase las guarda con hash y no permite leerlas. El panel las presenta como «protegida» y permite asignar una nueva.
+
+La comprobación real vive en la Edge Function `fiun-admin`, que usa la clave de servicio y rechaza cualquier llamada que no venga de la cuenta administradora. Si algún día cambia ese correo, actualiza `src/config/admin.js` y el secreto `FIUN_ADMIN_EMAIL` de la función. En desarrollo se puede previsualizar el panel con datos de ejemplo abriendo `?adminPreview=1`; esa vista no otorga permisos reales y no existe en las builds de producción.
+
 ## Mensajería en tiempo real
 
 Los chats directos usan las tablas `conversations`, `conversation_participants` y `messages` de Supabase. La app crea o recupera la conversación con `start_direct_conversation` y escucha los mensajes nuevos con Supabase Realtime, así que un mensaje enviado en un dispositivo aparece en el otro sin recargar.
@@ -31,19 +72,19 @@ Dentro de un chat, el botón del timbre envía un mensaje `kind = 'nudge'`. El z
 
 En Android el zumbido usa un plugin nativo (`FiunAlerts`): sube temporalmente el volumen de alarma y multimedia al máximo, reproduce el sonido sintetizado elegido, vibra con un patrón largo al 100 % de amplitud, enciende la pantalla y muestra la notificación **«Te han enviado un zumbido»** incluso sobre la pantalla de bloqueo. Si el usuario concede los permisos de prioridad, abre Fiun por encima de otras apps. Desde **⋮ → Herramientas → Zumbidos** se activan o desactivan los zumbidos, se elige el sonido y el botón **Probar zumbido** hace temblar toda la pantalla y reproduce el sonido elegido.
 
-Cada mensaje `kind = 'nudge'` genera además un evento en la tabla `nudges` mediante un trigger de Supabase. El servicio `FiunPriorityService` consulta `nudges` y los mensajes de texto nuevos cada 6 segundos con la sesión del usuario. Así los zumbidos y los mensajes llegan aunque la WebView esté cerrada y el teléfono bloqueado: los mensajes muestran una notificación con el remitente y un bip sintetizado, y los zumbidos despiertan la pantalla. Al abrir Fiun, la interfaz recupera el aviso pendiente para mostrar el banner y hacer temblar la pantalla.
+Cada mensaje `kind = 'nudge'` genera además un evento en la tabla `nudges` mediante un trigger de Supabase. Los zumbidos y los mensajes nuevos llegan con la WebView cerrada y el teléfono bloqueado por FCM: los mensajes muestran una notificación con el remitente y un bip sintetizado, y los zumbidos despiertan la pantalla. Al abrir Fiun, la interfaz recupera el aviso pendiente para mostrar el banner y hacer temblar la pantalla. Fiun **no** mantiene un servicio en primer plano ni deja un aviso fijo en la barra de estado.
 
 ### Notificaciones de actividad
 
 Las reacciones y comentarios de los estados siguen guardándose en `activity_notifications` para el historial, pero ya **no generan avisos**: Fiun solo muestra notificaciones de mensajes nuevos y zumbidos, que son los únicos eventos que requieren atención inmediata.
 
-Los permisos concedidos y el servicio en segundo plano se conservan al instalar una actualización encima de Fiun (misma firma y mismo paquete). Además, el receptor `FiunBootReceiver` vuelve a arrancar el servicio después de reiniciar el teléfono o de instalar una actualización.
+Los permisos concedidos se conservan al instalar una actualización encima de Fiun (misma firma y mismo paquete), así que las notificaciones siguen funcionando sin volver a pedir permiso. No hay receptor de arranque ni servicio en segundo plano que reactivar.
 
 ### Entrega instantánea con Firebase (FCM)
 
 Cuando la app está cerrada, Android puede cortar el WebSocket de Supabase Realtime. Para que los mensajes y zumbidos sigan llegando en menos de un segundo, Fiun registra el token FCM de cada dispositivo en `user_push_tokens` y dos triggers (`messages` y `nudges`) llaman por `pg_net` a la Edge Function `send-push-notification`. La función envía un mensaje **solo de datos** con `android.priority: "HIGH"`, que despierta el teléfono incluso en Doze o con la pantalla apagada.
 
-`FiunFirebaseMessagingService` recibe ese mensaje sin abrir la app y muestra el aviso con el sonido, la vibración y el encendido breve de pantalla propios de Fiun. El sondeo nativo sigue activo como respaldo y comparte la lista de IDs avisados, así que nunca se duplica un aviso. El secreto entre los triggers y la función se genera en Supabase Vault; solo hay que configurar las credenciales de Firebase. La guía completa está en [`docs/push-notifications.md`](docs/push-notifications.md).
+`FiunFirebaseMessagingService` recibe ese mensaje sin abrir la app y muestra el aviso con el sonido, la vibración y el encendido breve de pantalla propios de Fiun. Es el único camino de entrega con la app cerrada, así que Fiun nunca deja una notificación fija de servicio activo. El secreto entre los triggers y la función se genera en Supabase Vault; solo hay que configurar las credenciales de Firebase. La guía completa está en [`docs/push-notifications.md`](docs/push-notifications.md).
 
 Para no configurar nada a mano después de descargar los dos JSON de Firebase, ejecuta `npm run setup:fcm -- --service-account "ruta" --google-services "ruta" --delete-service-account`. El script valida el paquete `com.fiun.app`, copia `google-services.json`, guarda el secreto `GOOGLE_SERVICES_JSON` en GitHub y sube los secretos a Supabase si existe `SUPABASE_ACCESS_TOKEN`. Antes de cada build, `npm run check:secrets` impide que se suba una clave privada al repositorio.
 

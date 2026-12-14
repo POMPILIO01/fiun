@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabase'
+import { isNetworkError } from '../utils/network'
 import { presenceLabel } from './social'
 
 export const MESSAGE_COLUMNS =
@@ -29,19 +30,6 @@ function wait(ms) {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms)
   })
-}
-
-function isNetworkError(error) {
-  const message = String(error?.message ?? '').toLowerCase()
-
-  return (
-    message.includes('failed to fetch') ||
-    message.includes('fetch failed') ||
-    message.includes('load failed') ||
-    message.includes('networkerror') ||
-    message.includes('network request failed') ||
-    message.includes('timed out')
-  )
 }
 
 /** Estado visual de un mensaje a partir de sus recibos. */

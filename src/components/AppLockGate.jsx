@@ -27,7 +27,10 @@ export default function AppLockGate({ userId, children }) {
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [biometry, setBiometry] = useState({ available: false })
+  const [biometry, setBiometry] = useState({
+    available: false,
+    checked: false,
+  })
   const autoPrompted = useRef(false)
   const pinInput = useRef(null)
 
@@ -56,7 +59,7 @@ export default function AppLockGate({ userId, children }) {
     let active = true
 
     checkAppLockBiometry().then((info) => {
-      if (active) setBiometry(info)
+      if (active) setBiometry({ ...info, checked: true })
     })
 
     return () => {
@@ -75,7 +78,12 @@ export default function AppLockGate({ userId, children }) {
       setPin('')
       setLocked(false)
     } catch (unlockError) {
-      if (!isAppLockBiometricCancel(unlockError)) {
+      if (isAppLockBiometricCancel(unlockError)) {
+        // Al cancelar, deja el PIN listo si también está configurado.
+        if (config.pinHash) {
+          window.setTimeout(() => pinInput.current?.focus(), 120)
+        }
+      } else {
         setError(
           unlockError?.message ||
             'No se pudo verificar tu huella. Usa tu PIN o inténtalo de nuevo.',
@@ -84,21 +92,24 @@ export default function AppLockGate({ userId, children }) {
     } finally {
       setBusy(false)
     }
-  }, [busy])
+  }, [busy, config.pinHash])
 
-  // Pide la huella automáticamente al mostrar la pantalla de bloqueo.
+  // Pide la huella automáticamente al mostrar la pantalla de bloqueo, sin
+  // obligar a pulsar ningún botón de confirmación.
   useEffect(() => {
     if (!locked) {
       autoPrompted.current = false
-      return
+      return undefined
     }
 
     if (!config.biometric || !biometry.available || autoPrompted.current) {
-      return
+      return undefined
     }
 
     autoPrompted.current = true
     unlockWithBiometric()
+
+    return undefined
   }, [biometry.available, config.biometric, locked, unlockWithBiometric])
 
   // Refuerza el bloqueo al volver de segundo plano tras un rato.
@@ -173,19 +184,28 @@ export default function AppLockGate({ userId, children }) {
     }
   }, [locked])
 
+  // Enfoca el PIN en cuanto se muestra el bloqueo, salvo que la huella se vaya
+  // a pedir automáticamente (así no aparece el teclado detrás del diálogo).
   useEffect(() => {
-    if (!locked) return undefined
+    if (!locked || !config.pinHash) return undefined
+    if (config.biometric && (!biometry.checked || biometry.available)) {
+      return undefined
+    }
 
-    const timer = window.setTimeout(() => pinInput.current?.focus(), 140)
+    const timer = window.setTimeout(() => pinInput.current?.focus(), 120)
     return () => window.clearTimeout(timer)
-  }, [locked])
+  }, [
+    biometry.available,
+    biometry.checked,
+    config.biometric,
+    config.pinHash,
+    locked,
+  ])
 
-  async function handleSubmit(event) {
-    event.preventDefault()
-
+  async function submitPin(value) {
     if (busy) return
 
-    if (pin.length < APP_LOCK_MIN_PIN) {
+    if (value.length < APP_LOCK_MIN_PIN) {
       setError(`El PIN debe tener entre ${APP_LOCK_MIN_PIN} y ${APP_LOCK_MAX_PIN} dígitos.`)
       return
     }
@@ -194,7 +214,7 @@ export default function AppLockGate({ userId, children }) {
     setError('')
 
     try {
-      const valid = await verifyAppLockPin(userId, pin)
+      const valid = await verifyAppLockPin(userId, value)
 
       if (valid) {
         setPin('')
@@ -210,13 +230,37 @@ export default function AppLockGate({ userId, children }) {
     }
   }
 
+  async function handleSubmit(event) {
+    event.preventDefault()
+    await submitPin(pin)
+  }
+
+  function handlePinChange(event) {
+    const next = normalizePin(event.target.value)
+
+    if (busy) return
+
+    setPin(next)
+    setError('')
+
+    // Con el PIN completo no hace falta pulsar "Desbloquear".
+    if (
+      config.pinLength >= APP_LOCK_MIN_PIN &&
+      next.length === config.pinLength
+    ) {
+      submitPin(next)
+    }
+  }
+
   if (!locked) {
     return <div className="app-lock-gate">{children}</div>
   }
 
   const showPin = Boolean(config.pinHash)
   const showBiometric = config.biometric && biometry.available
-  const biometricUnavailable = config.biometric && !biometry.available
+  const biometryChecking = config.biometric && !biometry.checked
+  const biometricUnavailable =
+    config.biometric && biometry.checked && !biometry.available
 
   return (
     <>
@@ -246,7 +290,11 @@ export default function AppLockGate({ userId, children }) {
               ? 'Escribe tu PIN o usa tu huella para entrar.'
               : showPin
                 ? 'Escribe tu PIN de la app para entrar.'
-                : 'Usa tu huella para entrar en Fiun.'}
+                : biometryChecking
+                  ? 'Preparando tu huella digital…'
+                  : biometricUnavailable
+                    ? 'La huella no está disponible ahora mismo.'
+                    : 'Usa tu huella para entrar en Fiun.'}
           </p>
 
           {showPin && (
@@ -265,12 +313,10 @@ export default function AppLockGate({ userId, children }) {
                 maxLength={APP_LOCK_MAX_PIN}
                 value={pin}
                 placeholder="PIN"
+                disabled={busy}
                 aria-invalid={Boolean(error)}
                 aria-describedby={error ? 'app-lock-error' : undefined}
-                onChange={(event) => {
-                  setPin(normalizePin(event.target.value))
-                  setError('')
-                }}
+                onChange={handlePinChange}
               />
 
               <button

@@ -10,8 +10,7 @@ import { isNativePushAvailable } from './nativeAlerts'
  * - Navegador: Firebase Web Messaging + service worker (si hay configuración).
  *
  * La entrega en segundo plano la hace la Edge Function send-push-notification.
- * Si Firebase no está configurado, todo queda desactivado sin romper la app y
- * el sondeo nativo de FiunPriorityService sigue funcionando como respaldo.
+ * Si Firebase no está configurado, todo queda desactivado sin romper la app.
  */
 
 const WEB_CONFIG = {
