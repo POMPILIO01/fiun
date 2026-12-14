@@ -299,14 +299,18 @@ export async function blockUser(otherId) {
   if (error) throw error
 }
 
-/** Quita el bloqueo para que esa persona pueda volver a solicitar seguimiento. */
+/**
+ * Quita el bloqueo. Devuelve true si se restauró la conexión aceptada que
+ * existía antes de bloquear; false si solo se libera para nuevas solicitudes.
+ */
 export async function unblockUser(otherId) {
   const client = requireSupabase()
-  const { error } = await client.rpc('fiun_unblock_user', {
+  const { data, error } = await client.rpc('fiun_unblock_user', {
     p_other: otherId,
   })
 
   if (error) throw error
+  return data === true
 }
 
 /** Escucha cambios en solicitudes y conexiones del usuario. */

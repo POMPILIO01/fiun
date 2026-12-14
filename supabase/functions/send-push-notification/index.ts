@@ -1,7 +1,8 @@
 // Edge Function de Supabase: entrega inmediata con FCM HTTP v1.
 //
 // La disparan los triggers de `public.messages`, `public.nudges` y
-// `public.activity_notifications` mediante pg_net. No se expone al cliente:
+// `public.activity_notifications` (incluidas las solicitudes de seguimiento)
+// mediante pg_net. No se expone al cliente:
 // exige el secreto compartido guardado en Supabase Vault
 // (`x-fiun-webhook-secret`).
 //
@@ -477,6 +478,8 @@ Deno.serve(async (request) => {
 
   try {
     const isActivity = table === 'activity_notifications'
+    const isFollowRequest =
+      isActivity && String(record.kind ?? '') === 'follow_request'
     const senderId = String(
       (isActivity ? record.actor_id : record.sender_id) ?? '',
     )
@@ -503,13 +506,17 @@ Deno.serve(async (request) => {
     const notificationType = isNudge
       ? 'nudge'
       : isActivity
-        ? 'status_activity'
+        ? isFollowRequest
+          ? 'follow_request'
+          : 'status_activity'
         : 'message'
     const title = senderName
     const body = isNudge
       ? 'Te ha enviado un zumbido'
       : isActivity
-        ? statusActivityPreview(record.kind, record.body)
+        ? isFollowRequest
+          ? 'Te envió una solicitud de seguimiento'
+          : statusActivityPreview(record.kind, record.body)
         : messagePreview(record.kind, record.body)
 
     const data: Record<string, string> = {
@@ -524,6 +531,7 @@ Deno.serve(async (request) => {
       status_id: isActivity ? String(record.status_id ?? '') : '',
       activity_id: isActivity ? String(record.id ?? '') : '',
       activity_kind: isActivity ? String(record.kind ?? '') : '',
+      follow_request_id: isFollowRequest ? String(record.id ?? '') : '',
       body,
       sent_at: String(record.created_at ?? new Date().toISOString()),
     }

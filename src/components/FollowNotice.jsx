@@ -68,7 +68,7 @@ export default function FollowNotice() {
 
         <div className="follow-notice__text">
           <p id="follow-notice-text">
-            <strong>{name}</strong> quiere seguirte.
+            <strong>{name}</strong> te envió una solicitud de seguimiento.
           </p>
           <p className="follow-notice__hint">
             Si aceptas podrán chatear, enviarse zumbidos y ver sus estados.

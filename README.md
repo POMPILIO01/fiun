@@ -76,7 +76,9 @@ Cada mensaje `kind = 'nudge'` genera además un evento en la tabla `nudges` medi
 
 ### Notificaciones de actividad
 
-Cada reacción (👍 ❤️ 😂 😮) o respuesta a un estado ajeno guarda una fila en `activity_notifications` y avisa al dueño del estado: si Fiun está abierta aparece un aviso dentro de la app (y una notificación del navegador si la pestaña está en segundo plano); si está cerrada o minimizada, el trigger `fiun_activity_push` llama por `pg_net` a la Edge Function `send-push-notification`, que envía la notificación push con sonido y vibración. La lista de vistas propias no genera avisos.
+Cada reacción (👍 ❤️ 😂 😮), respuesta a un estado ajeno o solicitud de seguimiento guarda una fila en `activity_notifications` y avisa al destinatario: si Fiun está abierta aparece un aviso dentro de la app (y una notificación del navegador si la pestaña está en segundo plano); si está cerrada o minimizada, el trigger `fiun_activity_push` llama por `pg_net` a la Edge Function `send-push-notification`, que envía la notificación push con sonido y vibración. Al pulsar **Seguir**, la otra persona recibe el aviso «[nombre] te envió una solicitud de seguimiento». La lista de vistas propias no genera avisos.
+
+Al bloquear a un contacto se corta la conexión, pero se recuerda si antes eran amigos: al desbloquearlo se restaura automáticamente la conexión aceptada sin necesidad de volver a enviar o aceptar una solicitud. Las solicitudes pendientes que había recibido también se conservan.
 
 Los permisos concedidos se conservan al instalar una actualización encima de Fiun (misma firma y mismo paquete), así que las notificaciones siguen funcionando sin volver a pedir permiso. No hay receptor de arranque ni servicio en segundo plano que reactivar.
 

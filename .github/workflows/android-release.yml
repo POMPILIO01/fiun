@@ -120,10 +120,10 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Nuevos avisos al instante cuando alguien reacciona (👍 ❤️ 😂 😮) o responde a tu estado.
-            - Con Fiun abierta aparece el aviso dentro de la app; con Fiun cerrada o en segundo plano llega la notificación push con sonido y vibración, incluso con el teléfono bloqueado.
-            - Las reacciones ❤️ y 😮 ya se notifican con su propio mensaje en lugar de mezclarse con 😂.
-            - Se mantienen los avisos de mensajes nuevos y zumbidos.
+            - Nuevo aviso cuando alguien te envía una solicitud de seguimiento: «[usuario] te envió una solicitud de seguimiento».
+            - El aviso aparece dentro de la app si está abierta y llega como notificación push con sonido y vibración si está cerrada o en segundo plano.
+            - Al desbloquear a un contacto que ya era tu amigo antes del bloqueo, la amistad se restaura automáticamente sin tener que volver a seguir.
+            - Se conservan los avisos de mensajes, zumbidos, reacciones y respuestas a estados.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

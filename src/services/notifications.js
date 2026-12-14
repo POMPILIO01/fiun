@@ -71,6 +71,10 @@ export function activityNotificationBody(notification) {
     return preview ? `te respondió: “${preview}”` : 'respondió a tu estado'
   }
 
+  if (notification?.kind === 'follow_request') {
+    return 'te envió una solicitud de seguimiento'
+  }
+
   return 'interactuó con tu estado'
 }
 
@@ -80,7 +84,7 @@ export function activityNotificationMessage(notification) {
   return `${actorName} ${activityNotificationBody(notification)}`
 }
 
-/** Escucha reacciones y comentarios nuevos sobre los estados propios. */
+/** Escucha avisos nuevos: reacciones, comentarios y solicitudes de seguimiento. */
 export function subscribeToActivityNotifications(
   userId,
   { onInsert, onStatus } = {},

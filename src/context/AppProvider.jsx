@@ -1228,8 +1228,8 @@ export function AppProvider({ children, authUser = null }) {
 
   /**
    * Aviso en primer plano cuando alguien reacciona o responde a un estado
-   * propio. Con Fiun en segundo plano el aviso llega por FCM y este camino no
-   * se duplica.
+   * propio o envía una solicitud de seguimiento. Con Fiun en segundo plano el
+   * aviso llega por FCM y este camino no se duplica.
    */
   const showStatusActivityNotice = useCallback(
     async (row) => {
@@ -3923,10 +3923,11 @@ export function AppProvider({ children, authUser = null }) {
 
       const known = blockedUsers.find((item) => item.id === storeId)
       const name = known?.name ?? 'Este contacto'
+      let restored = false
 
       if (remoteUserId) {
         try {
-          await unblockUser(storeId)
+          restored = await unblockUser(storeId)
         } catch (error) {
           showToast(
             error?.message || 'No se pudo desbloquear a este contacto.',
@@ -3945,10 +3946,13 @@ export function AppProvider({ children, authUser = null }) {
       if (remoteUserId) {
         await refreshFollows()
         reloadRemoteChats()
+        refreshStatuses()
       }
 
       showToast(
-        `${name} fue desbloqueado. Ya puede volver a enviarte una solicitud.`,
+        restored
+          ? `${name} fue desbloqueado. Sigue siendo tu contacto.`
+          : `${name} fue desbloqueado. Ya puede volver a enviarte una solicitud.`,
       )
       return true
     },
@@ -3956,6 +3960,7 @@ export function AppProvider({ children, authUser = null }) {
       blockedUsers,
       currentUser.id,
       refreshFollows,
+      refreshStatuses,
       reloadRemoteChats,
       remoteUserId,
       showToast,
