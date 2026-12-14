@@ -12,6 +12,7 @@ import {
   MessageCircle,
   MoreVertical,
   Music2,
+  Pause,
   Send,
   Share2,
   Smile,
@@ -40,6 +41,8 @@ const IMAGE_STATUS_MS = 7000
 const VIDEO_FALLBACK_MS = 15000
 // Un estado de vídeo nunca retiene el carrusel más de medio minuto.
 const VIDEO_MAX_MS = 30000
+// Mantener presionado este tiempo activa la pausa; al soltar se reanuda.
+const HOLD_TO_PAUSE_MS = 240
 const EMPTY_REACTIONS = { like: 0, love: 0, funny: 0, wow: 0, mine: null }
 
 const STATUS_REACTIONS = [
@@ -125,6 +128,7 @@ export default function StatusQuickView({
   const [replyFocused, setReplyFocused] = useState(false)
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
   const [videoMuted, setVideoMuted] = useState(false)
+  const [holding, setHolding] = useState(false)
   const closeButtonRef = useRef(null)
   const surfaceRef = useRef(null)
   const videoRef = useRef(null)
@@ -134,6 +138,14 @@ export default function StatusQuickView({
   const touchRef = useRef(null)
   const suppressClickRef = useRef(0)
   const commentsListRef = useRef(null)
+  const holdTimerRef = useRef(0)
+  const holdPointerIdRef = useRef(null)
+  const holdTriggeredRef = useRef(false)
+  const playbackTimerRef = useRef({
+    statusId: null,
+    remaining: 0,
+    startedAt: 0,
+  })
 
   const activeIndex = Math.min(index, viewerList.length - 1)
   const activeStatus = viewerList[activeIndex] ?? status
@@ -154,6 +166,8 @@ export default function StatusQuickView({
     emojiPickerOpen ||
     replyFocused ||
     Boolean(commentDraft.trim())
+  // Mantener presionado el estado pausa el tiempo y el vídeo hasta soltarlo.
+  const playbackPaused = interactionPaused || holding
   // Primero se intenta el archivo cacheado localmente; si aún no está, se usa
   // la URL remota. Los ObjectURL se revocan solos al cambiar de estado.
   const videoSrc = useStatusMediaUrl(activeStatus, 'video')
@@ -230,6 +244,11 @@ export default function StatusQuickView({
   }, [emojiPickerOpen])
 
   const resetInteractions = useCallback(() => {
+    window.clearTimeout(holdTimerRef.current)
+    holdTimerRef.current = 0
+    holdPointerIdRef.current = null
+    holdTriggeredRef.current = false
+    setHolding(false)
     setMenuOpen(false)
     setCommentsOpen(false)
     setViewersOpen(false)
@@ -261,13 +280,55 @@ export default function StatusQuickView({
     setIndex(activeIndex - 1)
   }, [activeIndex, resetInteractions])
 
+  // El temporizador guarda el tiempo restante al pausar para que la barra de
+  // progreso y el avance automático sigan sincronizados al reanudar.
   useEffect(() => {
-    if (interactionPaused) return undefined
+    const timer = playbackTimerRef.current
+    const now = Date.now()
 
-    const timer = window.setTimeout(goNext, duration)
+    if (timer.statusId !== activeStatus.id) {
+      timer.statusId = activeStatus.id
+      timer.remaining = duration
+      timer.startedAt = 0
+    } else {
+      timer.remaining = Math.min(timer.remaining, duration)
+    }
 
-    return () => window.clearTimeout(timer)
-  }, [duration, goNext, interactionPaused])
+    if (playbackPaused) {
+      if (timer.startedAt) {
+        timer.remaining = Math.max(0, timer.remaining - (now - timer.startedAt))
+        timer.startedAt = 0
+      }
+      return undefined
+    }
+
+    timer.startedAt = now
+    const timeout = window.setTimeout(() => {
+      timer.remaining = 0
+      timer.startedAt = 0
+      goNext()
+    }, Math.max(0, timer.remaining))
+
+    return () => {
+      window.clearTimeout(timeout)
+
+      if (timer.startedAt) {
+        timer.remaining = Math.max(
+          0,
+          timer.remaining - (Date.now() - timer.startedAt),
+        )
+        timer.startedAt = 0
+      }
+    }
+  }, [activeStatus.id, duration, goNext, playbackPaused])
+
+  // Al desmontar el visor se cancela cualquier pulsación larga pendiente.
+  useEffect(
+    () => () => {
+      window.clearTimeout(holdTimerRef.current)
+    },
+    [],
+  )
 
   // El vídeo arranca solo en cuanto el estado queda visible. Primero intenta
   // sonar; si el WebView bloquea el autoplay con audio, se reproduce silenciado
@@ -276,7 +337,7 @@ export default function StatusQuickView({
     const video = videoRef.current
     if (!video || !videoSrc) return undefined
 
-    if (interactionPaused) {
+    if (playbackPaused) {
       video.pause()
       return undefined
     }
@@ -302,10 +363,10 @@ export default function StatusQuickView({
     return () => {
       cancelled = true
     }
-  }, [activeStatus.id, interactionPaused, videoSrc])
+  }, [activeStatus.id, playbackPaused, videoSrc])
 
   function handleVideoCanPlay(event) {
-    if (interactionPaused) return
+    if (playbackPaused) return
 
     // Si el archivo ya está completo en la caché, el navegador puede pausarlo
     // al cambiar la fuente. Reanudamos en cuanto hay fotogramas disponibles.
@@ -397,7 +458,7 @@ export default function StatusQuickView({
   ])
 
   function handleSurfaceClick(event) {
-    if (interactionPaused) return
+    if (interactionPaused || holding) return
     if (Date.now() - suppressClickRef.current < 400) return
     if (
       event.target.closest?.(
@@ -594,11 +655,75 @@ export default function StatusQuickView({
     touchRef.current = null
   }
 
+  function clearHold({ suppressClick = false } = {}) {
+    window.clearTimeout(holdTimerRef.current)
+    holdTimerRef.current = 0
+    holdPointerIdRef.current = null
+
+    if (holdTriggeredRef.current) {
+      holdTriggeredRef.current = false
+      if (suppressClick) suppressClickRef.current = Date.now()
+    }
+
+    setHolding(false)
+  }
+
+  function handleStagePointerDown(event) {
+    if (interactionPaused) return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (event.pointerType !== 'mouse' && !event.isPrimary) return
+    if (
+      event.target.closest?.(
+        'button, a, input, textarea, select, [role="menu"]',
+      )
+    ) {
+      return
+    }
+    if (holdPointerIdRef.current !== null || holdTimerRef.current) return
+
+    holdPointerIdRef.current = event.pointerId
+    holdTriggeredRef.current = false
+
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+    } catch {
+      // La captura es opcional; los eventos siguen llegando al escenario.
+    }
+
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = 0
+      holdTriggeredRef.current = true
+      setHolding(true)
+    }, HOLD_TO_PAUSE_MS)
+  }
+
+  function handleStagePointerEnd(event) {
+    if (holdPointerIdRef.current === null) return
+    if (event.pointerId !== holdPointerIdRef.current) return
+
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      } catch {
+        // La captura ya se había liberado.
+      }
+    }
+
+    clearHold({ suppressClick: event.type === 'pointerup' })
+  }
+
+  function handleStageLostPointerCapture(event) {
+    if (holdPointerIdRef.current === null) return
+    if (event.pointerId !== holdPointerIdRef.current) return
+
+    clearHold({ suppressClick: true })
+  }
+
   return (
     <div
       className={`status-viewer ${isTextOnly ? 'is-text' : 'is-media'} ${
         isVideo ? 'is-video' : ''
-      } ${interactionPaused ? 'is-paused' : ''}`.trim()}
+      } ${playbackPaused ? 'is-paused' : ''}`.trim()}
       role="dialog"
       aria-modal="true"
       aria-label={`Estado de ${activeStatus.author}`}
@@ -629,6 +754,14 @@ export default function StatusQuickView({
         className="status-viewer__stage"
         ref={surfaceRef}
         onClick={handleSurfaceClick}
+        onPointerDown={handleStagePointerDown}
+        onPointerUp={handleStagePointerEnd}
+        onPointerCancel={handleStagePointerEnd}
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'mouse') handleStagePointerEnd(event)
+        }}
+        onLostPointerCapture={handleStageLostPointerCapture}
+        onContextMenu={(event) => event.preventDefault()}
       >
         {isTextOnly ? (
           <p
@@ -650,7 +783,7 @@ export default function StatusQuickView({
             preload="auto"
             onCanPlay={handleVideoCanPlay}
             onEnded={() => {
-              if (!interactionPaused) goNext()
+              if (!playbackPaused) goNext()
             }}
           />
         ) : (
@@ -673,6 +806,13 @@ export default function StatusQuickView({
         className="status-viewer__shade status-viewer__shade--bottom"
         aria-hidden="true"
       />
+
+      {holding && (
+        <span className="status-viewer__hold" role="status" aria-live="polite">
+          <Pause size={15} fill="currentColor" aria-hidden="true" />
+          <span>En pausa</span>
+        </span>
+      )}
 
       <header className="status-viewer__top">
         <div

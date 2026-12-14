@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ChevronRight,
   Eye,
@@ -14,7 +14,74 @@ import {
   formatStatusExpiry,
   getStatusTextFontSize,
 } from '../utils/status'
+import {
+  getCachedVideoPoster,
+  getStatusVideoPoster,
+} from '../utils/videoPoster'
 import ContactAvatar from './ContactAvatar'
+
+/**
+ * Miniatura de un estado de vídeo. Muestra un fotograma real extraído del
+ * vídeo para que nunca se vea un recuadro gris en Android; si el navegador no
+ * permite capturarlo, reproduce el vídeo en silencio como respaldo.
+ */
+function ChipVideoPreview({ status, src }) {
+  const cacheKey = status.id ?? src ?? ''
+  const [poster, setPoster] = useState(() => getCachedVideoPoster(cacheKey))
+  const [failedSrc, setFailedSrc] = useState('')
+  const visiblePoster = poster || getCachedVideoPoster(cacheKey)
+
+  useEffect(() => {
+    let cancelled = false
+
+    if (!src || getCachedVideoPoster(cacheKey)) return undefined
+
+    getStatusVideoPoster(cacheKey, src).then((next) => {
+      if (cancelled) return
+
+      if (next) {
+        setPoster(next)
+        setFailedSrc('')
+      } else {
+        setFailedSrc(src)
+      }
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [cacheKey, src])
+
+  if (visiblePoster) {
+    return (
+      <img
+        className="status-own__chip-poster"
+        src={visiblePoster}
+        alt=""
+        aria-hidden="true"
+        draggable="false"
+      />
+    )
+  }
+
+  if (src && failedSrc === src) {
+    return (
+      <video
+        className="status-own__chip-video"
+        src={src}
+        autoPlay
+        muted
+        loop
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+        tabIndex={-1}
+      />
+    )
+  }
+
+  return <span className="status-own__chip-pending" aria-hidden="true" />
+}
 
 /**
  * Vista previa del estado propio (héroe o miniatura). Igual que en el visor,
@@ -86,15 +153,7 @@ function OwnStatusMedia({ status, variant = 'hero' }) {
       )
     }
 
-    return (
-      <video
-        src={videoSrc ?? undefined}
-        muted
-        playsInline
-        preload="auto"
-        aria-hidden="true"
-      />
-    )
+    return <ChipVideoPreview status={status} src={videoSrc} />
   }
 
   return null

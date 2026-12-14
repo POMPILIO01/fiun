@@ -120,9 +120,9 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - En el chat se quitó la opción «Ver perfil» del menú de tres puntos.
-            - En Configuración → Cuenta, tocar la foto de perfil o el banner abre la imagen ampliada a pantalla completa.
-            - Al subir la foto o el banner se muestra un recuadro para arrastrar, acercar y elegir el área visible antes de subirla.
+            - En la pestaña Estados, las miniaturas pequeñas de los estados de vídeo muestran ahora un fotograma real del vídeo en lugar de un recuadro gris.
+            - Mantén presionado un estado mientras lo ves para pausarlo (barra de progreso y vídeo); al soltarlo se reanuda justo donde iba.
+            - El avance automático y la barra de progreso se mantienen sincronizados después de cualquier pausa.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

@@ -2328,10 +2328,17 @@
 
 .status-own__chip-preview img,
 .status-own__chip-preview video {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
   object-position: center;
+}
+
+.status-own__chip-pending {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .status-own__chip-type {
