@@ -12,7 +12,6 @@ import {
   MessageCircle,
   MoreVertical,
   Music2,
-  Pause,
   Send,
   Share2,
   Smile,
@@ -723,7 +722,9 @@ export default function StatusQuickView({
     <div
       className={`status-viewer ${isTextOnly ? 'is-text' : 'is-media'} ${
         isVideo ? 'is-video' : ''
-      } ${playbackPaused ? 'is-paused' : ''}`.trim()}
+      } ${playbackPaused ? 'is-paused' : ''} ${
+        holding ? 'is-holding' : ''
+      }`.trim()}
       role="dialog"
       aria-modal="true"
       aria-label={`Estado de ${activeStatus.author}`}
@@ -806,13 +807,6 @@ export default function StatusQuickView({
         className="status-viewer__shade status-viewer__shade--bottom"
         aria-hidden="true"
       />
-
-      {holding && (
-        <span className="status-viewer__hold" role="status" aria-live="polite">
-          <Pause size={15} fill="currentColor" aria-hidden="true" />
-          <span>En pausa</span>
-        </span>
-      )}
 
       <header className="status-viewer__top">
         <div
