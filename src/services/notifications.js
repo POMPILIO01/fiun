@@ -1,11 +1,16 @@
 import { supabase } from '../config/supabase'
 
-export const STATUS_ACTIVITY_KINDS = [
+// Las reacciones a estados viven ahora como mensajes `status_reaction` dentro
+// del chat del contacto. En la bandeja de actividad solo quedan los
+// comentarios; los tipos antiguos de reacción se ignoran aunque lleguen de una
+// fila vieja para no duplicar contactos.
+export const STATUS_ACTIVITY_KINDS = ['status_comment']
+
+export const LEGACY_STATUS_REACTION_KINDS = [
   'status_like',
   'status_love',
   'status_funny',
   'status_wow',
-  'status_comment',
 ]
 
 export const ACTIVITY_NOTIFICATION_COLUMNS = `
@@ -82,6 +87,19 @@ export async function markActivityNotificationRead(id) {
     .from('activity_notifications')
     .update({ read_at: new Date().toISOString() })
     .eq('id', id)
+    .is('read_at', null)
+
+  if (error) throw error
+}
+
+/** Marca como leídos todos los avisos pendientes del usuario. */
+export async function markAllActivityNotificationsRead(userId) {
+  if (!supabase || !userId) return
+
+  const { error } = await supabase
+    .from('activity_notifications')
+    .update({ read_at: new Date().toISOString() })
+    .eq('recipient_id', userId)
     .is('read_at', null)
 
   if (error) throw error

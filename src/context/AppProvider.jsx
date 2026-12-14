@@ -39,8 +39,10 @@ import {
 } from '../config/chatDecorations'
 import {
   readClearedChats,
+  readHiddenMessageIds,
   readMutedConversationIds,
   writeClearedChats,
+  writeHiddenMessageIds,
   writeMutedConversationIds,
 } from '../config/chatPreferences'
 import { supabase } from '../config/supabase'
@@ -99,6 +101,7 @@ import {
   fetchActivityNotifications,
   isStatusActivityKind,
   markActivityNotificationRead,
+  markAllActivityNotificationsRead,
   subscribeToActivityNotifications,
   unsubscribeFromActivityNotifications,
 } from '../services/notifications'
@@ -545,6 +548,9 @@ export function AppProvider({ children, authUser = null }) {
   const [clearedChats, setClearedChats] = useState(() =>
     readClearedChats(currentUser.id),
   )
+  const [hiddenMessageIds, setHiddenMessageIds] = useState(() =>
+    readHiddenMessageIds(currentUser.id),
+  )
 
   const blockedUserIds = useMemo(
     () => new Set(blockedUsers.map((contact) => contact.id)),
@@ -628,18 +634,23 @@ export function AppProvider({ children, authUser = null }) {
    * mostrar el historial y los mensajes nuevos siguen llegando con normalidad.
    */
   const visibleConversations = useMemo(() => {
-    if (Object.keys(clearedChats).length === 0) return conversations
+    const hasClearedChats = Object.keys(clearedChats).length > 0
+    const hasHiddenMessages = hiddenMessageIds.size > 0
+
+    if (!hasClearedChats && !hasHiddenMessages) return conversations
 
     return conversations.map((conversation) => {
       const clearedAt = clearedChats[conversation.id]
-      if (!clearedAt) return conversation
+      const cutoff = clearedAt ? new Date(clearedAt).getTime() : NaN
+      const hasCutoff = Number.isFinite(cutoff)
 
-      const cutoff = new Date(clearedAt).getTime()
-      if (!Number.isFinite(cutoff)) return conversation
+      if (!hasCutoff && !hasHiddenMessages) return conversation
 
       const messages = Array.isArray(conversation.messages)
         ? conversation.messages.filter(
-            (message) => messageTimestamp(message) > cutoff,
+            (message) =>
+              (!hasCutoff || messageTimestamp(message) > cutoff) &&
+              !hiddenMessageIds.has(message.id),
           )
         : []
 
@@ -649,7 +660,7 @@ export function AppProvider({ children, authUser = null }) {
 
       return { ...conversation, messages }
     })
-  }, [clearedChats, conversations])
+  }, [clearedChats, conversations, hiddenMessageIds])
 
   useLayoutEffect(() => {
     const theme = getThemeById(themeId)
@@ -1572,17 +1583,41 @@ export function AppProvider({ children, authUser = null }) {
             const existingIds = new Set(
               existing.messages.map((message) => message.id),
             )
+            const incomingById = new Map(
+              incoming.messages.map((message) => [message.id, message]),
+            )
+            let hasUpdatedMessage = false
+            const refreshedMessages = existing.messages.map((message) => {
+              const fresh = incomingById.get(message.id)
+              if (!fresh) return message
+
+              const metaChanged =
+                message.kind === 'status_reaction' &&
+                JSON.stringify(message.statusMeta ?? null) !==
+                  JSON.stringify(fresh.statusMeta ?? null)
+
+              if (
+                message.text === fresh.text &&
+                message.status === fresh.status &&
+                !metaChanged
+              ) {
+                return message
+              }
+
+              hasUpdatedMessage = true
+              return { ...message, ...fresh }
+            })
             const added = incoming.messages.filter(
               (message) => !existingIds.has(message.id),
             )
 
-            if (added.length > 0) {
+            if (added.length > 0 || hasUpdatedMessage) {
               const ownBodies = new Set(
                 added
                   .filter((message) => message.senderId === remoteUserId)
                   .map((message) => message.text),
               )
-              const mergedMessages = [...existing.messages, ...added]
+              const mergedMessages = [...refreshedMessages, ...added]
                 .filter(
                   (message) =>
                     !(
@@ -1887,7 +1922,12 @@ export function AppProvider({ children, authUser = null }) {
               ...conversation,
               messages: conversation.messages.map((message) =>
                 message.id === row.id
-                  ? { ...message, status: updatedMessage.status }
+                  ? {
+                      ...message,
+                      text: updatedMessage.text,
+                      status: updatedMessage.status,
+                      statusMeta: updatedMessage.statusMeta,
+                    }
                   : message,
               ),
             }
@@ -2268,6 +2308,9 @@ export function AppProvider({ children, authUser = null }) {
           const nextReaction = current.mine === reaction ? null : reaction
 
           await saveStatusReaction(statusId, remoteUserId, nextReaction)
+          // El trigger guarda la reacción como mensaje en el chat directo:
+          // refrescamos las conversaciones para que aparezca de inmediato.
+          refreshRemoteChats({ silent: true })
           return await fetchStatusReactions(statusId, remoteUserId)
         } catch (error) {
           showToast(error?.message || 'No se pudo guardar tu reacción.')
@@ -2302,7 +2345,7 @@ export function AppProvider({ children, authUser = null }) {
       setLocalStatusReactions(map)
       return next
     },
-    [remoteUserId, showToast],
+    [refreshRemoteChats, remoteUserId, showToast],
   )
 
   const getStatusComments = useCallback(
@@ -3523,8 +3566,9 @@ export function AppProvider({ children, authUser = null }) {
     (conversationId) => {
       if (!conversationId) return
 
-      setConversations((previous) =>
-        previous.map((conversation) => {
+      setConversations((previous) => {
+        let anyChanged = false
+        const next = previous.map((conversation) => {
           if (conversation.id !== conversationId) return conversation
 
           let changed = false
@@ -3540,14 +3584,127 @@ export function AppProvider({ children, authUser = null }) {
             return { ...message, status: 'read' }
           })
 
-          return changed ? { ...conversation, messages } : conversation
-        }),
-      )
+          if (!changed) return conversation
+
+          anyChanged = true
+          return { ...conversation, messages }
+        })
+
+        return anyChanged ? next : previous
+      })
 
       if (!remoteUserId) return
       markConversationRead(conversationId).catch(() => {})
     },
     [currentUser.id, remoteUserId],
+  )
+
+  /** Marca como leídos todos los chats y avisos de actividad pendientes. */
+  const markAllChatsRead = useCallback(() => {
+    const pendingConversationIds = []
+    const pendingActivityIds = [...activityNotifications]
+      .filter((notification) => notification?.id && !notification.readAt)
+      .map((notification) => notification.id)
+
+    for (const conversation of conversationsRef.current) {
+      const hasUnread = conversation.messages.some(
+        (message) =>
+          message.senderId !== currentUser.id && message.status !== 'read',
+      )
+      if (hasUnread) pendingConversationIds.push(conversation.id)
+    }
+
+    if (pendingConversationIds.length === 0 && pendingActivityIds.length === 0) {
+      showToast('No tienes mensajes pendientes por leer.')
+      return
+    }
+
+    setConversations((previous) => {
+      let anyChanged = false
+      const next = previous.map((conversation) => {
+        let changed = false
+        const messages = conversation.messages.map((message) => {
+          if (
+            message.senderId === currentUser.id ||
+            message.status === 'read'
+          ) {
+            return message
+          }
+
+          changed = true
+          return { ...message, status: 'read' }
+        })
+
+        if (!changed) return conversation
+
+        anyChanged = true
+        return { ...conversation, messages }
+      })
+
+      return anyChanged ? next : previous
+    })
+
+    const readAt = new Date().toISOString()
+    setActivityNotifications((previous) =>
+      previous.map((notification) =>
+        notification.readAt ? notification : { ...notification, readAt },
+      ),
+    )
+
+    if (remoteUserId) {
+      for (const conversationId of pendingConversationIds) {
+        markConversationRead(conversationId).catch(() => {})
+      }
+
+      if (pendingActivityIds.length > 0) {
+        markAllActivityNotificationsRead(remoteUserId).catch(() => {})
+      }
+    }
+
+    showToast('Todo marcado como leído')
+  }, [
+    activityNotifications,
+    currentUser.id,
+    remoteUserId,
+    showToast,
+  ])
+
+  /**
+   * Oculta mensajes concretos de un chat en este dispositivo. El historial del
+   * servidor no se modifica y los mensajes nuevos siguen apareciendo.
+   */
+  const deleteMessages = useCallback(
+    (conversationId, messageIds) => {
+      const ids = [...new Set(messageIds ?? [])].filter(Boolean)
+      if (!conversationId || ids.length === 0) return false
+
+      const conversation = conversationsRef.current.find(
+        (item) => item.id === conversationId,
+      )
+
+      if (!conversation) return false
+
+      const existingIds = new Set(
+        conversation.messages.map((message) => message.id),
+      )
+      const removable = ids.filter((id) => existingIds.has(id))
+      if (removable.length === 0) return false
+
+      setHiddenMessageIds((previous) => {
+        const next = new Set(previous)
+        removable.forEach((id) => next.add(id))
+        writeHiddenMessageIds(currentUser.id, next)
+        return next
+      })
+
+      showToast(
+        removable.length === 1
+          ? 'Mensaje eliminado'
+          : `${removable.length} mensajes eliminados`,
+      )
+      return true
+    },
+    [currentUser.id, showToast],
   )
 
   const deleteConversation = useCallback(
@@ -4406,6 +4563,7 @@ export function AppProvider({ children, authUser = null }) {
     darkMode,
     decorateChat,
     deleteConversation,
+    deleteMessages,
     deleteFollowPermanently,
     deleteStatus,
     dismissFollowNotice,
@@ -4425,6 +4583,7 @@ export function AppProvider({ children, authUser = null }) {
     hasChattedWithStore,
     hasReviewedStore,
     isBlocked,
+    markAllChatsRead,
     markChatRead,
     markStatusActivityRead,
     markStatusViewed,

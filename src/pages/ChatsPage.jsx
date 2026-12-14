@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Ban,
+  CheckCheck,
   ChevronRight,
   MessageCircle,
   Palette,
@@ -25,6 +26,7 @@ import VetoedPanel from '../components/VetoedPanel'
 import { useApp } from '../context/AppContext'
 import { useLongPress } from '../hooks/useLongPress'
 import { CONNECTION } from '../services/follows'
+import { isStatusActivityKind } from '../services/notifications'
 import {
   connectionForStore,
   isVetoedConnection,
@@ -98,6 +100,7 @@ export default function ChatsPage() {
     followRequests,
     followStates,
     isBlocked,
+    markAllChatsRead,
     markStatusActivityRead,
     mutedConversationIds,
     openChatForStore,
@@ -219,7 +222,9 @@ export default function ChatsPage() {
       [...(activityNotifications ?? [])]
         .filter(
           (notification) =>
-            notification?.id && !blockedUserIds.has(notification.actorId),
+            notification?.id &&
+            isStatusActivityKind(notification.kind) &&
+            !blockedUserIds.has(notification.actorId),
         )
         .sort(
           (first, second) =>
@@ -438,27 +443,46 @@ export default function ChatsPage() {
           ) : (
             <>
               <header className="chat-pane__head">
-                <div>
-                  <h2>Chat</h2>
-                  <p>Tus conversaciones recientes</p>
+                <div className="chat-pane__head-row">
+                  <div>
+                    <h2>Chat</h2>
+                    <p>Tus conversaciones recientes</p>
+                  </div>
+                  <span
+                    className={`chat-pane__count ${
+                      unreadTotalCount > 0 ? 'is-unread' : ''
+                    }`.trim()}
+                    title={`${unreadTotalCount} ${
+                      unreadTotalCount === 1
+                        ? 'aviso pendiente de leer'
+                        : 'avisos pendientes de leer'
+                    }`}
+                    aria-label={`${unreadTotalCount} ${
+                      unreadTotalCount === 1
+                        ? 'aviso pendiente de leer'
+                        : 'avisos pendientes de leer'
+                    }`}
+                  >
+                    {unreadTotalCount > 99 ? '99+' : unreadTotalCount}
+                  </span>
                 </div>
-                <span
-                  className={`chat-pane__count ${
-                    unreadTotalCount > 0 ? 'is-unread' : ''
+                <button
+                  type="button"
+                  className={`chat-pane__mark-read ${
+                    unreadTotalCount > 0 ? 'is-active' : ''
                   }`.trim()}
-                  title={`${unreadTotalCount} ${
-                    unreadTotalCount === 1
-                      ? 'aviso pendiente de leer'
-                      : 'avisos pendientes de leer'
-                  }`}
-                  aria-label={`${unreadTotalCount} ${
-                    unreadTotalCount === 1
-                      ? 'aviso pendiente de leer'
-                      : 'avisos pendientes de leer'
-                  }`}
+                  onClick={markAllChatsRead}
+                  disabled={unreadTotalCount === 0}
+                  aria-label="Marcar todos los mensajes y avisos como leídos"
+                  title={
+                    unreadTotalCount > 0
+                      ? 'Marcar todo como leído'
+                      : 'No hay mensajes pendientes por leer'
+                  }
                 >
-                  {unreadTotalCount > 99 ? '99+' : unreadTotalCount}
-                </span>
+                  <CheckCheck size={15} aria-hidden="true" />
+                  <span>Marcar todo como leído</span>
+                </button>
               </header>
 
               <div className="chat-scroll">

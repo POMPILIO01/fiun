@@ -2444,3 +2444,77 @@
 [data-mode=dark] .status-reaction__badge {
   background: #ffffff;
 }
+
+/* Marcar todo como leído y selección múltiple de mensajes */
+[data-mode=dark] .chat-pane__mark-read {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text-soft);
+}
+
+[data-mode=dark] .chat-pane__mark-read.is-active {
+  border-color: hsl(calc(var(--ui-h, 210) - 1.5), 60%, 42%);
+  background: linear-gradient(
+    180deg,
+    hsl(calc(var(--ui-h, 210) - 3), 22%, 18%) 0%,
+    hsl(calc(var(--ui-h, 210) - 4), 22%, 13%) 100%
+  );
+  color: var(--brand-strong);
+  box-shadow: 0 2px 6px -4px #000000cc, inset 0 1px #ffffff12;
+}
+
+[data-mode=dark] .chat-pane__mark-read.is-active:hover {
+  border-color: var(--brand);
+  background: hsl(calc(var(--ui-h, 210) - 3), 24%, 20%);
+}
+
+[data-mode=dark] .thread-select-bar {
+  border-bottom-color: var(--border);
+  background: linear-gradient(
+    180deg,
+    hsl(calc(var(--ui-h, 210) - 7.5), 18%, 13%) 0%,
+    hsl(calc(var(--ui-h, 210) - 2.6), 17%, 9.6%) 100%
+  );
+  box-shadow: 0 4px 12px -10px #000000d9;
+}
+
+[data-mode=dark] .thread-select-bar__cancel,
+[data-mode=dark] .thread-select-bar__all {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+[data-mode=dark] .thread-select-bar__count {
+  color: var(--text);
+}
+
+[data-mode=dark] .message-select-mark {
+  border-color: #6c86a0;
+  background: var(--surface-2);
+  box-shadow: 0 2px 5px -3px #000000cc;
+}
+
+[data-mode=dark] .message-select-mark.is-selected {
+  border-color: var(--brand);
+  background: linear-gradient(
+    180deg,
+    hsl(calc(var(--ui-h, 210) - 2.4), 64%, 46%) 0%,
+    hsl(calc(var(--ui-h, 210) - 0.3), 72%, 34%) 100%
+  );
+}
+
+[data-mode=dark] .message-row.is-selection-mode.is-selected .message-bubble {
+  box-shadow:
+    0 0 0 2px var(--brand),
+    0 5px 12px -7px #000000cc;
+}
+
+[data-mode=dark]
+  .message-row.is-selection-mode.is-selected.is-own
+  .message-bubble {
+  box-shadow:
+    0 0 0 2px var(--surface-2),
+    0 0 0 4px var(--brand),
+    0 5px 12px -7px #000000cc;
+}

@@ -10,6 +10,7 @@ import {
   FileAudio,
   Forward,
   Images,
+  ListChecks,
   Loader2,
   MapPin,
   Mic,
@@ -119,6 +120,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     chatDecorations,
     clearConversationMessages,
     currentUser,
+    deleteMessages,
     followStates,
     forwardMessage,
     markChatRead,
@@ -141,6 +143,10 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [locating, setLocating] = useState(false)
   const [replyTarget, setReplyTarget] = useState(null)
   const [actionsMessage, setActionsMessage] = useState(null)
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [selectedMessageIds, setSelectedMessageIds] = useState(
+    () => new Set(),
+  )
   const [forwardTarget, setForwardTarget] = useState(null)
   const [highlightedMessageId, setHighlightedMessageId] = useState(null)
   const [showSwipeHint, setShowSwipeHint] = useState(readSwipeHintVisible)
@@ -195,6 +201,14 @@ export default function ChatThread({ conversation, store, onBack }) {
     () => groupMessagesByDay(visibleMessages),
     [visibleMessages],
   )
+  const selectableMessageIds = useMemo(
+    () => visibleMessages.map((message) => message.id),
+    [visibleMessages],
+  )
+  const selectedCount = selectedMessageIds.size
+  const allMessagesSelected =
+    selectableMessageIds.length > 0 &&
+    selectableMessageIds.every((id) => selectedMessageIds.has(id))
   const mediaMessages = useMemo(
     () =>
       visibleMessages.filter(
@@ -711,6 +725,56 @@ export default function ChatThread({ conversation, store, onBack }) {
     clearConversationMessages(conversation.id)
   }
 
+  function enterSelectionMode() {
+    setMenuOpen(false)
+    setEmojiOpen(false)
+    setSearchOpen(false)
+    setSearchQuery('')
+    setPreview(null)
+    setViewerMessageId(null)
+    setForwardTarget(null)
+    setActionsMessage(null)
+    setReplyTarget(null)
+    setSelectedMessageIds(new Set())
+    setSelectionMode(true)
+  }
+
+  function exitSelectionMode() {
+    setSelectionMode(false)
+    setSelectedMessageIds(new Set())
+  }
+
+  function toggleMessageSelection(messageId) {
+    if (!messageId) return
+
+    setSelectedMessageIds((previous) => {
+      const next = new Set(previous)
+      if (next.has(messageId)) next.delete(messageId)
+      else next.add(messageId)
+      return next
+    })
+  }
+
+  function toggleSelectAllMessages() {
+    if (allMessagesSelected) {
+      setSelectedMessageIds(new Set())
+      return
+    }
+
+    setSelectedMessageIds(new Set(selectableMessageIds))
+  }
+
+  function handleConfirmDeleteSelected() {
+    if (selectedMessageIds.size === 0) {
+      setConfirmAction(null)
+      return
+    }
+
+    deleteMessages(conversation.id, [...selectedMessageIds])
+    setConfirmAction(null)
+    exitSelectionMode()
+  }
+
   const presence = resolvePresence(store)
   const presenceLabel = PRESENCE_LABELS[presence]
   const personalStatus =
@@ -837,6 +901,49 @@ export default function ChatThread({ conversation, store, onBack }) {
         </div>
       </header>
 
+      {selectionMode && (
+        <div
+          className="thread-select-bar"
+          role="toolbar"
+          aria-label="Selección de mensajes"
+        >
+          <button
+            type="button"
+            className="thread-select-bar__cancel"
+            onClick={exitSelectionMode}
+            aria-label="Cancelar selección"
+            title="Cancelar selección"
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+          <strong className="thread-select-bar__count" aria-live="polite">
+            {selectedCount === 0
+              ? 'Elige mensajes'
+              : `${selectedCount} seleccionado${
+                  selectedCount === 1 ? '' : 's'
+                }`}
+          </strong>
+          <button
+            type="button"
+            className="thread-select-bar__all"
+            onClick={toggleSelectAllMessages}
+            disabled={selectableMessageIds.length === 0}
+          >
+            {allMessagesSelected ? 'Quitar todos' : 'Todos'}
+          </button>
+          <button
+            type="button"
+            className="thread-select-bar__delete"
+            onClick={() => setConfirmAction('delete-selected')}
+            disabled={selectedCount === 0}
+            aria-label="Eliminar mensajes seleccionados"
+          >
+            <Trash2 size={16} aria-hidden="true" />
+            <span>Eliminar</span>
+          </button>
+        </div>
+      )}
+
       {menuOpen && (
         <div
           ref={menuRef}
@@ -845,6 +952,21 @@ export default function ChatThread({ conversation, store, onBack }) {
           role="menu"
           aria-label={`Opciones de la conversación con ${store.name}`}
         >
+          <button
+            type="button"
+            className="thread-menu__item"
+            role="menuitem"
+            onClick={enterSelectionMode}
+            disabled={visibleMessages.length === 0}
+            title={
+              visibleMessages.length === 0
+                ? 'No hay mensajes para seleccionar'
+                : 'Elegir varios mensajes para eliminar'
+            }
+          >
+            <ListChecks size={18} aria-hidden="true" />
+            <span>Seleccionar mensajes</span>
+          </button>
           <button
             type="button"
             className="thread-menu__item"
@@ -997,7 +1119,7 @@ export default function ChatThread({ conversation, store, onBack }) {
           </div>
         )}
 
-        {showSwipeHint && visibleMessages.length > 0 && (
+        {showSwipeHint && !selectionMode && visibleMessages.length > 0 && (
           <div
             className="thread-swipe-hint"
             role="note"
@@ -1129,6 +1251,9 @@ export default function ChatThread({ conversation, store, onBack }) {
                       : null
                   }
                   highlighted={highlightedMessageId === message.id}
+                  selectionMode={selectionMode}
+                  selected={selectedMessageIds.has(message.id)}
+                  onToggleSelect={toggleMessageSelection}
                   onOpenActions={openMessageActions}
                   onOpenMedia={openMedia}
                   onJumpToMessage={jumpToMessage}
@@ -1167,7 +1292,8 @@ export default function ChatThread({ conversation, store, onBack }) {
         </button>
       )}
 
-      <div className="thread-composer">
+      {!selectionMode && (
+        <div className="thread-composer">
         {voice.error && (
           <div className="composer__voice-error" role="alert">
             <AlertCircle size={15} aria-hidden="true" />
@@ -1481,7 +1607,8 @@ export default function ChatThread({ conversation, store, onBack }) {
             </div>
           </div>
         )}
-      </div>
+        </div>
+      )}
 
       {vetoedOpen && (
         <Sheet
@@ -1660,7 +1787,11 @@ export default function ChatThread({ conversation, store, onBack }) {
           title={
             confirmAction === 'block'
               ? `Vetar / Bloquear a ${store.name}`
-              : 'Vaciar conversación'
+              : confirmAction === 'delete-selected'
+                ? selectedCount === 1
+                  ? 'Eliminar mensaje'
+                  : 'Eliminar mensajes seleccionados'
+                : 'Vaciar conversación'
           }
           subtitle={
             confirmAction === 'block'
@@ -1674,7 +1805,11 @@ export default function ChatThread({ conversation, store, onBack }) {
             <p>
               {confirmAction === 'block'
                 ? `No podrá enviarte mensajes ni solicitudes de seguimiento. Podrás desbloquearlo más tarde desde Vetados.`
-                : 'Se ocultarán todos los mensajes de este chat en este dispositivo. Los mensajes que lleguen después seguirán apareciendo con normalidad.'}
+                : confirmAction === 'delete-selected'
+                  ? selectedCount === 1
+                    ? 'Se ocultará el mensaje seleccionado solo en este dispositivo. El resto de la conversación no cambiará.'
+                    : `Se ocultarán los ${selectedCount} mensajes seleccionados solo en este dispositivo. El resto de la conversación no cambiará.`
+                  : 'Se ocultarán todos los mensajes de este chat en este dispositivo. Los mensajes que lleguen después seguirán apareciendo con normalidad.'}
             </p>
             <div className="chat-confirm__actions">
               <button
@@ -1690,10 +1825,16 @@ export default function ChatThread({ conversation, store, onBack }) {
                 onClick={
                   confirmAction === 'block'
                     ? handleConfirmBlock
-                    : handleConfirmClear
+                    : confirmAction === 'delete-selected'
+                      ? handleConfirmDeleteSelected
+                      : handleConfirmClear
                 }
               >
-                {confirmAction === 'block' ? 'Vetar / Bloquear' : 'Vaciar'}
+                {confirmAction === 'block'
+                  ? 'Vetar / Bloquear'
+                  : confirmAction === 'delete-selected'
+                    ? 'Eliminar'
+                    : 'Vaciar'}
               </button>
             </div>
           </div>

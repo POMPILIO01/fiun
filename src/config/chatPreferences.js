@@ -9,6 +9,7 @@
 
 export const CHAT_MUTED_STORAGE_PREFIX = 'fiun-chat-muted'
 export const CHAT_CLEARED_STORAGE_PREFIX = 'fiun-chat-cleared'
+export const CHAT_HIDDEN_MESSAGES_STORAGE_PREFIX = 'fiun-chat-hidden-messages'
 
 function normalizeIdList(raw) {
   if (!Array.isArray(raw)) return new Set()
@@ -78,6 +79,32 @@ export function writeClearedChats(userId, cleared) {
     window.localStorage.setItem(
       `${CHAT_CLEARED_STORAGE_PREFIX}-${userId}`,
       JSON.stringify(cleared),
+    )
+  } catch {
+    // El almacenamiento puede no estar disponible.
+  }
+}
+
+export function readHiddenMessageIds(userId) {
+  if (!userId) return new Set()
+
+  try {
+    const raw = window.localStorage.getItem(
+      `${CHAT_HIDDEN_MESSAGES_STORAGE_PREFIX}-${userId}`,
+    )
+    return normalizeIdList(JSON.parse(raw ?? '[]'))
+  } catch {
+    return new Set()
+  }
+}
+
+export function writeHiddenMessageIds(userId, ids) {
+  if (!userId) return
+
+  try {
+    window.localStorage.setItem(
+      `${CHAT_HIDDEN_MESSAGES_STORAGE_PREFIX}-${userId}`,
+      JSON.stringify([...ids].slice(-4000)),
     )
   } catch {
     // El almacenamiento puede no estar disponible.

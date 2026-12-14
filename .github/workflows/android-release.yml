@@ -120,10 +120,10 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Las reacciones a los estados ahora quedan registradas en el chat, igual que en WhatsApp: verás **«Fulano reaccionó a tu publicación con 😂 Me divierte»** (u otra reacción) con la vista previa de la publicación.
-            - Quien reacciona también ve el registro en su conversación como **«Reaccionaste a la publicación de Fulano con ❤️ Me encanta»**.
-            - La reacción llega al contacto como notificación con el nombre de quien reaccionó y el texto de la reacción, y se conserva en el historial del chat.
-            - Cambiar de reacción actualiza el mensaje ya registrado sin llenar la conversación de avisos repetidos.
+            - Las reacciones a los estados quedan únicamente dentro del chat del contacto: ya no se duplica el contacto en «Actividad de estados».
+            - Las reacciones antiguas se migraron al chat y se limpiaron los avisos duplicados de la bandeja.
+            - Nuevo modo **Seleccionar mensajes** en el menú del chat para elegir varios mensajes y eliminarlos.
+            - Nuevo botón **Marcar todo como leído** en la pantalla principal de chats.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

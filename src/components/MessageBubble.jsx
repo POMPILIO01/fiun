@@ -91,6 +91,9 @@ export default function MessageBubble({
   currentUserId,
   replyTo = null,
   highlighted = false,
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
   onOpenActions,
   onOpenMedia,
   onJumpToMessage,
@@ -239,6 +242,13 @@ export default function MessageBubble({
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if (event.isPrimary === false) return
 
+    if (selectionMode) {
+      clearLongPressTimer()
+      gestureRef.current = null
+      readyRef.current = false
+      return
+    }
+
     // Un pointerdown primario siempre inicia un gesto limpio. Así un clic que
     // terminó fuera de la burbuja nunca deja bloqueado el siguiente arrastre.
     gestureRef.current = {
@@ -386,6 +396,11 @@ export default function MessageBubble({
   }
 
   function handleContextMenu(event) {
+    if (selectionMode) {
+      event.preventDefault()
+      return
+    }
+
     const gesture = gestureRef.current
     if (gesture?.dragging) {
       event.preventDefault()
@@ -405,6 +420,13 @@ export default function MessageBubble({
   }
 
   function handleClickCapture(event) {
+    if (selectionMode) {
+      event.preventDefault()
+      event.stopPropagation()
+      onToggleSelect?.(message.id)
+      return
+    }
+
     // Las opciones de la barra de reacciones viven en un portal, pero React
     // sigue propagando sus clics por este componente: no deben bloquearse
     // aunque se toquen justo después del mantenimiento presionado.
@@ -422,13 +444,26 @@ export default function MessageBubble({
       className={`message-row ${isOwn ? 'is-own' : ''} ${
         isWaiting ? 'is-waiting' : ''
       } ${highlighted ? 'is-highlighted' : ''} ${
+        selectionMode ? 'is-selection-mode' : ''
+      } ${selectionMode && selected ? 'is-selected' : ''} ${
         swipe.dragging ? 'is-swiping' : ''
       } ${swipe.side ? `is-swiping-${swipe.side}` : ''} ${
         swipe.ready ? 'is-swipe-ready' : ''
       }`.trim()}
       style={{ '--swipe-progress': swipeProgress.toFixed(2) }}
       onClickCapture={handleClickCapture}
+      aria-selected={selectionMode ? selected : undefined}
     >
+      {selectionMode && (
+        <span
+          className={`message-select-mark ${
+            selected ? 'is-selected' : ''
+          }`.trim()}
+          aria-hidden="true"
+        >
+          {selected && <Check size={15} strokeWidth={3} />}
+        </span>
+      )}
       <span
         className="message-swipe__rail message-swipe__rail--reply"
         aria-hidden="true"
