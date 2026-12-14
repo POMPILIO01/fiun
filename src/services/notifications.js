@@ -44,26 +44,40 @@ export async function fetchActivityNotification(id) {
   return mapActivityNotification(data)
 }
 
-/** Texto que se muestra en el aviso de actividad. */
-export function activityNotificationMessage(notification) {
-  const actorName = notification?.actorName || 'Alguien'
-  const body = String(notification?.body ?? '').trim()
+/** Acción realizada sobre el estado, sin el nombre de quien la hizo. */
+export function activityNotificationBody(notification) {
+  const body = String(notification?.body ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const preview = body.length > 160 ? `${body.slice(0, 157)}…` : body
 
   if (notification?.kind === 'status_like') {
-    return `${actorName} le gustó tu estado`
+    return 'le gustó tu estado'
+  }
+
+  if (notification?.kind === 'status_love') {
+    return 'le encantó tu estado'
   }
 
   if (notification?.kind === 'status_funny') {
-    return `${actorName} se divirtió con tu estado`
+    return 'se divirtió con tu estado'
+  }
+
+  if (notification?.kind === 'status_wow') {
+    return 'le sorprendió tu estado'
   }
 
   if (notification?.kind === 'status_comment') {
-    return body
-      ? `${actorName} comentó tu estado: “${body}”`
-      : `${actorName} comentó tu estado`
+    return preview ? `te respondió: “${preview}”` : 'respondió a tu estado'
   }
 
-  return `${actorName} interactuó con tu estado`
+  return 'interactuó con tu estado'
+}
+
+/** Texto que se muestra en el aviso de actividad. */
+export function activityNotificationMessage(notification) {
+  const actorName = notification?.actorName || 'Alguien'
+  return `${actorName} ${activityNotificationBody(notification)}`
 }
 
 /** Escucha reacciones y comentarios nuevos sobre los estados propios. */

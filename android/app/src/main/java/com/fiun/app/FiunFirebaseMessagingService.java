@@ -43,6 +43,16 @@ public class FiunFirebaseMessagingService extends FirebaseMessagingService {
             return;
         }
 
+        if ("status_activity".equals(type)) {
+            // Reacciones y respuestas a un estado: mismo aviso nativo que un
+            // mensaje nuevo, identificado por la actividad para no duplicarlo.
+            String activityId = value(data, "activity_id");
+            if (activityId.isEmpty()) activityId = value(data, "message_id");
+
+            FiunMessageNotifier.show(this, senderName, body, activityId);
+            return;
+        }
+
         String messageId = value(data, "message_id");
         FiunMessageNotifier.show(this, senderName, body, messageId);
     }

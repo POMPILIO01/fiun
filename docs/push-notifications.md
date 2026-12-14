@@ -9,8 +9,9 @@ prioridad en segundo plano.
 
 1. La app guarda el token FCM del dispositivo en `public.user_push_tokens`
    mediante la RPC `fiun_register_push_token`.
-2. Un trigger `AFTER INSERT` en `public.messages` (y otro en `public.nudges`)
-   llama por `pg_net` a la Edge Function `send-push-notification`.
+2. Triggers `AFTER INSERT` en `public.messages`, `public.nudges` y
+   `public.activity_notifications` (reacciones y respuestas a estados) llaman
+   por `pg_net` a la Edge Function `send-push-notification`.
 3. La función resuelve el destinatario, busca sus tokens y envía un mensaje de
    **solo datos** con `android.priority: "HIGH"`.
 4. `FiunFirebaseMessagingService` recibe el mensaje aunque Fiun esté cerrada y
@@ -233,7 +234,7 @@ limit 10;
 -- Triggers activos
 select tgname, tgrelid::regclass
 from pg_trigger
-where tgname in ('fiun_message_push', 'fiun_nudge_push');
+where tgname in ('fiun_message_push', 'fiun_nudge_push', 'fiun_activity_push');
 ```
 
 Si `FIREBASE_*` todavía no está configurado, la función responde

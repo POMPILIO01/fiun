@@ -1,8 +1,9 @@
 // Edge Function de Supabase: entrega inmediata con FCM HTTP v1.
 //
-// La disparan los triggers de `public.messages` y `public.nudges` mediante
-// pg_net. No se expone al cliente: exige el secreto compartido guardado en
-// Supabase Vault (`x-fiun-webhook-secret`).
+// La disparan los triggers de `public.messages`, `public.nudges` y
+// `public.activity_notifications` mediante pg_net. No se expone al cliente:
+// exige el secreto compartido guardado en Supabase Vault
+// (`x-fiun-webhook-secret`).
 //
 // Variables de entorno necesarias (Supabase → Edge Functions → Secrets):
 //   FIREBASE_PROJECT_ID
@@ -222,6 +223,13 @@ async function recipientsFor(
   table: string,
   record: Record<string, unknown>,
 ) {
+  if (table === 'activity_notifications') {
+    const recipientId = String(record.recipient_id ?? '')
+    const actorId = String(record.actor_id ?? '')
+
+    return recipientId && recipientId !== actorId ? [recipientId] : []
+  }
+
   const senderId = String(record.sender_id ?? '')
 
   if (table === 'nudges') {
@@ -297,6 +305,24 @@ function messagePreview(kind: unknown, body: unknown) {
 
   if (!text) return 'Nuevo mensaje'
   return text.length > 160 ? `${text.slice(0, 157)}…` : text
+}
+
+function statusActivityPreview(kind: unknown, body: unknown) {
+  const text = String(body ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const preview = text.length > 160 ? `${text.slice(0, 157)}…` : text
+
+  if (kind === 'status_like') return '👍 Le gustó tu estado'
+  if (kind === 'status_love') return '❤️ Le encantó tu estado'
+  if (kind === 'status_funny') return '😂 Se divirtió con tu estado'
+  if (kind === 'status_wow') return '😮 Le sorprendió tu estado'
+
+  if (kind === 'status_comment') {
+    return preview ? `💬 Te respondió: “${preview}”` : '💬 Respondió a tu estado'
+  }
+
+  return '💬 Interactuó con tu estado'
 }
 
 function buildFcmMessage(
@@ -430,7 +456,11 @@ Deno.serve(async (request) => {
   const table = String(payload.table ?? '')
   const record = payload.record ?? {}
 
-  if (table !== 'messages' && table !== 'nudges') {
+  if (
+    table !== 'messages' &&
+    table !== 'nudges' &&
+    table !== 'activity_notifications'
+  ) {
     return json({ ok: true, skipped: 'unsupported_table' })
   }
 
@@ -446,7 +476,10 @@ Deno.serve(async (request) => {
   }
 
   try {
-    const senderId = String(record.sender_id ?? '')
+    const isActivity = table === 'activity_notifications'
+    const senderId = String(
+      (isActivity ? record.actor_id : record.sender_id) ?? '',
+    )
     const conversationId = String(record.conversation_id ?? '')
     const recipients = await recipientsFor(table, record)
 
@@ -467,19 +500,30 @@ Deno.serve(async (request) => {
     }
 
     const isNudge = table === 'nudges'
-    const notificationType = isNudge ? 'nudge' : 'message'
+    const notificationType = isNudge
+      ? 'nudge'
+      : isActivity
+        ? 'status_activity'
+        : 'message'
     const title = senderName
     const body = isNudge
       ? 'Te ha enviado un zumbido'
-      : messagePreview(record.kind, record.body)
+      : isActivity
+        ? statusActivityPreview(record.kind, record.body)
+        : messagePreview(record.kind, record.body)
 
     const data: Record<string, string> = {
       type: notificationType,
       sender_id: senderId,
       sender_name: senderName,
       conversation_id: conversationId,
+      // En actividad se usa el id del aviso también como message_id para que
+      // las versiones antiguas de Fiun lo traten como un mensaje normal.
       message_id: String(record.id ?? ''),
       nudge_id: isNudge ? String(record.id ?? '') : '',
+      status_id: isActivity ? String(record.status_id ?? '') : '',
+      activity_id: isActivity ? String(record.id ?? '') : '',
+      activity_kind: isActivity ? String(record.kind ?? '') : '',
       body,
       sent_at: String(record.created_at ?? new Date().toISOString()),
     }

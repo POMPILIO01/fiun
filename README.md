@@ -76,13 +76,13 @@ Cada mensaje `kind = 'nudge'` genera además un evento en la tabla `nudges` medi
 
 ### Notificaciones de actividad
 
-Las reacciones y comentarios de los estados siguen guardándose en `activity_notifications` para el historial, pero ya **no generan avisos**: Fiun solo muestra notificaciones de mensajes nuevos y zumbidos, que son los únicos eventos que requieren atención inmediata.
+Cada reacción (👍 ❤️ 😂 😮) o respuesta a un estado ajeno guarda una fila en `activity_notifications` y avisa al dueño del estado: si Fiun está abierta aparece un aviso dentro de la app (y una notificación del navegador si la pestaña está en segundo plano); si está cerrada o minimizada, el trigger `fiun_activity_push` llama por `pg_net` a la Edge Function `send-push-notification`, que envía la notificación push con sonido y vibración. La lista de vistas propias no genera avisos.
 
 Los permisos concedidos se conservan al instalar una actualización encima de Fiun (misma firma y mismo paquete), así que las notificaciones siguen funcionando sin volver a pedir permiso. No hay receptor de arranque ni servicio en segundo plano que reactivar.
 
 ### Entrega instantánea con Firebase (FCM)
 
-Cuando la app está cerrada, Android puede cortar el WebSocket de Supabase Realtime. Para que los mensajes y zumbidos sigan llegando en menos de un segundo, Fiun registra el token FCM de cada dispositivo en `user_push_tokens` y dos triggers (`messages` y `nudges`) llaman por `pg_net` a la Edge Function `send-push-notification`. La función envía un mensaje **solo de datos** con `android.priority: "HIGH"`, que despierta el teléfono incluso en Doze o con la pantalla apagada.
+Cuando la app está cerrada, Android puede cortar el WebSocket de Supabase Realtime. Para que los mensajes, zumbidos y avisos de actividad de los estados sigan llegando en menos de un segundo, Fiun registra el token FCM de cada dispositivo en `user_push_tokens` y tres triggers (`messages`, `nudges` y `activity_notifications`) llaman por `pg_net` a la Edge Function `send-push-notification`. La función envía un mensaje **solo de datos** con `android.priority: "HIGH"`, que despierta el teléfono incluso en Doze o con la pantalla apagada.
 
 `FiunFirebaseMessagingService` recibe ese mensaje sin abrir la app y muestra el aviso con el sonido, la vibración y el encendido breve de pantalla propios de Fiun. Es el único camino de entrega con la app cerrada, así que Fiun nunca deja una notificación fija de servicio activo. El secreto entre los triggers y la función se genera en Supabase Vault; solo hay que configurar las credenciales de Firebase. La guía completa está en [`docs/push-notifications.md`](docs/push-notifications.md).
 

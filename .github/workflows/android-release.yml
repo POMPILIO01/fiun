@@ -120,10 +120,10 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Menú de tres puntos en la cabecera del chat con opciones funcionales: Ver perfil, Buscar en el chat, Fotos, videos y archivos, Silenciar notificaciones, Vetar / Bloquear y Vaciar conversación.
-            - Nueva opción «Personalizar» dentro de ese menú: elige entre 10 colores de fondo para el chat.
-            - Cada fondo incluye el logo y el nombre Fiun con estilo acuático, fusionado con el color actual de la aplicación.
-            - El fondo elegido se aplica al instante, se guarda por conversación y se puede quitar cuando quieras.
+            - Nuevos avisos al instante cuando alguien reacciona (👍 ❤️ 😂 😮) o responde a tu estado.
+            - Con Fiun abierta aparece el aviso dentro de la app; con Fiun cerrada o en segundo plano llega la notificación push con sonido y vibración, incluso con el teléfono bloqueado.
+            - Las reacciones ❤️ y 😮 ya se notifican con su propio mensaje en lugar de mezclarse con 😂.
+            - Se mantienen los avisos de mensajes nuevos y zumbidos.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

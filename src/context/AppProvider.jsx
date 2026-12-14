@@ -93,6 +93,13 @@ import {
   setNudgesEnabled as setNativeNudgesEnabled,
 } from '../services/nativeAlerts'
 import {
+  activityNotificationBody,
+  activityNotificationMessage,
+  fetchActivityNotification,
+  subscribeToActivityNotifications,
+  unsubscribeFromActivityNotifications,
+} from '../services/notifications'
+import {
   cacheStatusMedia,
   deleteStatusMedia,
   prefetchStatusMedia,
@@ -571,6 +578,8 @@ export function AppProvider({ children, authUser = null }) {
   const localStatusCommentsRef = useRef({})
   const localStatusViewersRef = useRef({})
   const nudgeSeenRef = useRef(new Set())
+  const activitySeenRef = useRef(new Set())
+  const activityTimerRef = useRef(0)
   const nudgeTimerRef = useRef(0)
   const nudgeBannerTimerRef = useRef(0)
   const lastNudgeSentAtRef = useRef(0)
@@ -1217,6 +1226,72 @@ export function AppProvider({ children, authUser = null }) {
     }, 8000)
   }, [nudgesEnabled, remoteUserId])
 
+  /**
+   * Aviso en primer plano cuando alguien reacciona o responde a un estado
+   * propio. Con Fiun en segundo plano el aviso llega por FCM y este camino no
+   * se duplica.
+   */
+  const showStatusActivityNotice = useCallback(
+    async (row) => {
+      const notificationId = row?.id
+      if (!notificationId) return
+      if (activitySeenRef.current.has(notificationId)) return
+
+      activitySeenRef.current.add(notificationId)
+      window.clearTimeout(activityTimerRef.current)
+      activityTimerRef.current = window.setTimeout(() => {
+        activitySeenRef.current.clear()
+      }, 120_000)
+
+      const actorId = row.actor_id
+      if (!actorId || actorId === remoteUserId) return
+      if (blockedUserIdsRef.current.has(actorId)) return
+
+      let notification = null
+      try {
+        notification = await fetchActivityNotification(notificationId)
+      } catch {
+        // Si falla la carga del perfil usamos los datos del propio aviso.
+      }
+
+      if (!notification) {
+        notification = {
+          id: notificationId,
+          actorId,
+          actorName: 'Alguien',
+          actorPhoto: '',
+          kind: row.kind,
+          body: row.body ?? '',
+          statusId: row.status_id,
+          createdAt: row.created_at,
+        }
+      }
+
+      if (blockedUserIdsRef.current.has(actorId)) return
+
+      const message = activityNotificationMessage(notification)
+      const appVisible = isNativeApp
+        ? nativeAppActiveRef.current && document.visibilityState === 'visible'
+        : document.visibilityState === 'visible' && document.hasFocus()
+
+      // Con la app en segundo plano en Android, el aviso push nativo ya se
+      // muestra, suena y vibra; la WebView no debe duplicarlo.
+      if (isNativeApp && !appVisible) return
+
+      playReceiveBeep()
+
+      if (appVisible) {
+        showToast(message)
+      } else {
+        showMessageNotification(
+          notification.actorName,
+          activityNotificationBody(notification),
+        )
+      }
+    },
+    [remoteUserId, showToast],
+  )
+
   /** Aviso y bip para mensajes recibidos; nunca para los enviados. */
   const playIncomingMessageSound = useCallback((message) => {
     const messageId =
@@ -1541,6 +1616,7 @@ export function AppProvider({ children, authUser = null }) {
       appListener?.remove()
       window.clearTimeout(nudgeTimerRef.current)
       window.clearTimeout(nudgeBannerTimerRef.current)
+      window.clearTimeout(activityTimerRef.current)
       window.clearTimeout(messageSoundTimerRef.current)
     }
   }, [
@@ -1792,6 +1868,27 @@ export function AppProvider({ children, authUser = null }) {
     remoteUserId,
     triggerNudge,
   ])
+
+  // Reacciones y respuestas a estados propios: aviso al instante si Fiun está
+  // abierto (Android en segundo plano lo recibe por FCM).
+  useEffect(() => {
+    if (!remoteUserId) return undefined
+
+    const channel = subscribeToActivityNotifications(remoteUserId, {
+      onInsert: (row) => {
+        showStatusActivityNotice(row)
+      },
+      onStatus: (status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          window.setTimeout(() => {
+            setRealtimeKey((previous) => previous + 1)
+          }, 2500)
+        }
+      },
+    })
+
+    return () => unsubscribeFromActivityNotifications(channel)
+  }, [realtimeKey, remoteUserId, showStatusActivityNotice])
 
   const selectTab = useCallback(
     (tab) => {
