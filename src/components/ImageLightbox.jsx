@@ -24,7 +24,25 @@ export default function ImageLightbox({ image, alt = '', onClose }) {
 
     document.addEventListener('keydown', handleKeyDown)
 
-    // En Android, el botón atrás debe cerrar solo la foto y no el chat.
+    // En Android el botón atrás navega por el historial del WebView. Apilamos
+    // una entrada para que ese atrás cierre solo el visor y no el chat.
+    const canStackHistory = Boolean(window.history.state?.fiun)
+    if (canStackHistory) {
+      window.history.pushState(
+        { ...window.history.state, fiunLightbox: true },
+        '',
+      )
+    }
+
+    function handlePopState() {
+      onClose()
+    }
+
+    if (canStackHistory) {
+      window.addEventListener('popstate', handlePopState)
+    }
+
+    // Respaldo por si el botón atrás llega desde el plugin nativo.
     let backHandle = null
     let active = true
 
@@ -41,7 +59,13 @@ export default function ImageLightbox({ image, alt = '', onClose }) {
       active = false
       document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('popstate', handlePopState)
       backHandle?.remove()
+
+      // Al cerrar con la X o tocando fuera, quitamos la entrada apilada.
+      if (canStackHistory && window.history.state?.fiunLightbox) {
+        window.history.back()
+      }
     }
   }, [onClose])
 
