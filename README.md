@@ -8,7 +8,7 @@ Cada compilación (`npm run build`) genera `version.json` con la versión y un `
 
 En Android el aviso consulta la última release de GitHub. La descarga empieza automáticamente en segundo plano, con progreso visible, usando el espejo de Supabase (`/functions/v1/fiun-update`) y GitHub como respaldo. Al terminar, el botón **Instalar actualización** abre el instalador del sistema. Android siempre muestra su diálogo de confirmación para APKs instalados manualmente, pero no vuelve a pedir los permisos de la app. Todas las builds se firman con la misma keystore (`android/app/fiun-release.keystore`), así que la actualización se instala encima sin desinstalar y conserva sesión, permisos, servicio y datos.
 
-El workflow **Android release** (`.github/workflows/android-release.yml`) se ejecuta en cada push a `main`: compila la web, sincroniza Capacitor, genera el APK firmado y publica una release con la versión base de `package.json` y el número de ejecución (por ejemplo, `v1.11.3`). Al abrir la app, esa release aparece como actualización disponible.
+El workflow **Android release** (`.github/workflows/android-release.yml`) se ejecuta en cada push a `main`: compila la web, sincroniza Capacitor, genera el APK firmado y publica una release con la versión exacta de `package.json` (por ejemplo, `v1.14.54`). Antes de publicar hay que subir el patch de `package.json`, de modo que la nueva release siempre sea mayor que la instalada y aparezca como actualización disponible.
 
 Enlace espejo estable para descargar siempre la última versión:
 `https://wihrlboytacfkwxebwjm.supabase.co/functions/v1/fiun-update`
