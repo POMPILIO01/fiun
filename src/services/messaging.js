@@ -372,6 +372,22 @@ export async function uploadChatImage(userId, conversationId, file) {
     )
   }
 
+  const storageMessage = String(lastError?.message ?? '')
+  const storageCode = String(lastError?.errorCode ?? '')
+
+  if (
+    storageCode === 'InvalidMimeType' ||
+    /mime type|invalid_mime_type/i.test(storageMessage)
+  ) {
+    throw new Error(
+      'El servidor no aceptó el formato de esa imagen. Prueba con una foto JPG, PNG o WEBP.',
+    )
+  }
+
+  if (/exceeded the maximum allowed size|payload too large/i.test(storageMessage)) {
+    throw new Error('La foto es demasiado grande. Elige una imagen más ligera.')
+  }
+
   throw lastError ?? new Error('No se pudo subir la foto.')
 }
 
