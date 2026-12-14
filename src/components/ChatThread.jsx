@@ -21,7 +21,6 @@ import { formatAudioTime } from '../utils/audio'
 import {
   PRESENCE_LABELS,
   groupMessagesByDay,
-  messagePreview,
   resolvePresence,
 } from '../utils/chat'
 import { formatTime } from '../utils/format'
@@ -30,6 +29,7 @@ import ContactAvatar from './ContactAvatar'
 import ForwardSheet from './ForwardSheet'
 import ImageLightbox from './ImageLightbox'
 import MessageBubble from './MessageBubble'
+import MessagePreview from './MessagePreview'
 import Sheet from './Sheet'
 
 function vetoedBody(message) {
@@ -429,9 +429,30 @@ export default function ChatThread({ conversation, store, onBack }) {
       return
     }
 
+    // Si el mensaje reenvía una respuesta, conservamos la cita para que se
+    // entienda el contexto en la conversación de destino.
+    const quoted = message.replyToId
+      ? (messagesById.get(message.replyToId) ?? null)
+      : null
+    const inheritedQuote =
+      !quoted && message.forwardQuote ? message.forwardQuote : null
+
     setActionsMessage(null)
     setEmojiOpen(false)
-    setForwardTarget(message)
+    setForwardTarget({
+      ...message,
+      forwardQuote: quoted
+        ? {
+            kind: quoted.kind ?? 'text',
+            body: quoted.text ?? '',
+            attachmentUrl: quoted.attachmentUrl ?? '',
+            audioDurationMs: quoted.audioDurationMs ?? 0,
+            senderId: quoted.senderId ?? null,
+            senderName:
+              quoted.senderId === currentUser.id ? 'Tú' : store.name,
+          }
+        : inheritedQuote,
+    })
   }
 
   function dismissSwipeHint() {
@@ -895,9 +916,7 @@ export default function ChatThread({ conversation, store, onBack }) {
                   ? 'Respondiendo a tu mensaje'
                   : `Respondiendo a ${store.name}`}
               </span>
-              <span className="composer-reply__text">
-                {messagePreview(replyTarget)}
-              </span>
+              <MessagePreview message={replyTarget} variant="composer" />
             </span>
             <button
               type="button"
@@ -1210,7 +1229,7 @@ export default function ChatThread({ conversation, store, onBack }) {
                   ? 'Tú'
                   : store.name}
               </strong>
-              <span>{messagePreview(actionsMessage)}</span>
+              <MessagePreview message={actionsMessage} variant="sheet" />
             </div>
 
             <button

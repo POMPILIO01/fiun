@@ -6,13 +6,15 @@ import {
   Clock3,
   Ellipsis,
   Forward,
+  Image as ImageIcon,
   MapPin,
   Reply,
 } from 'lucide-react'
-import { messagePreview } from '../utils/chat'
+import { locationUrlFromText } from '../utils/chat'
 import { formatTime } from '../utils/format'
 import AudioMessagePlayer from './AudioMessagePlayer'
 import ImageLightbox from './ImageLightbox'
+import MessagePreview from './MessagePreview'
 
 const SWIPE_SLOP = 8
 const SWIPE_TRIGGER = 64
@@ -42,17 +44,6 @@ const STATUS_META = {
 }
 
 const URL_PATTERN = /(https?:\/\/[^\s]+)/g
-
-const LOCATION_PREFIX = '📍 Ubicación compartida'
-
-function locationUrlFromText(text) {
-  const value = String(text ?? '')
-
-  if (!value.startsWith(LOCATION_PREFIX)) return null
-
-  const match = value.match(/https?:\/\/[^\s]+/)
-  return match?.[0] ?? null
-}
 
 function StatusIcon({ status }) {
   if (status === 'pending') return <Clock3 size={12} aria-hidden="true" />
@@ -96,6 +87,7 @@ export default function MessageBubble({
   onForward,
 }) {
   const [lightboxOpen, setLightboxOpen] = useState(false)
+  const [imageFailed, setImageFailed] = useState(false)
   const [swipe, setSwipe] = useState({
     offset: 0,
     side: null,
@@ -128,6 +120,18 @@ export default function MessageBubble({
     replyTo?.senderId === currentUserId
       ? 'Tú'
       : senderName?.trim() || 'Contacto'
+  const forwardQuoteName = (() => {
+    const quote = message.forwardQuote
+    if (!quote) return ''
+
+    if (quote.senderId && quote.senderId === currentUserId) return 'Tú'
+
+    if (quote.senderId && quote.senderId === message.senderId) {
+      return isOwn ? 'Tú' : senderName?.trim() || 'Contacto'
+    }
+
+    return quote.senderName?.trim() || 'Contacto'
+  })()
   const swipeProgress = Math.min(1, Math.abs(swipe.offset) / SWIPE_TRIGGER)
 
   function updateSwipe(next) {
@@ -315,10 +319,28 @@ export default function MessageBubble({
               title="Ir al mensaje citado"
             >
               <span className="message-quote__name">{quoteName}</span>
-              <span className="message-quote__text">
-                {messagePreview(replyTo)}
-              </span>
+              <MessagePreview message={replyTo} variant="quote" />
             </button>
+          )}
+
+          {message.forwardQuote && (
+            <div
+              className="message-quote message-quote--forward"
+              title="Cita del mensaje original"
+            >
+              <span className="message-quote__name">
+                {forwardQuoteName}
+              </span>
+              <MessagePreview
+                message={{
+                  kind: message.forwardQuote.kind ?? 'text',
+                  text: message.forwardQuote.body ?? '',
+                  attachmentUrl: message.forwardQuote.attachmentUrl ?? '',
+                  audioDurationMs: message.forwardQuote.audioDurationMs ?? 0,
+                }}
+                variant="quote"
+              />
+            </div>
           )}
 
           {isNudge ? (
@@ -343,13 +365,21 @@ export default function MessageBubble({
                 aria-label="Abrir la foto a pantalla completa"
                 title="Abrir foto"
               >
-                <img
-                  className="message-bubble__image"
-                  src={message.attachmentUrl}
-                  alt={isOwn ? 'Foto enviada' : 'Foto recibida'}
-                  loading="lazy"
-                  draggable={false}
-                />
+                {imageFailed ? (
+                  <span className="message-bubble__image-fallback">
+                    <ImageIcon size={18} aria-hidden="true" />
+                    <span>Foto</span>
+                  </span>
+                ) : (
+                  <img
+                    className="message-bubble__image"
+                    src={message.attachmentUrl}
+                    alt={isOwn ? 'Foto enviada' : 'Foto recibida'}
+                    loading="lazy"
+                    draggable={false}
+                    onError={() => setImageFailed(true)}
+                  />
+                )}
               </button>
               {lightboxOpen && (
                 <ImageLightbox

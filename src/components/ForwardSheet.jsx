@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Loader2, Search, Send, X } from 'lucide-react'
 import { useApp } from '../context/AppContext'
-import { connectionForStore, isVetoedConnection, messagePreview } from '../utils/chat'
+import { connectionForStore, isVetoedConnection } from '../utils/chat'
 import { formatLastSeen, normalizeText } from '../utils/format'
 import ContactAvatar from './ContactAvatar'
+import MessagePreview from './MessagePreview'
 import Sheet from './Sheet'
 
 function ForwardContact({ store, busy, disabled, onPick }) {
@@ -109,7 +110,7 @@ export default function ForwardSheet({
     >
       <div className="message-actions__preview message-actions__preview--forward">
         <strong>Mensaje a reenviar</strong>
-        <span>{messagePreview(message)}</span>
+        <MessagePreview message={message} variant="forward" />
       </div>
 
       <div className="sheet-search">

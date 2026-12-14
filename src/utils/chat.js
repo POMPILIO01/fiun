@@ -49,7 +49,17 @@ export function sortConversationsByRecent(conversations) {
   )
 }
 
-const LOCATION_PREFIX = '📍 Ubicación compartida'
+export const LOCATION_PREFIX = '📍 Ubicación compartida'
+
+/** Enlace al mapa de un mensaje de ubicación compartida. */
+export function locationUrlFromText(text) {
+  const value = String(text ?? '')
+
+  if (!value.startsWith(LOCATION_PREFIX)) return null
+
+  const match = value.match(/https?:\/\/[^\s]+/)
+  return match?.[0] ?? null
+}
 
 /**
  * Texto corto que representa un mensaje en citas, reenvíos y vistas previas.

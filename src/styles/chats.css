@@ -4827,6 +4827,7 @@
   margin-bottom: 4px;
   font-size: 10px;
   font-weight: 700;
+  line-height: 1.2;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   opacity: 0.72;
@@ -4849,6 +4850,7 @@
   background: var(--brand-soft);
   color: inherit;
   font: inherit;
+  line-height: 1.35;
   text-align: left;
   white-space: normal;
   cursor: pointer;
@@ -4895,6 +4897,130 @@
 
 .message-row.is-own .message-quote__text {
   color: rgba(255, 255, 255, 0.86);
+}
+
+/* Vista previa enriquecida de un mensaje citado o reenviado. */
+.message-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.message-preview__thumb {
+  display: block;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: var(--surface);
+  object-fit: cover;
+}
+
+.message-preview__icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+.message-preview__label {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-preview--text .message-preview__label {
+  display: -webkit-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.message-preview__context {
+  display: block;
+  flex-basis: 100%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-preview__context-author {
+  font-weight: 700;
+}
+
+.message-row.is-own .message-quote .message-preview__context {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.message-quote--forward {
+  cursor: default;
+}
+
+/* Dentro de la cita de la burbuja la miniatura es más pequeña. */
+.message-quote .message-preview {
+  gap: 6px;
+}
+
+.message-quote .message-preview__thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+}
+
+.message-quote .message-preview__icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+}
+
+.message-quote .message-preview__label {
+  color: var(--text-soft);
+  font-size: 11.5px;
+}
+
+.message-quote .message-preview--text .message-preview__label {
+  display: block;
+  -webkit-line-clamp: unset;
+  white-space: nowrap;
+}
+
+.message-row.is-own .message-quote .message-preview__label {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.message-row.is-own .message-quote .message-preview__icon {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.message-bubble__image-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
 }
 
 .message-menu {
@@ -4999,6 +5125,27 @@
   white-space: nowrap;
 }
 
+.composer-reply .message-preview {
+  gap: 7px;
+}
+
+.composer-reply .message-preview__thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+}
+
+.composer-reply .message-preview__icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+
+.composer-reply .message-preview__label {
+  color: var(--text-soft);
+  font-size: 11.5px;
+}
+
 .composer-reply__close {
   display: grid;
   place-items: center;
@@ -5046,15 +5193,32 @@
   font-weight: 800;
 }
 
-.message-actions__preview span {
-  display: -webkit-box;
-  overflow: hidden;
+.message-actions__preview .message-preview {
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 4px;
   color: var(--text-soft);
   font-size: 12.5px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+}
+
+.message-actions__preview .message-preview__thumb {
+  width: 58px;
+  height: 58px;
+  border-radius: 10px;
+}
+
+.message-actions__preview .message-preview__icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+}
+
+.message-actions__preview .message-preview__label {
+  padding-top: 1px;
+}
+
+.message-actions__preview .message-preview--text .message-preview__label {
+  -webkit-line-clamp: 3;
 }
 
 .message-actions__preview--forward {

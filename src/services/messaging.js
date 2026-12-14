@@ -3,7 +3,7 @@ import { isNetworkError } from '../utils/network'
 import { presenceLabel } from './social'
 
 export const MESSAGE_COLUMNS =
-  'id, conversation_id, sender_id, body, kind, attachment_url, attachment_duration_ms, reply_to_id, forwarded, created_at, edited_at, deleted_at, delivered_at, read_at'
+  'id, conversation_id, sender_id, body, kind, attachment_url, attachment_duration_ms, reply_to_id, forwarded, forward_quote, created_at, edited_at, deleted_at, delivered_at, read_at'
 
 export const CONVERSATION_COLUMNS = `
   id,
@@ -50,6 +50,10 @@ export function mapMessage(row, reactions = []) {
     audioDurationMs: Math.max(0, Number(row.attachment_duration_ms) || 0),
     replyToId: row.reply_to_id ?? null,
     forwarded: Boolean(row.forwarded),
+    forwardQuote:
+      row.forward_quote && typeof row.forward_quote === 'object'
+        ? row.forward_quote
+        : null,
     reactions: Array.isArray(reactions) ? reactions : [],
     sentAt: row.created_at,
     status: messageStatus(row),
@@ -200,7 +204,7 @@ export async function sendTextMessage(
   conversationId,
   senderId,
   body,
-  { replyToId = null, forwarded = false } = {},
+  { replyToId = null, forwarded = false, forwardQuote = null } = {},
 ) {
   const client = requireSupabase()
   const { data, error } = await client
@@ -211,6 +215,7 @@ export async function sendTextMessage(
       body,
       ...(replyToId ? { reply_to_id: replyToId } : {}),
       ...(forwarded ? { forwarded: true } : {}),
+      ...(forwardQuote ? { forward_quote: forwardQuote } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single()
@@ -319,6 +324,7 @@ export async function createAudioMessage(
     body = 'Nota de voz',
     replyToId = null,
     forwarded = false,
+    forwardQuote = null,
   } = {},
 ) {
   if (!audioUrl) throw new Error('Falta el archivo de la nota de voz.')
@@ -335,6 +341,7 @@ export async function createAudioMessage(
       attachment_duration_ms: Math.max(0, Math.round(Number(durationMs) || 0)),
       ...(replyToId ? { reply_to_id: replyToId } : {}),
       ...(forwarded ? { forwarded: true } : {}),
+      ...(forwardQuote ? { forward_quote: forwardQuote } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single()
@@ -443,7 +450,13 @@ export async function uploadChatImage(userId, conversationId, file) {
 export async function createImageMessage(
   conversationId,
   senderId,
-  { imageUrl, body = 'Foto', replyToId = null, forwarded = false } = {},
+  {
+    imageUrl,
+    body = 'Foto',
+    replyToId = null,
+    forwarded = false,
+    forwardQuote = null,
+  } = {},
 ) {
   if (!imageUrl) throw new Error('Falta el archivo de la foto.')
 
@@ -458,6 +471,7 @@ export async function createImageMessage(
       attachment_url: imageUrl,
       ...(replyToId ? { reply_to_id: replyToId } : {}),
       ...(forwarded ? { forwarded: true } : {}),
+      ...(forwardQuote ? { forward_quote: forwardQuote } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single()

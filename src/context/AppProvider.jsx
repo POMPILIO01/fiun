@@ -235,6 +235,44 @@ function sortMessages(messages) {
 }
 
 /**
+ * Copia ligera de la cita para los mensajes reenviados.
+ *
+ * El mensaje original vive en otra conversación, así que no se puede reutilizar
+ * su `reply_to_id`. Guardamos solo lo necesario para pintar la cita (autor,
+ * tipo, texto y archivo) con un tamaño acotado.
+ */
+function sanitizeForwardQuote(quote) {
+  if (!quote || typeof quote !== 'object') return null
+
+  const body = String(quote.body ?? '').slice(0, 1000)
+  const attachmentUrl =
+    typeof quote.attachmentUrl === 'string' ? quote.attachmentUrl : ''
+  const senderName = String(quote.senderName ?? '').slice(0, 80)
+  const kind =
+    typeof quote.kind === 'string' && quote.kind
+      ? quote.kind
+      : attachmentUrl
+        ? 'image'
+        : 'text'
+  const audioDurationMs = Math.max(
+    0,
+    Math.round(Number(quote.audioDurationMs) || 0),
+  )
+
+  if (!body && !attachmentUrl) return null
+
+  return {
+    kind,
+    body,
+    senderName,
+    senderId:
+      typeof quote.senderId === 'string' ? quote.senderId : null,
+    attachmentUrl,
+    audioDurationMs,
+  }
+}
+
+/**
  * Vuelve a colocar los mensajes pendientes de la cola en sus conversaciones.
  * Sirve cuando Supabase reemplaza la lista (al arrancar o al refrescar) y evita
  * que un mensaje escrito sin conexión desaparezca de la interfaz.
@@ -3092,6 +3130,7 @@ export function AppProvider({ children, authUser = null }) {
       const targetName = targetStore?.name?.trim() || 'tu contacto'
       const body =
         String(message.text ?? '').trim() || messagePreview(message)
+      const forwardQuote = sanitizeForwardQuote(message.forwardQuote)
 
       if (remoteUserId) {
         if (!isBrowserOnline()) {
@@ -3131,16 +3170,19 @@ export function AppProvider({ children, authUser = null }) {
             row = await createImageMessage(conversation.id, remoteUserId, {
               imageUrl: message.attachmentUrl,
               forwarded: true,
+              forwardQuote,
             })
           } else if (message.kind === 'audio' && message.attachmentUrl) {
             row = await createAudioMessage(conversation.id, remoteUserId, {
               audioUrl: message.attachmentUrl,
               durationMs: message.audioDurationMs,
               forwarded: true,
+              forwardQuote,
             })
           } else {
             row = await sendTextMessage(conversation.id, remoteUserId, body, {
               forwarded: true,
+              forwardQuote,
             })
           }
 
@@ -3198,6 +3240,7 @@ export function AppProvider({ children, authUser = null }) {
         attachmentUrl: message.attachmentUrl ?? '',
         audioDurationMs: message.audioDurationMs ?? 0,
         forwarded: true,
+        forwardQuote,
         sentAt: new Date().toISOString(),
         status: 'sent',
       }
