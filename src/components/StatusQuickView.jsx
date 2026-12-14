@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ChevronUp,
   Clock3,
+  Download,
   Eye,
   Hourglass,
   Loader2,
@@ -16,7 +17,6 @@ import {
   Share2,
   Smile,
   Trash2,
-  Users,
   Volume2,
   VolumeX,
   X,
@@ -25,6 +25,7 @@ import { getStatusBackground } from '../config/statusPalettes'
 import { useApp } from '../context/AppContext'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import { formatChatListTime } from '../utils/format'
+import { downloadMedia, downloadTextFile } from '../utils/media'
 import {
   formatStatusExpiry,
   formatStatusRelativeTime,
@@ -122,6 +123,7 @@ export default function StatusQuickView({
   const [shareOpen, setShareOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [downloading, setDownloading] = useState(false)
   const [reactionBusy, setReactionBusy] = useState(false)
   const [sendingNudge, setSendingNudge] = useState(false)
   const [replyFocused, setReplyFocused] = useState(false)
@@ -575,6 +577,51 @@ export default function StatusQuickView({
       showToast('Respuesta enviada.')
     }
     setPostingComment(false)
+  }
+
+  async function handleDownloadStatus() {
+    if (downloading) return
+
+    setMenuOpen(false)
+    setDownloading(true)
+
+    try {
+      let result
+
+      if (isVideo || isImage) {
+        const remoteSource = isVideo ? activeStatus.video : activeStatus.image
+        const resolvedSource = isVideo
+          ? videoSrc || remoteSource
+          : imageSrc || remoteSource
+        const kind = isVideo ? 'video' : 'image'
+
+        result = await downloadMedia(resolvedSource || remoteSource, {
+          prefix: isVideo ? 'fiun-estado-video' : 'fiun-estado',
+          kind,
+        })
+      } else {
+        const text = [
+          String(activeStatus.text ?? '').trim(),
+          '',
+          `— ${activeStatus.author || 'Fiun'} · Estado de Fiun`,
+        ]
+          .join('\n')
+          .trim()
+
+        result = await downloadTextFile(text)
+      }
+
+      showToast(
+        result?.message ||
+          (result?.ok
+            ? 'Estado descargado.'
+            : 'No se pudo descargar el estado.'),
+      )
+    } catch (error) {
+      showToast(error?.message || 'No se pudo descargar el estado.')
+    } finally {
+      setDownloading(false)
+    }
   }
 
   async function handleDeleteStatus() {
@@ -1167,33 +1214,31 @@ export default function StatusQuickView({
               </span>
             </div>
 
-            {STATUS_REACTIONS.map((option) => {
-              const count = reactions[option.key] ?? 0
-              const active = reactions.mine === option.key
-
-              return (
-                <button
-                  key={option.key}
-                  type="button"
-                  role="menuitem"
-                  className={`status-viewer__menu-item ${
-                    active ? 'is-active' : ''
-                  }`.trim()}
-                  onClick={() => handleReaction(option.key)}
-                  disabled={isOwn || reactionBusy}
-                  aria-pressed={active}
-                  aria-label={`${option.label}, ${count} ${
-                    count === 1 ? 'reacción' : 'reacciones'
-                  }`}
-                >
-                  <span className="status-viewer__menu-emoji" aria-hidden="true">
-                    {option.emoji}
-                  </span>
-                  <span>{option.label}</span>
-                  <em>{count}</em>
-                </button>
-              )
-            })}
+            <button
+              type="button"
+              role="menuitem"
+              className="status-viewer__menu-item"
+              onClick={handleDownloadStatus}
+              disabled={downloading}
+              aria-label={
+                isVideo
+                  ? 'Descargar el vídeo de este estado'
+                  : isImage
+                    ? 'Descargar la foto de este estado'
+                    : 'Descargar el texto de este estado'
+              }
+            >
+              {downloading ? (
+                <Loader2
+                  size={17}
+                  className="status-viewer__spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Download size={17} aria-hidden="true" />
+              )}
+              <span>{downloading ? 'Descargando…' : 'Descargar'}</span>
+            </button>
 
             <button
               type="button"
@@ -1230,23 +1275,7 @@ export default function StatusQuickView({
             </button>
 
             {isOwn && (
-              <button
-                type="button"
-                role="menuitem"
-                className="status-viewer__menu-item"
-                onClick={handleOpenViewers}
-                aria-label={`Ver quién vio tu estado, ${views} ${
-                  views === 1 ? 'vista' : 'vistas'
-                }`}
-              >
-                <Users size={17} aria-hidden="true" />
-                <span>Vistas</span>
-                <em>{views}</em>
-              </button>
-            )}
-
-            <div className="status-viewer__menu-group">
-              {isOwn ? (
+              <div className="status-viewer__menu-group">
                 <button
                   type="button"
                   role="menuitem"
@@ -1259,24 +1288,8 @@ export default function StatusQuickView({
                   <Trash2 size={17} aria-hidden="true" />
                   <span>Eliminar estado</span>
                 </button>
-              ) : activeStatus.storeId ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="status-viewer__menu-item status-viewer__menu-item--primary"
-                  onClick={openChatWithAuthor}
-                >
-                  <MessageCircle size={17} aria-hidden="true" />
-                  <span>Abrir chat</span>
-                  <em>Responde</em>
-                </button>
-              ) : (
-                <span className="status-viewer__menu-note">
-                  <Clock3 size={13} aria-hidden="true" />
-                  Estado de {activeStatus.author}
-                </span>
-              )}
-            </div>
+              </div>
+            )}
 
             <span className="status-viewer__menu-hint">
               Toca para avanzar · Desliza para cambiar · Abajo para cerrar

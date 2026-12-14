@@ -96,6 +96,9 @@ import {
   activityNotificationBody,
   activityNotificationMessage,
   fetchActivityNotification,
+  fetchActivityNotifications,
+  isStatusActivityKind,
+  markActivityNotificationRead,
   subscribeToActivityNotifications,
   unsubscribeFromActivityNotifications,
 } from '../services/notifications'
@@ -515,6 +518,7 @@ export function AppProvider({ children, authUser = null }) {
   const [quickStatusId, setQuickStatusId] = useState(null)
   const [toast, setToast] = useState(null)
   const [nudgeNotice, setNudgeNotice] = useState(null)
+  const [activityNotifications, setActivityNotifications] = useState([])
   const [followStates, setFollowStates] = useState(() => {
     if (cachedSnapshot) return new Map(cachedSnapshot.follow?.states ?? [])
     return isRemoteChat ? new Map() : new Map(DEV_FOLLOW_STATES)
@@ -1226,6 +1230,94 @@ export function AppProvider({ children, authUser = null }) {
     }, 8000)
   }, [nudgesEnabled, remoteUserId])
 
+  /** Añade o actualiza un aviso en la bandeja de mensajes. */
+  const upsertActivityNotification = useCallback((notification) => {
+    if (!notification?.id || !isStatusActivityKind(notification.kind)) {
+      return
+    }
+
+    setActivityNotifications((previous) => {
+      const existing = previous.find((item) => item.id === notification.id)
+
+      if (
+        existing &&
+        existing.actorName &&
+        existing.actorName !== 'Alguien' &&
+        notification.actorName === 'Alguien'
+      ) {
+        return previous
+      }
+
+      const next = [
+        notification,
+        ...previous.filter((item) => item.id !== notification.id),
+      ]
+      return next.slice(0, 60)
+    })
+  }, [])
+
+  const refreshActivityNotifications = useCallback(async () => {
+    if (!remoteUserId) return
+
+    try {
+      const rows = await fetchActivityNotifications(remoteUserId)
+      setActivityNotifications(rows)
+    } catch {
+      // Se conserva la lista local y se reintenta con el siguiente sondeo.
+    }
+  }, [remoteUserId])
+
+  useEffect(() => {
+    let active = true
+
+    if (!remoteUserId) {
+      const timer = window.setTimeout(() => {
+        if (active) setActivityNotifications([])
+      }, 0)
+
+      return () => {
+        active = false
+        window.clearTimeout(timer)
+      }
+    }
+
+    fetchActivityNotifications(remoteUserId)
+      .then((rows) => {
+        if (active) setActivityNotifications(rows)
+      })
+      .catch(() => {
+        // Se conserva la lista local y se reintenta con el siguiente sondeo.
+      })
+
+    return () => {
+      active = false
+    }
+  }, [remoteUserId])
+
+  /** Marca como leído un aviso de la bandeja de mensajes. */
+  const markStatusActivityRead = useCallback(
+    async (notificationId) => {
+      if (!notificationId) return
+
+      setActivityNotifications((previous) =>
+        previous.map((item) =>
+          item.id === notificationId && !item.readAt
+            ? { ...item, readAt: new Date().toISOString() }
+            : item,
+        ),
+      )
+
+      if (!remoteUserId) return
+
+      try {
+        await markActivityNotificationRead(notificationId)
+      } catch {
+        // Si falla la red, se volverá a intentar al abrir el aviso.
+      }
+    },
+    [remoteUserId],
+  )
+
   /**
    * Aviso en primer plano cuando alguien reacciona o responde a un estado
    * propio o envía una solicitud de seguimiento. Con Fiun en segundo plano el
@@ -1263,11 +1355,14 @@ export function AppProvider({ children, authUser = null }) {
           kind: row.kind,
           body: row.body ?? '',
           statusId: row.status_id,
+          readAt: row.read_at ?? null,
           createdAt: row.created_at,
         }
       }
 
       if (blockedUserIdsRef.current.has(actorId)) return
+
+      upsertActivityNotification(notification)
 
       const message = activityNotificationMessage(notification)
       const appVisible = isNativeApp
@@ -1289,7 +1384,7 @@ export function AppProvider({ children, authUser = null }) {
         )
       }
     },
-    [remoteUserId, showToast],
+    [remoteUserId, showToast, upsertActivityNotification],
   )
 
   /** Aviso y bip para mensajes recibidos; nunca para los enviados. */
@@ -1578,6 +1673,7 @@ export function AppProvider({ children, authUser = null }) {
       refreshRemoteChats({ silent: true })
       refreshStatuses()
       refreshFollows()
+      refreshActivityNotifications()
       showNativePendingNudge()
     }
 
@@ -1620,6 +1716,7 @@ export function AppProvider({ children, authUser = null }) {
       window.clearTimeout(messageSoundTimerRef.current)
     }
   }, [
+    refreshActivityNotifications,
     refreshFollows,
     refreshRemoteChats,
     refreshStatuses,
@@ -4281,6 +4378,7 @@ export function AppProvider({ children, authUser = null }) {
     acceptFollowRequest,
     activeConversationId,
     activeTab,
+    activityNotifications,
     addReview,
     addStatus,
     addStatusComment,
@@ -4321,6 +4419,7 @@ export function AppProvider({ children, authUser = null }) {
     hasReviewedStore,
     isBlocked,
     markChatRead,
+    markStatusActivityRead,
     markStatusViewed,
     mutedConversationIds,
     nudgeNotice,

@@ -314,13 +314,13 @@ function statusActivityPreview(kind: unknown, body: unknown) {
     .trim()
   const preview = text.length > 160 ? `${text.slice(0, 157)}…` : text
 
-  if (kind === 'status_like') return '👍 Le gustó tu estado'
-  if (kind === 'status_love') return '❤️ Le encantó tu estado'
-  if (kind === 'status_funny') return '😂 Se divirtió con tu estado'
-  if (kind === 'status_wow') return '😮 Le sorprendió tu estado'
+  if (kind === 'status_like') return '👍 Reaccionó a tu estado'
+  if (kind === 'status_love') return '❤️ Reaccionó a tu estado'
+  if (kind === 'status_funny') return '😂 Reaccionó a tu estado'
+  if (kind === 'status_wow') return '😮 Reaccionó a tu estado'
 
   if (kind === 'status_comment') {
-    return preview ? `💬 Te respondió: “${preview}”` : '💬 Respondió a tu estado'
+    return preview ? `💬 Comentó tu estado: “${preview}”` : '💬 Comentó tu estado'
   }
 
   return '💬 Interactuó con tu estado'

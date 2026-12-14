@@ -10,10 +10,37 @@ const MIME_EXTENSIONS = {
   'image/webp': 'webp',
   'image/gif': 'gif',
   'image/avif': 'avif',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/ogg': 'ogv',
+  'video/quicktime': 'mov',
 }
+
+const KNOWN_EXTENSIONS = [
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+  'avif',
+  'mp4',
+  'webm',
+  'mov',
+  'm4v',
+  'ogv',
+  'ogg',
+  '3gp',
+]
 
 function isNative() {
   return Capacitor.isNativePlatform()
+}
+
+function fileStamp() {
+  return new Date()
+    .toISOString()
+    .replace(/[:.]/g, '-')
+    .slice(0, 19)
 }
 
 export function imageExtension(src, mimeType) {
@@ -22,7 +49,9 @@ export function imageExtension(src, mimeType) {
     .split(';')[0]
     .trim()
 
-  if (MIME_EXTENSIONS[type]) return MIME_EXTENSIONS[type]
+  if (MIME_EXTENSIONS[type] && !type.startsWith('video/')) {
+    return MIME_EXTENSIONS[type]
+  }
 
   const clean = String(src ?? '').split(/[?#]/)[0]
   const fromUrl = clean.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase()
@@ -34,13 +63,36 @@ export function imageExtension(src, mimeType) {
   return 'jpg'
 }
 
-export function buildImageFileName(src, mimeType, prefix = 'fiun-foto') {
-  const stamp = new Date()
-    .toISOString()
-    .replace(/[:.]/g, '-')
-    .slice(0, 19)
+/** Extensión para una foto o un vídeo según su MIME o la URL original. */
+export function mediaExtension(src, mimeType, fallback = 'jpg') {
+  const type = String(mimeType ?? '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim()
 
-  return `${prefix}-${stamp}.${imageExtension(src, mimeType)}`
+  if (MIME_EXTENSIONS[type]) return MIME_EXTENSIONS[type]
+
+  const clean = String(src ?? '').split(/[?#]/)[0]
+  const fromUrl = clean.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase()
+
+  if (fromUrl && KNOWN_EXTENSIONS.includes(fromUrl)) {
+    return fromUrl === 'jpeg' ? 'jpg' : fromUrl
+  }
+
+  return fallback
+}
+
+export function buildImageFileName(src, mimeType, prefix = 'fiun-foto') {
+  return `${prefix}-${fileStamp()}.${imageExtension(src, mimeType)}`
+}
+
+export function buildMediaFileName(
+  src,
+  mimeType,
+  prefix = 'fiun-estado',
+  fallback = 'jpg',
+) {
+  return `${prefix}-${fileStamp()}.${mediaExtension(src, mimeType, fallback)}`
 }
 
 async function fetchImageBlob(src) {
@@ -177,6 +229,115 @@ export async function downloadImage(src, { fileName, prefix = 'fiun-foto' } = {}
         message: 'Se abrió la foto en otra pestaña para que puedas guardarla.',
       }
     : { ok: false, message: 'No se pudo descargar la foto.' }
+}
+
+const MEDIA_DOWNLOAD_COPY = {
+  image: {
+    empty: 'No hay ninguna foto para descargar.',
+    saved: 'Foto guardada en Documentos/Fiun.',
+    opened: 'Se abrió la foto en el navegador; mantenla pulsada para guardarla.',
+    openedOther: 'Se abrió la foto en otra pestaña para que puedas guardarla.',
+    downloaded: 'Foto descargada.',
+    failed: 'No se pudo guardar la foto en este dispositivo.',
+    failedDownload: 'No se pudo descargar la foto.',
+  },
+  video: {
+    empty: 'No hay ningún vídeo para descargar.',
+    saved: 'Vídeo guardado en Documentos/Fiun.',
+    opened: 'Se abrió el vídeo en el navegador; mantenlo pulsado para guardarlo.',
+    openedOther: 'Se abrió el vídeo en otra pestaña para que puedas guardarlo.',
+    downloaded: 'Vídeo descargado.',
+    failed: 'No se pudo guardar el vídeo en este dispositivo.',
+    failedDownload: 'No se pudo descargar el vídeo.',
+  },
+  text: {
+    empty: 'Este estado no tiene contenido para descargar.',
+    saved: 'Estado guardado en Documentos/Fiun.',
+    opened: 'Se abrió el estado en el navegador.',
+    openedOther: 'Se abrió el estado en otra pestaña.',
+    downloaded: 'Estado descargado.',
+    failed: 'No se pudo guardar el estado en este dispositivo.',
+    failedDownload: 'No se pudo descargar el estado.',
+  },
+}
+
+/**
+ * Descarga una foto o un vídeo al dispositivo. En Android se guarda en
+ * Documentos/Fiun; en la web usa la descarga del navegador. Si el archivo no
+ * se puede leer por CORS, se abre para guardarlo manualmente.
+ */
+export async function downloadMedia(
+  src,
+  { fileName, prefix = 'fiun-estado', kind = 'image' } = {},
+) {
+  const copy = MEDIA_DOWNLOAD_COPY[kind] ?? MEDIA_DOWNLOAD_COPY.image
+
+  if (!src) return { ok: false, message: copy.empty }
+
+  let blob = null
+  try {
+    blob = await fetchImageBlob(src)
+  } catch {
+    blob = null
+  }
+
+  const fallbackExtension = kind === 'video' ? 'mp4' : 'jpg'
+  const finalName =
+    fileName || buildMediaFileName(src, blob?.type, prefix, fallbackExtension)
+
+  if (isNative()) {
+    if (blob) {
+      try {
+        await saveNativeImage(blob, finalName)
+        return { ok: true, message: copy.saved }
+      } catch {
+        // Si el almacenamiento falla, se intenta abrir en el navegador.
+      }
+    }
+
+    const opened = await openExternally(src)
+    return opened
+      ? { ok: true, message: copy.opened }
+      : { ok: false, message: copy.failed }
+  }
+
+  if (blob) {
+    triggerBrowserDownload(blob, finalName)
+    return { ok: true, message: copy.downloaded }
+  }
+
+  const opened = await openExternally(src)
+  return opened
+    ? { ok: true, message: copy.openedOther }
+    : { ok: false, message: copy.failedDownload }
+}
+
+/** Descarga el texto de un estado como archivo .txt. */
+export async function downloadTextFile(
+  text,
+  { fileName, prefix = 'fiun-estado' } = {},
+) {
+  const copy = MEDIA_DOWNLOAD_COPY.text
+  const body = String(text ?? '').trim()
+
+  if (!body) return { ok: false, message: copy.empty }
+
+  const finalName = fileName || `${prefix}-${fileStamp()}.txt`
+  const blob = new Blob([`${body}\n`], {
+    type: 'text/plain;charset=utf-8',
+  })
+
+  if (isNative()) {
+    try {
+      await saveNativeImage(blob, finalName)
+      return { ok: true, message: copy.saved }
+    } catch {
+      return { ok: false, message: copy.failed }
+    }
+  }
+
+  triggerBrowserDownload(blob, finalName)
+  return { ok: true, message: copy.downloaded }
 }
 
 export async function copyToClipboard(text) {

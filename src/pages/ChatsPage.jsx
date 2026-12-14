@@ -17,6 +17,7 @@ import ContactAvatar from '../components/ContactAvatar'
 import ContactPickerPanel from '../components/ContactPickerPanel'
 import ConversationListItem from '../components/ConversationListItem'
 import Sheet from '../components/Sheet'
+import StatusActivityListItem from '../components/StatusActivityListItem'
 import StatusCarouselRestrictions from '../components/StatusCarouselRestrictions'
 import StatusQuickView from '../components/StatusQuickView'
 import StatusSlider from '../components/StatusSlider'
@@ -86,6 +87,7 @@ function ActiveContactButton({ store, isActive, onSelect, onLongPress }) {
 export default function ChatsPage() {
   const {
     activeConversationId,
+    activityNotifications,
     blockedUserIds,
     chatDecorations,
     closePanel,
@@ -96,6 +98,7 @@ export default function ChatsPage() {
     followRequests,
     followStates,
     isBlocked,
+    markStatusActivityRead,
     mutedConversationIds,
     openChatForStore,
     openQuickStatus,
@@ -211,6 +214,31 @@ export default function ChatsPage() {
     [currentUser.id, sortedConversations],
   )
 
+  const visibleActivityNotifications = useMemo(
+    () =>
+      [...(activityNotifications ?? [])]
+        .filter(
+          (notification) =>
+            notification?.id && !blockedUserIds.has(notification.actorId),
+        )
+        .sort(
+          (first, second) =>
+            new Date(second.createdAt ?? 0).getTime() -
+            new Date(first.createdAt ?? 0).getTime(),
+        ),
+    [activityNotifications, blockedUserIds],
+  )
+
+  const unreadActivityCount = useMemo(
+    () =>
+      visibleActivityNotifications.filter(
+        (notification) => !notification.readAt,
+      ).length,
+    [visibleActivityNotifications],
+  )
+
+  const unreadTotalCount = unreadMessageCount + unreadActivityCount
+
   const vetoedContactCount = useMemo(() => {
     const ids = new Set()
 
@@ -277,6 +305,40 @@ export default function ChatsPage() {
 
   function pickContact(storeId) {
     openChatForStore(storeId)
+  }
+
+  function openStatusActivity(notification) {
+    if (!notification?.id) return
+
+    markStatusActivityRead(notification.id)
+
+    const status = notification.statusId
+      ? statuses.find((item) => item.id === notification.statusId)
+      : null
+
+    if (status && isStatusActive(status, statusNow)) {
+      openQuickStatus(status)
+      return
+    }
+
+    if (!notification.actorId) return
+
+    const actor = stores.find((store) => store.id === notification.actorId)
+    const actorName = notification.actorName || 'Contacto'
+
+    openChatForStore(
+      actor ?? {
+        id: notification.actorId,
+        name: actorName,
+        username: null,
+        photo: notification.actorPhoto ?? '',
+        emoji: actorName.trim().charAt(0).toUpperCase() || '💬',
+        accent: '#0b6fd1',
+        online: false,
+        lastSeen: notification.createdAt,
+        presenceNote: 'En línea',
+      },
+    )
   }
 
   function handleDeleteConversation() {
@@ -382,24 +444,55 @@ export default function ChatsPage() {
                 </div>
                 <span
                   className={`chat-pane__count ${
-                    unreadMessageCount > 0 ? 'is-unread' : ''
+                    unreadTotalCount > 0 ? 'is-unread' : ''
                   }`.trim()}
-                  title={`${unreadMessageCount} ${
-                    unreadMessageCount === 1
-                      ? 'mensaje pendiente de leer'
-                      : 'mensajes pendientes de leer'
+                  title={`${unreadTotalCount} ${
+                    unreadTotalCount === 1
+                      ? 'aviso pendiente de leer'
+                      : 'avisos pendientes de leer'
                   }`}
-                  aria-label={`${unreadMessageCount} ${
-                    unreadMessageCount === 1
-                      ? 'mensaje pendiente de leer'
-                      : 'mensajes pendientes de leer'
+                  aria-label={`${unreadTotalCount} ${
+                    unreadTotalCount === 1
+                      ? 'aviso pendiente de leer'
+                      : 'avisos pendientes de leer'
                   }`}
                 >
-                  {unreadMessageCount > 99 ? '99+' : unreadMessageCount}
+                  {unreadTotalCount > 99 ? '99+' : unreadTotalCount}
                 </span>
               </header>
 
               <div className="chat-scroll">
+                {visibleActivityNotifications.length > 0 && (
+                  <section
+                    className="status-activity-inbox"
+                    aria-label="Actividad de tus estados"
+                  >
+                    <header className="status-activity-inbox__head">
+                      <h3>Actividad de estados</h3>
+                      <span>
+                        {unreadActivityCount > 0
+                          ? `${unreadActivityCount} ${
+                              unreadActivityCount === 1
+                                ? 'aviso nuevo'
+                                : 'avisos nuevos'
+                            }`
+                          : 'Al día'}
+                      </span>
+                    </header>
+                    <ul className="chats-list status-activity-list">
+                      {visibleActivityNotifications
+                        .slice(0, 10)
+                        .map((notification) => (
+                          <StatusActivityListItem
+                            key={notification.id}
+                            notification={notification}
+                            onSelect={openStatusActivity}
+                          />
+                        ))}
+                    </ul>
+                  </section>
+                )}
+
                 {sortedConversations.length === 0 ? (
                   vetoedContactCount > 0 ? (
                     <div className="chat-empty chat-empty--vetoed">

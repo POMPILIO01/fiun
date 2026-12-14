@@ -120,9 +120,9 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Mantén presionado un mensaje en el chat para reaccionar con las reacciones típicas: 👍 Me gusta, ❤️ Me encanta, 😂 Me divierte, 😮 Me sorprende, 😢 Me entristece y 🙏 Gracias.
-            - Toca de nuevo la misma reacción para quitarla o elige otra para cambiarla; las reacciones también están disponibles en el menú ⋮ del mensaje.
-            - Las reacciones se guardan en la conversación y se actualizan en tiempo real para la otra persona.
+            - Nuevo botón **Descargar** en el menú ⋮ del estado para guardar fotos, vídeos o el texto del estado.
+            - El menú ⋮ del estado ahora solo muestra **Descargar**, **Comentarios** y **Compartir**; las reacciones rápidas siguen disponibles en la barra inferior del visor.
+            - Las reacciones y comentarios a tus estados te llegan como notificación y aparecen en tu bandeja de mensajes como **«Fulano reaccionó a tu estado»** o **«Fulano comentó tu estado»**.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

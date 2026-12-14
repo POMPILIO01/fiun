@@ -496,6 +496,94 @@
   box-shadow: 0 2px 6px -2px rgba(120, 20, 14, 0.8);
 }
 
+/* Actividad de estados en la bandeja de mensajes */
+.status-activity-inbox {
+  margin-bottom: 11px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid hsl(calc(var(--ui-h, 210) - 2.9), 58%, 86%);
+}
+
+.status-activity-inbox__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 7px;
+}
+
+.status-activity-inbox__head h3 {
+  margin: 0;
+  color: hsl(calc(var(--ui-h, 210) - 2.3), 42%, 39%);
+  font-size: 10.5px;
+  font-weight: 850;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.status-activity-inbox__head span {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: hsl(calc(var(--ui-h, 210) - 0.3), 82%, 38%);
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+.status-activity-list {
+  gap: 7px;
+}
+
+.status-activity-item {
+  border-color: hsl(calc(var(--ui-h, 210) - 2.9), 64%, 86%);
+}
+
+.status-activity-item.is-unread {
+  border-color: hsl(calc(var(--ui-h, 210) - 0.3), 86%, 58%);
+  box-shadow:
+    inset 0 0 0 1px hsla(calc(var(--ui-h, 210) - 0.3), 90%, 48%, 0.28),
+    0 4px 12px -8px hsla(var(--ui-h, 210), 92.3%, 20.4%, 0.6);
+}
+
+.status-activity-item.is-unread .chat-item__snippet {
+  color: hsl(calc(var(--ui-h, 210) - 0.4), 62%, 30%);
+  font-weight: 700;
+}
+
+.status-activity-item__badge {
+  position: absolute;
+  left: -3px;
+  bottom: -3px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid #ffffff;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffffff 0%, #e7f1fb 100%);
+  font-size: 10px;
+  line-height: 1;
+  box-shadow: 0 3px 8px -4px hsla(calc(var(--ui-h, 210) + 1), 93.4%, 17.8%, 0.75);
+}
+
+.status-activity-item__dot {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  z-index: 2;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #ffffff;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ff7b72 0%, #d93025 100%);
+  box-shadow: 0 2px 6px -2px rgba(120, 20, 14, 0.8);
+}
+
+.status-activity-inbox + .chat-empty {
+  min-height: 170px;
+}
+
 .chat-empty {
   display: flex;
   flex-direction: column;
