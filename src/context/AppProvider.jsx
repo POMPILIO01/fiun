@@ -57,6 +57,7 @@ import {
   mapProfileToContact,
   markConversationDelivered,
   markConversationRead,
+  saveMessageReaction,
   sendNudgeMessage,
   sendTextMessage,
   startDirectConversation,
@@ -119,6 +120,7 @@ import {
   uploadStatusMedia,
 } from '../services/statuses'
 import { normalizeText } from '../utils/format'
+import { messagePreview } from '../utils/chat'
 import { prepareStatusImage } from '../utils/images'
 import { isBrowserOnline, isNetworkError } from '../utils/network'
 import { getNudgeSoundPresetId } from '../utils/nudgeSound'
@@ -1563,7 +1565,9 @@ export function AppProvider({ children, authUser = null }) {
                   (existingMessage) =>
                     existingMessage.pending &&
                     existingMessage.senderId === row.sender_id &&
-                    existingMessage.text === row.body,
+                    existingMessage.text === row.body &&
+                    (existingMessage.replyToId ?? null) ===
+                      (row.reply_to_id ?? null),
                 ) ?? null)
             : null
 
@@ -1614,6 +1618,66 @@ export function AppProvider({ children, authUser = null }) {
             }
           }),
         )
+      },
+      onReaction: ({ type, row }) => {
+        if (!row?.message_id || !row?.profile_id) return
+
+        const messageId = row.message_id
+        const profileId = row.profile_id
+        const nextEmoji = type === 'DELETE' ? null : (row.emoji ?? null)
+
+        setConversations((previous) => {
+          let touched = false
+
+          const next = previous.map((conversation) => {
+            if (
+              !conversation.messages.some(
+                (message) => message.id === messageId,
+              )
+            ) {
+              return conversation
+            }
+
+            touched = true
+
+            return {
+              ...conversation,
+              messages: conversation.messages.map((message) => {
+                if (message.id !== messageId) return message
+
+                const current = message.reactions ?? []
+                const existing = current.find(
+                  (reaction) => reaction.userId === profileId,
+                )
+
+                if (nextEmoji) {
+                  if (existing?.emoji === nextEmoji) return message
+
+                  return {
+                    ...message,
+                    reactions: [
+                      ...current.filter(
+                        (reaction) => reaction.userId !== profileId,
+                      ),
+                      { userId: profileId, emoji: nextEmoji },
+                    ],
+                  }
+                }
+
+                if (!existing) return message
+
+                return {
+                  ...message,
+                  reactions: current.filter(
+                    (reaction) => reaction.userId !== profileId,
+                  ),
+                }
+              }),
+            }
+          })
+
+          return touched ? next : previous
+        })
       },
       onStatus: (status) => {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -2400,7 +2464,7 @@ export function AppProvider({ children, authUser = null }) {
 
   /** Guarda un texto en la cola local y lo pinta como pendiente. */
   const queuePendingMessage = useCallback(
-    (conversationId, text) => {
+    (conversationId, text, options = {}) => {
       if (!conversationId || !text || !remoteUserId) return null
 
       const message = {
@@ -2409,6 +2473,8 @@ export function AppProvider({ children, authUser = null }) {
         senderId: remoteUserId,
         text,
         kind: 'text',
+        replyToId: options.replyToId ?? null,
+        forwarded: Boolean(options.forwarded),
         sentAt: new Date().toISOString(),
         status: 'pending',
         pending: true,
@@ -2453,6 +2519,10 @@ export function AppProvider({ children, authUser = null }) {
             item.conversationId,
             remoteUserId,
             item.text,
+            {
+              replyToId: item.replyToId ?? null,
+              forwarded: Boolean(item.forwarded),
+            },
           )
 
           replacePendingWithServerMessage(
@@ -2547,13 +2617,16 @@ export function AppProvider({ children, authUser = null }) {
   ])
 
   const sendMessage = useCallback(
-    async (conversationId, rawText) => {
+    async (conversationId, rawText, options = {}) => {
       const text = rawText.trim()
       if (!conversationId || !text) return
 
+      const replyToId = options.replyToId ?? null
+      const forwarded = Boolean(options.forwarded)
+
       if (remoteUserId) {
         const enqueuePending = () => {
-          queuePendingMessage(conversationId, text)
+          queuePendingMessage(conversationId, text, { replyToId, forwarded })
           showToast(
             isBrowserOnline()
               ? 'No se pudo enviar el mensaje. Quedó en espera y se reintentará.'
@@ -2571,6 +2644,7 @@ export function AppProvider({ children, authUser = null }) {
             conversationId,
             remoteUserId,
             text,
+            { replyToId, forwarded },
           )
           const message = mapMessage(row)
 
@@ -2612,6 +2686,8 @@ export function AppProvider({ children, authUser = null }) {
         id: createId('msg'),
         senderId: currentUser.id,
         text,
+        replyToId,
+        forwarded,
         sentAt: new Date().toISOString(),
         status: 'sent',
       }
@@ -2634,7 +2710,7 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   const sendAudioMessage = useCallback(
-    async (conversationId, { file, durationMs = 0 } = {}) => {
+    async (conversationId, { file, durationMs = 0, replyToId = null } = {}) => {
       if (!conversationId || !file) return false
 
       const audioDurationMs = Math.max(0, Math.round(Number(durationMs) || 0))
@@ -2654,6 +2730,7 @@ export function AppProvider({ children, authUser = null }) {
           const row = await createAudioMessage(conversationId, remoteUserId, {
             audioUrl,
             durationMs: audioDurationMs,
+            replyToId,
           })
           const message = mapMessage(row)
 
@@ -2692,6 +2769,7 @@ export function AppProvider({ children, authUser = null }) {
         kind: 'audio',
         attachmentUrl: URL.createObjectURL(file),
         audioDurationMs,
+        replyToId,
         sentAt: new Date().toISOString(),
         status: 'sent',
       }
@@ -2710,7 +2788,7 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   const sendImageMessage = useCallback(
-    async (conversationId, file) => {
+    async (conversationId, file, { replyToId = null } = {}) => {
       if (!conversationId || !file) return false
 
       if (remoteUserId) {
@@ -2731,6 +2809,7 @@ export function AppProvider({ children, authUser = null }) {
           )
           const row = await createImageMessage(conversationId, remoteUserId, {
             imageUrl,
+            replyToId,
           })
           const message = mapMessage(row)
 
@@ -2768,6 +2847,7 @@ export function AppProvider({ children, authUser = null }) {
         text: 'Foto',
         kind: 'image',
         attachmentUrl: URL.createObjectURL(file),
+        replyToId,
         sentAt: new Date().toISOString(),
         status: 'sent',
       }
@@ -2852,6 +2932,230 @@ export function AppProvider({ children, authUser = null }) {
       return true
     },
     [currentUser.id, remoteUserId, showToast],
+  )
+
+  /**
+   * Guarda, cambia o quita la reacción de la cuenta actual a un mensaje.
+   * Repetir el mismo emoji quita la reacción.
+   */
+  const reactToMessage = useCallback(
+    async (conversationId, messageId, emoji) => {
+      if (!conversationId || !messageId || !emoji) return { ok: false }
+
+      const conversation = conversationsRef.current.find(
+        (item) => item.id === conversationId,
+      )
+      const message = conversation?.messages.find(
+        (item) => item.id === messageId,
+      )
+
+      if (!message) {
+        return { ok: false, message: 'El mensaje ya no está disponible.' }
+      }
+
+      if (message.pending || message.failed) {
+        showToast('Espera a que la foto se envíe antes de reaccionar.')
+        return { ok: false }
+      }
+
+      const current = Array.isArray(message.reactions) ? message.reactions : []
+      const mine = current.find((reaction) => reaction.userId === currentUser.id)
+      const removing = mine?.emoji === emoji
+      const nextReactions = removing
+        ? current.filter((reaction) => reaction.userId !== currentUser.id)
+        : [
+            ...current.filter((reaction) => reaction.userId !== currentUser.id),
+            { userId: currentUser.id, emoji },
+          ]
+
+      const applyLocal = (reactions) => {
+        setConversations((previous) =>
+          previous.map((item) =>
+            item.id === conversationId
+              ? {
+                  ...item,
+                  messages: item.messages.map((existingMessage) =>
+                    existingMessage.id === messageId
+                      ? { ...existingMessage, reactions }
+                      : existingMessage,
+                  ),
+                }
+              : item,
+          ),
+        )
+      }
+
+      if (remoteUserId) {
+        if (!isBrowserOnline()) {
+          showToast('Sin conexión. No puedes reaccionar hasta reconectar.')
+          return { ok: false }
+        }
+
+        applyLocal(nextReactions)
+
+        try {
+          await saveMessageReaction(messageId, remoteUserId, removing ? null : emoji)
+        } catch (error) {
+          applyLocal(current)
+          showToast(error?.message || 'No se pudo guardar la reacción.')
+          return { ok: false }
+        }
+      } else {
+        applyLocal(nextReactions)
+      }
+
+      return { ok: true, emoji, active: !removing, removed: removing }
+    },
+    [currentUser.id, remoteUserId, showToast],
+  )
+
+  /**
+   * Reenvía un mensaje a otra persona de Fiun. Si todavía no existe la
+   * conversación directa, se crea antes de copiar el mensaje.
+   */
+  const forwardMessage = useCallback(
+    async (storeId, message) => {
+      if (!storeId || !message) return false
+
+      if (message.kind === 'nudge') {
+        showToast('Los zumbidos no se pueden reenviar.')
+        return false
+      }
+
+      if (blockedUserIdsRef.current.has(storeId)) {
+        showToast('No puedes reenviar mensajes a un contacto bloqueado.')
+        return false
+      }
+
+      const targetStore = stores.find((store) => store.id === storeId)
+      const targetName = targetStore?.name?.trim() || 'tu contacto'
+      const body =
+        String(message.text ?? '').trim() || messagePreview(message)
+
+      if (remoteUserId) {
+        if (!isBrowserOnline()) {
+          showToast(
+            'Sin conexión. Podrás reenviar el mensaje cuando vuelvas a tener internet.',
+          )
+          return false
+        }
+
+        try {
+          let conversation = conversationsRef.current.find(
+            (item) => item.storeId === storeId,
+          )
+
+          if (!conversation) {
+            const conversationId = await startDirectConversation(storeId)
+            conversation =
+              conversationsRef.current.find(
+                (item) => item.id === conversationId,
+              ) ?? {
+                id: conversationId,
+                storeId,
+                createdBy: remoteUserId,
+                messages: [],
+              }
+
+            setConversations((previous) =>
+              previous.some((item) => item.id === conversation.id)
+                ? previous
+                : [conversation, ...previous],
+            )
+          }
+
+          let row
+
+          if (message.kind === 'image' && message.attachmentUrl) {
+            row = await createImageMessage(conversation.id, remoteUserId, {
+              imageUrl: message.attachmentUrl,
+              forwarded: true,
+            })
+          } else if (message.kind === 'audio' && message.attachmentUrl) {
+            row = await createAudioMessage(conversation.id, remoteUserId, {
+              audioUrl: message.attachmentUrl,
+              durationMs: message.audioDurationMs,
+              forwarded: true,
+            })
+          } else {
+            row = await sendTextMessage(conversation.id, remoteUserId, body, {
+              forwarded: true,
+            })
+          }
+
+          const forwardedMessage = mapMessage(row)
+
+          setConversations((previous) =>
+            previous.map((item) => {
+              if (item.id !== conversation.id) return item
+              if (
+                item.messages.some(
+                  (existingMessage) =>
+                    existingMessage.id === forwardedMessage.id,
+                )
+              ) {
+                return item
+              }
+
+              return {
+                ...item,
+                messages: [...item.messages, forwardedMessage],
+              }
+            }),
+          )
+
+          showToast(`Mensaje reenviado a ${targetName}.`)
+          return true
+        } catch (error) {
+          showToast(
+            error?.message || 'No se pudo reenviar el mensaje. Inténtalo de nuevo.',
+          )
+          return false
+        }
+      }
+
+      let conversationId = conversationsRef.current.find(
+        (item) => item.storeId === storeId,
+      )?.id
+
+      if (!conversationId) {
+        const newConversation = {
+          id: createId('conv'),
+          storeId,
+          messages: [],
+        }
+
+        setConversations((previous) => [newConversation, ...previous])
+        conversationId = newConversation.id
+      }
+
+      const forwardedMessage = {
+        id: createId('msg'),
+        senderId: currentUser.id,
+        text: body,
+        kind: message.kind ?? 'text',
+        attachmentUrl: message.attachmentUrl ?? '',
+        audioDurationMs: message.audioDurationMs ?? 0,
+        forwarded: true,
+        sentAt: new Date().toISOString(),
+        status: 'sent',
+      }
+
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                messages: [...conversation.messages, forwardedMessage],
+              }
+            : conversation,
+        ),
+      )
+
+      showToast(`Mensaje reenviado a ${targetName}.`)
+      return true
+    },
+    [currentUser.id, remoteUserId, showToast, stores],
   )
 
   const markChatRead = useCallback(
@@ -3675,6 +3979,7 @@ export function AppProvider({ children, authUser = null }) {
     followRequests,
     followStates,
     followUser,
+    forwardMessage,
     getStatusComments,
     getStatusReactions,
     getStatusViewers,
@@ -3695,6 +4000,7 @@ export function AppProvider({ children, authUser = null }) {
     panel,
     pendingMessageCount: pendingMessages.length,
     quickStatusId,
+    reactToMessage,
     reactToStatus,
     refreshFollows,
     rejectFollowRequest,

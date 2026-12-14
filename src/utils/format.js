@@ -17,6 +17,18 @@ const fullDateFormatter = new Intl.DateTimeFormat('es', {
   year: 'numeric',
 })
 
+const chatDayFormatter = new Intl.DateTimeFormat('es', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+})
+
+const chatDayYearFormatter = new Intl.DateTimeFormat('es', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+})
+
 function startOfDay(date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
 }
@@ -53,6 +65,38 @@ export function formatChatListTime(isoDate) {
   if (days < 7) return capitalize(weekdayFormatter.format(new Date(isoDate)))
 
   return shortDateFormatter.format(new Date(isoDate))
+}
+
+/** Clave por día local para separar los mensajes en la conversación. */
+export function dateKey(isoDate) {
+  const date = new Date(isoDate ?? 0)
+
+  if (Number.isNaN(date.getTime())) return 'unknown'
+
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+/** Etiqueta del separador de día: Hoy, Ayer, «lunes, 9 de diciembre»… */
+export function formatChatDay(isoDate) {
+  if (!isoDate) return ''
+
+  const date = new Date(isoDate)
+  if (Number.isNaN(date.getTime())) return ''
+
+  const days = daysBetween(isoDate)
+
+  if (days === 0) return 'Hoy'
+  if (days === 1) return 'Ayer'
+
+  const sameYear = date.getFullYear() === new Date().getFullYear()
+
+  return capitalize(
+    sameYear
+      ? chatDayFormatter.format(date)
+      : chatDayYearFormatter.format(date),
+  )
 }
 
 export function formatLastSeen(isoDate) {

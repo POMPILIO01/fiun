@@ -22,6 +22,7 @@ import './styles/personalization.css'
 import './styles/contacts.css'
 import './styles/tools.css'
 import './styles/admin.css'
+import './styles/media-viewer.css'
 import './styles/dark.css'
 
 function App() {

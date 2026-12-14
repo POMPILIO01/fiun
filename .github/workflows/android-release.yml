@@ -120,11 +120,12 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            Incluye notificaciones de mensajes y de reacciones/comentarios en tus
-            estados, además de notas de voz en el chat, reproductor de audio en
-            las burbujas, visor de fotos y banner a pantalla completa, la
-            actualización automática desde GitHub y prioridad sobre otras apps
-            en Android.
+            Incluye el visor de fotos del chat a pantalla completa estilo
+            WhatsApp (descargar, reenviar, compartir, responder, reacciones con
+            emoji, galería deslizable, detalles y deslizar para cerrar),
+            respuestas citadas y reenvío de mensajes, notas de voz, visor de
+            banner y foto de perfil, notificaciones de mensajes y estados, y la
+            actualización automática desde GitHub.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

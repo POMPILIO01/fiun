@@ -895,11 +895,6 @@
 }
 
 
-[data-mode=dark] .image-lightbox__frame {
-  background:#04080ef0
-}
-
-
 [data-mode=dark] .crop-dialog {
   border-color:var(--border-strong);
   background:var(--surface-2);
@@ -2020,4 +2015,76 @@
 
 [data-mode=dark] .sheet--nudge-sound .sheet__back:hover,[data-mode=dark] .sheet--nudge-sound .sheet__close:hover {
   background:#ffffff3d
+}
+
+/* ---------- Citas, reenvíos y separadores de día ---------- */
+
+[data-mode=dark] .thread-day::before,
+[data-mode=dark] .thread-day::after {
+  background: var(--border);
+}
+
+[data-mode=dark] .thread-day span {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text-soft);
+}
+
+[data-mode=dark] .composer-reply {
+  border-color: var(--border);
+  border-left-color: var(--brand);
+  background: var(--surface-2);
+}
+
+[data-mode=dark] .composer-reply__title {
+  color: var(--brand-strong);
+}
+
+[data-mode=dark] .composer-reply__text {
+  color: var(--text-soft);
+}
+
+[data-mode=dark] .composer-reply__close {
+  color: var(--text-faint);
+}
+
+[data-mode=dark] .composer-reply__close:hover {
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+[data-mode=dark] .message-quote {
+  background: var(--brand-soft);
+}
+
+[data-mode=dark] .message-quote__name {
+  color: var(--brand-strong);
+}
+
+[data-mode=dark] .message-quote__text {
+  color: var(--text-soft);
+}
+
+[data-mode=dark] .message-row.is-own .message-quote {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+[data-mode=dark] .message-row.is-own .message-quote__name {
+  color: #ffffff;
+}
+
+[data-mode=dark] .message-row.is-own .message-quote__text {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+[data-mode=dark] .message-menu:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+[data-mode=dark] .message-row.is-own .message-menu:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+[data-mode=dark] .message-actions__preview {
+  background: var(--brand-soft);
 }

@@ -3,7 +3,7 @@ import { isNetworkError } from '../utils/network'
 import { presenceLabel } from './social'
 
 export const MESSAGE_COLUMNS =
-  'id, conversation_id, sender_id, body, kind, attachment_url, attachment_duration_ms, created_at, edited_at, deleted_at, delivered_at, read_at'
+  'id, conversation_id, sender_id, body, kind, attachment_url, attachment_duration_ms, reply_to_id, forwarded, created_at, edited_at, deleted_at, delivered_at, read_at'
 
 export const CONVERSATION_COLUMNS = `
   id,
@@ -40,7 +40,7 @@ export function messageStatus(row) {
 }
 
 /** Convierte una fila de `messages` al formato que usa la interfaz. */
-export function mapMessage(row) {
+export function mapMessage(row, reactions = []) {
   return {
     id: row.id,
     senderId: row.sender_id,
@@ -48,8 +48,19 @@ export function mapMessage(row) {
     kind: row.kind ?? 'text',
     attachmentUrl: row.attachment_url ?? '',
     audioDurationMs: Math.max(0, Number(row.attachment_duration_ms) || 0),
+    replyToId: row.reply_to_id ?? null,
+    forwarded: Boolean(row.forwarded),
+    reactions: Array.isArray(reactions) ? reactions : [],
     sentAt: row.created_at,
     status: messageStatus(row),
+  }
+}
+
+function mapReactionRow(row) {
+  if (!row?.profile_id || !row?.emoji) return null
+  return {
+    userId: row.profile_id,
+    emoji: row.emoji,
   }
 }
 
@@ -114,9 +125,31 @@ export async function fetchDirectConversations(userId) {
 
     if (messagesError) throw messagesError
 
+    const reactionsByMessage = new Map()
+    const messageIds = (messageRows ?? []).map((message) => message.id)
+
+    for (let start = 0; start < messageIds.length; start += 200) {
+      const chunk = messageIds.slice(start, start + 200)
+      const { data: reactionRows, error: reactionsError } = await client
+        .from('message_reactions')
+        .select('message_id, profile_id, emoji')
+        .in('message_id', chunk)
+
+      if (reactionsError) throw reactionsError
+
+      for (const reactionRow of reactionRows ?? []) {
+        const list = reactionsByMessage.get(reactionRow.message_id) ?? []
+        const reaction = mapReactionRow(reactionRow)
+        if (reaction) list.push(reaction)
+        reactionsByMessage.set(reactionRow.message_id, list)
+      }
+    }
+
     for (const message of messageRows ?? []) {
       const list = messagesByConversation.get(message.conversation_id) ?? []
-      list.push(mapMessage(message))
+      list.push(
+        mapMessage(message, reactionsByMessage.get(message.id) ?? []),
+      )
       messagesByConversation.set(message.conversation_id, list)
     }
   }
@@ -163,7 +196,12 @@ export async function startDirectConversation(otherId) {
 }
 
 /** Inserta un mensaje de texto y devuelve la fila real creada en Supabase. */
-export async function sendTextMessage(conversationId, senderId, body) {
+export async function sendTextMessage(
+  conversationId,
+  senderId,
+  body,
+  { replyToId = null, forwarded = false } = {},
+) {
   const client = requireSupabase()
   const { data, error } = await client
     .from('messages')
@@ -171,6 +209,8 @@ export async function sendTextMessage(conversationId, senderId, body) {
       conversation_id: conversationId,
       sender_id: senderId,
       body,
+      ...(replyToId ? { reply_to_id: replyToId } : {}),
+      ...(forwarded ? { forwarded: true } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single()
@@ -273,7 +313,13 @@ export async function uploadChatAudio(userId, conversationId, file) {
 export async function createAudioMessage(
   conversationId,
   senderId,
-  { audioUrl, durationMs = 0, body = 'Nota de voz' } = {},
+  {
+    audioUrl,
+    durationMs = 0,
+    body = 'Nota de voz',
+    replyToId = null,
+    forwarded = false,
+  } = {},
 ) {
   if (!audioUrl) throw new Error('Falta el archivo de la nota de voz.')
 
@@ -287,6 +333,8 @@ export async function createAudioMessage(
       body,
       attachment_url: audioUrl,
       attachment_duration_ms: Math.max(0, Math.round(Number(durationMs) || 0)),
+      ...(replyToId ? { reply_to_id: replyToId } : {}),
+      ...(forwarded ? { forwarded: true } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single()
@@ -395,7 +443,7 @@ export async function uploadChatImage(userId, conversationId, file) {
 export async function createImageMessage(
   conversationId,
   senderId,
-  { imageUrl, body = 'Foto' } = {},
+  { imageUrl, body = 'Foto', replyToId = null, forwarded = false } = {},
 ) {
   if (!imageUrl) throw new Error('Falta el archivo de la foto.')
 
@@ -408,6 +456,8 @@ export async function createImageMessage(
       kind: 'image',
       body,
       attachment_url: imageUrl,
+      ...(replyToId ? { reply_to_id: replyToId } : {}),
+      ...(forwarded ? { forwarded: true } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single()
@@ -428,6 +478,43 @@ export async function sendNudgeMessage(conversationId, senderId) {
       kind: 'nudge',
     })
     .select(MESSAGE_COLUMNS)
+    .single()
+
+  if (error) throw error
+  return data
+}
+
+/**
+ * Guarda (o quita, con `emoji = null`) la reacción de una persona a un
+ * mensaje. Cada cuenta tiene una sola reacción por mensaje.
+ */
+export async function saveMessageReaction(messageId, userId, emoji) {
+  if (!messageId || !userId) throw new Error('Falta el mensaje a reaccionar.')
+
+  const client = requireSupabase()
+
+  if (!emoji) {
+    const { error } = await client
+      .from('message_reactions')
+      .delete()
+      .eq('message_id', messageId)
+      .eq('profile_id', userId)
+
+    if (error) throw error
+    return null
+  }
+
+  const { data, error } = await client
+    .from('message_reactions')
+    .upsert(
+      {
+        message_id: messageId,
+        profile_id: userId,
+        emoji,
+      },
+      { onConflict: 'message_id,profile_id' },
+    )
+    .select('message_id, profile_id, emoji')
     .single()
 
   if (error) throw error
@@ -465,8 +552,11 @@ export async function deleteConversationRow(conversationId) {
   if (error) throw error
 }
 
-/** Escucha mensajes y recibos en tiempo real para el usuario autenticado. */
-export function subscribeToMessages(userId, { onInsert, onUpdate, onStatus }) {
+/** Escucha mensajes, recibos y reacciones en tiempo real para el usuario autenticado. */
+export function subscribeToMessages(
+  userId,
+  { onInsert, onUpdate, onReaction, onStatus },
+) {
   if (!supabase || !userId) return null
 
   let channel = supabase.channel(`fiun-messages-${userId}`)
@@ -494,6 +584,23 @@ export function subscribeToMessages(userId, { onInsert, onUpdate, onStatus }) {
       if (payload?.new?.id) onUpdate?.(payload.new)
     },
   )
+
+  for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
+    channel = channel.on(
+      'postgres_changes',
+      {
+        event,
+        schema: 'public',
+        table: 'message_reactions',
+      },
+      (payload) => {
+        const row = event === 'DELETE' ? payload?.old : payload?.new
+        if (row?.message_id && row?.profile_id) {
+          onReaction?.({ type: event, row })
+        }
+      },
+    )
+  }
 
   return channel.subscribe((status, error) => {
     onStatus?.(status, error)

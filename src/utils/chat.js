@@ -1,4 +1,4 @@
-import { normalizeText } from './format'
+import { dateKey, formatChatDay, normalizeText } from './format'
 
 export const PRESENCE_LABELS = {
   online: 'En línea',
@@ -47,6 +47,46 @@ export function sortConversationsByRecent(conversations) {
   return [...conversations].sort(
     (first, second) => getLastMessageAt(second) - getLastMessageAt(first),
   )
+}
+
+const LOCATION_PREFIX = '📍 Ubicación compartida'
+
+/**
+ * Texto corto que representa un mensaje en citas, reenvíos y vistas previas.
+ */
+export function messagePreview(message) {
+  if (!message) return ''
+
+  if (message.kind === 'audio') return 'Nota de voz'
+  if (message.kind === 'image') return 'Foto'
+  if (message.kind === 'nudge') return 'Zumbido'
+
+  const text = String(message.text ?? '').trim()
+  if (text.startsWith(LOCATION_PREFIX)) return 'Ubicación compartida'
+
+  return text || 'Mensaje'
+}
+
+/** Agrupa una lista ordenada de mensajes por día local. */
+export function groupMessagesByDay(messages) {
+  const groups = []
+
+  for (const message of messages ?? []) {
+    const key = dateKey(message?.sentAt)
+
+    if (groups.length === 0 || groups[groups.length - 1].key !== key) {
+      groups.push({
+        key,
+        label: formatChatDay(message?.sentAt),
+        messages: [message],
+      })
+      continue
+    }
+
+    groups[groups.length - 1].messages.push(message)
+  }
+
+  return groups
 }
 
 /**

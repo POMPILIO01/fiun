@@ -1,36 +1,153 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { App as CapacitorApp } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
-import { Maximize2, X } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Forward,
+  Info,
+  Loader2,
+  MessageCircle,
+  MessageSquare,
+  MoreVertical,
+  Reply,
+  Share,
+  X,
+} from 'lucide-react'
+import { downloadImage, shareImage } from '../utils/media'
+
+const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '⚡']
+
+const REACTION_LABELS = {
+  '👍': 'Me gusta',
+  '❤️': 'Me encanta',
+  '😂': 'Me divierte',
+  '😮': 'Me sorprende',
+  '⚡': 'Me encanta la foto',
+}
+
+function normalizeItems({ items, image, alt, title, subtitle }) {
+  if (Array.isArray(items) && items.length > 0) {
+    return items.map((item, index) => ({
+      id: item.id ?? `media-${index}`,
+      ...item,
+    }))
+  }
+
+  if (!image) return []
+
+  return [
+    {
+      id: 'single',
+      src: image,
+      alt,
+      title: title || alt || 'Foto',
+      subtitle: subtitle || '',
+    },
+  ]
+}
 
 /**
- * Visor a pantalla completa para ampliar una foto del banner o del perfil.
- * Se monta directamente en <body> para que ningún contenedor con overflow o
- * transform del chat pueda recortarlo. Se cierra con Escape, con la X o
- * tocando el fondo.
+ * Visor de fotos a pantalla completa estilo WhatsApp: imagen a pantalla
+ * completa, barra superior con volver, descargar, reenviar/compartir y más
+ * opciones; contador de fotos, gesto de deslizar para cerrar y barra inferior
+ * para responder o reaccionar. Se monta en <body> para que ningún contenedor
+ * con overflow o transform del chat pueda recortarlo.
  */
-export default function ImageLightbox({ image, alt = '', onClose }) {
-  const closeRef = useRef(null)
+export default function ImageLightbox({
+  image,
+  alt = '',
+  title = '',
+  subtitle = '',
+  items: itemsProp,
+  index: indexProp,
+  initialIndex = 0,
+  onIndexChange,
+  onClose,
+  onReply = null,
+  onReact = null,
+  onForward = null,
+  onOpenMessage = null,
+  myReaction = null,
+  backLabel = 'Volver',
+}) {
+  const items = useMemo(
+    () =>
+      normalizeItems({
+        items: itemsProp,
+        image,
+        alt,
+        title,
+        subtitle,
+      }),
+    [itemsProp, image, alt, title, subtitle],
+  )
+
+  const [internalIndex, setInternalIndex] = useState(initialIndex)
+  const controlled = typeof indexProp === 'number'
+  const rawIndex = controlled ? indexProp : internalIndex
+  const activeIndex = Math.min(Math.max(rawIndex, 0), Math.max(items.length - 1, 0))
+  const activeItem = items[activeIndex] ?? null
+
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [reacting, setReacting] = useState(null)
+  const [notice, setNotice] = useState('')
+  const [burst, setBurst] = useState(null)
+  const [naturalSize, setNaturalSize] = useState(null)
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 })
+  const [dragging, setDragging] = useState(false)
+
+  const rootRef = useRef(null)
+  const backRef = useRef(null)
+  const actionsRef = useRef(null)
+  const dragRef = useRef(null)
+  const noticeTimerRef = useRef(0)
   const onCloseRef = useRef(onClose)
 
-  // La referencia evita reiniciar el efecto (y el historial) en cada render
-  // del chat mientras el visor está abierto.
   useEffect(() => {
     onCloseRef.current = onClose
   }, [onClose])
 
+  function flashNotice(message) {
+    if (!message) return
+    setNotice(message)
+    window.clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = window.setTimeout(() => setNotice(''), 2800)
+  }
+
+  const goTo = useCallback(
+    (nextIndex) => {
+      if (nextIndex < 0 || nextIndex >= items.length) return
+      if (nextIndex === activeIndex) return
+
+      if (!controlled) setInternalIndex(nextIndex)
+      onIndexChange?.(nextIndex)
+      setMenuOpen(false)
+      setDetailsOpen(false)
+      setBurst(null)
+    },
+    [activeIndex, controlled, items.length, onIndexChange],
+  )
+
   useEffect(() => {
     const previousOverflow = document.body.style.overflow
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+
     document.body.style.overflow = 'hidden'
-    closeRef.current?.focus()
+    backRef.current?.focus({ preventScroll: true })
 
     function close() {
-      onCloseRef.current()
-    }
-
-    function handleKeyDown(event) {
-      if (event.key === 'Escape') close()
+      onCloseRef.current?.()
     }
 
     // Android envía este evento antes de navegar; si el visor lo captura, el
@@ -40,7 +157,6 @@ export default function ImageLightbox({ image, alt = '', onClose }) {
       close()
     }
 
-    document.addEventListener('keydown', handleKeyDown)
     window.addEventListener('fiun:back', handleNativeBack)
 
     // En la web apilamos una entrada propia para que el atrás del navegador
@@ -79,10 +195,14 @@ export default function ImageLightbox({ image, alt = '', onClose }) {
     return () => {
       active = false
       document.body.style.overflow = previousOverflow
-      document.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('fiun:back', handleNativeBack)
       window.removeEventListener('popstate', handlePopState)
       backHandle?.remove()
+      window.clearTimeout(noticeTimerRef.current)
+
+      if (previousFocus && document.contains(previousFocus)) {
+        previousFocus.focus({ preventScroll: true })
+      }
 
       // Al cerrar con la X o tocando fuera, quitamos solo nuestra entrada.
       if (canStackHistory && window.history.state?.fiunLightbox === token) {
@@ -91,51 +211,554 @@ export default function ImageLightbox({ image, alt = '', onClose }) {
     }
   }, [])
 
-  if (!image || typeof document === 'undefined') return null
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        if (menuOpen) {
+          setMenuOpen(false)
+          return
+        }
+        onCloseRef.current?.()
+        return
+      }
 
-  const lightbox = (
+      if (event.key === 'ArrowLeft' && activeIndex > 0) {
+        goTo(activeIndex - 1)
+      }
+      if (event.key === 'ArrowRight' && activeIndex < items.length - 1) {
+        goTo(activeIndex + 1)
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [activeIndex, goTo, items.length, menuOpen])
+
+  useEffect(() => {
+    if (!menuOpen) return undefined
+
+    function handleOutside(event) {
+      if (actionsRef.current?.contains(event.target)) return
+      if (event.target.closest?.('.media-viewer__menu')) return
+      setMenuOpen(false)
+    }
+
+    document.addEventListener('pointerdown', handleOutside, true)
+    return () =>
+      document.removeEventListener('pointerdown', handleOutside, true)
+  }, [menuOpen])
+
+  // Precarga las fotos vecinas para que el cambio sea instantáneo.
+  useEffect(() => {
+    if (items.length < 2) return
+    ;[activeIndex - 1, activeIndex + 1].forEach((neighbor) => {
+      const src = items[neighbor]?.src
+      if (!src) return
+      const preload = new window.Image()
+      preload.decoding = 'async'
+      preload.src = src
+    })
+  }, [activeIndex, items])
+
+  if (!activeItem) return null
+
+  const displayTitle = activeItem.title || activeItem.alt || alt || 'Foto'
+  const displaySubtitle = activeItem.subtitle || ''
+  const showCounter = items.length > 1 || Boolean(displaySubtitle)
+  const canReply = typeof onReply === 'function'
+  const canReact = typeof onReact === 'function'
+  const canForward = typeof onForward === 'function'
+
+  async function runDownload() {
+    if (downloading) return
+    setMenuOpen(false)
+    setDownloading(true)
+    flashNotice('Preparando descarga…')
+    try {
+      const result = await downloadImage(activeItem.src, {
+        fileName: activeItem.fileName,
+      })
+      flashNotice(result?.message || 'Foto descargada.')
+    } catch {
+      flashNotice('No se pudo descargar la foto.')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  async function runShare() {
+    if (sharing) return
+    setMenuOpen(false)
+    setSharing(true)
+    try {
+      const result = await shareImage(activeItem.src, {
+        title: displayTitle === 'Tú' ? 'Foto enviada en Fiun' : `Foto de ${displayTitle}`,
+        text: activeItem.shareText || '',
+        fileName: activeItem.fileName,
+      })
+      if (!result?.cancelled) {
+        flashNotice(result?.message || 'Foto compartida.')
+      }
+    } catch {
+      flashNotice('No se pudo compartir la foto.')
+    } finally {
+      setSharing(false)
+    }
+  }
+
+  function handleTopShare() {
+    if (canForward) {
+      setMenuOpen(false)
+      onForward(activeItem)
+      return
+    }
+    runShare()
+  }
+
+  async function handleReact(emoji) {
+    if (!canReact || reacting) return
+    setReacting(emoji)
+    try {
+      const result = await onReact(emoji, activeItem)
+      if (result && result.ok === false) return
+      setBurst({ emoji, key: Date.now() })
+      if (result?.removed) {
+        flashNotice(`Reacción ${emoji} quitada.`)
+      } else {
+        flashNotice(`Reaccionaste con ${emoji}`)
+      }
+    } catch {
+      flashNotice('No se pudo enviar la reacción.')
+    } finally {
+      setReacting(null)
+    }
+  }
+
+  function handlePointerDown(event) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (event.target.closest?.('button, a, .media-viewer__menu, .media-viewer__details')) {
+      return
+    }
+
+    dragRef.current = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startTime: performance.now(),
+      axis: null,
+      dx: 0,
+      dy: 0,
+    }
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Algunos navegadores no permiten capturar el puntero.
+    }
+  }
+
+  function handlePointerMove(event) {
+    const drag = dragRef.current
+    if (!drag || drag.id !== event.pointerId) return
+
+    const dx = event.clientX - drag.startX
+    const dy = event.clientY - drag.startY
+
+    if (!drag.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
+      drag.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+      setDragging(true)
+    }
+
+    if (drag.axis === 'x') {
+      if (items.length < 2) {
+        drag.dx = dx * 0.16
+      } else {
+        const atStart = activeIndex === 0 && dx > 0
+        const atEnd = activeIndex === items.length - 1 && dx < 0
+        drag.dx = atStart || atEnd ? dx * 0.28 : dx
+      }
+      drag.dy = 0
+    } else {
+      drag.dx = dx * 0.32
+      drag.dy = dy < 0 ? dy * 0.28 : dy
+    }
+
+    setDragOffset({ x: drag.dx, y: drag.dy })
+  }
+
+  function finishDrag(event) {
+    const drag = dragRef.current
+    if (!drag || drag.id !== event.pointerId) return
+    dragRef.current = null
+    setDragging(false)
+    setDragOffset({ x: 0, y: 0 })
+
+    const elapsed = Math.max(performance.now() - drag.startTime, 1)
+    const speedY = drag.dy / elapsed
+
+    if (drag.axis === 'y') {
+      if (drag.dy > 110 || (drag.dy > 36 && speedY > 0.55)) {
+        onCloseRef.current?.()
+      }
+      return
+    }
+
+    if (drag.axis === 'x' && items.length > 1) {
+      if (drag.dx < -55) goTo(activeIndex + 1)
+      else if (drag.dx > 55) goTo(activeIndex - 1)
+    }
+  }
+
+  function handleImageLoad(event) {
+    const img = event.currentTarget
+    if (img.naturalWidth && img.naturalHeight) {
+      setNaturalSize({
+        src: activeItem.src,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+      })
+    }
+  }
+
+  const imageSize = naturalSize?.src === activeItem.src ? naturalSize : null
+
+  const dragProgress = Math.min(1, Math.max(0, dragOffset.y / 320))
+  const stageStyle = {
+    '--media-drag-x': `${dragOffset.x}px`,
+    '--media-drag-y': `${dragOffset.y}px`,
+    '--media-drag-fade': String(1 - dragProgress * 0.55),
+  }
+
+  const viewer = (
     <div
-      className="image-lightbox"
+      ref={rootRef}
+      className={`media-viewer ${dragging ? 'is-dragging' : ''} ${
+        canReply || canReact ? 'has-actions' : ''
+      }`.trim()}
       role="dialog"
       aria-modal="true"
-      aria-label={alt || 'Foto ampliada'}
-      onClick={(event) => {
-        if (event.target.closest?.('img, button')) return
-        onClose()
-      }}
+      aria-label={`Visor de fotos: ${displayTitle}`}
+      style={stageStyle}
     >
-      <button
-        ref={closeRef}
-        type="button"
-        className="image-lightbox__close"
-        onClick={onClose}
-        aria-label="Cerrar la foto ampliada"
+      <div
+        className="media-viewer__track"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
       >
-        <X size={22} aria-hidden="true" />
-      </button>
+        <img
+          key={activeItem.id ?? activeItem.src}
+          className="media-viewer__image"
+          src={activeItem.src}
+          alt={activeItem.alt || displayTitle}
+          draggable="false"
+          onLoad={handleImageLoad}
+          onDragStart={(event) => event.preventDefault()}
+        />
+      </div>
 
-      <figure className="image-lightbox__frame">
-        <div className="image-lightbox__stage">
-          <img
-            className="image-lightbox__image"
-            src={image}
-            alt={alt}
-            draggable="false"
-          />
+      <header className="media-viewer__top">
+        <div className="media-viewer__top-row">
+          <button
+            ref={backRef}
+            type="button"
+            className="media-viewer__icon-btn"
+            onClick={() => onCloseRef.current?.()}
+            aria-label={backLabel}
+            title={backLabel}
+          >
+            <ArrowLeft size={22} aria-hidden="true" />
+          </button>
+
+          <div className="media-viewer__identity">
+            <strong className="media-viewer__title">{displayTitle}</strong>
+            {displaySubtitle && (
+              <span className="media-viewer__subtitle">{displaySubtitle}</span>
+            )}
+          </div>
+
+          <div className="media-viewer__actions" ref={actionsRef}>
+            <button
+              type="button"
+              className="media-viewer__icon-btn"
+              onClick={runDownload}
+              disabled={downloading}
+              aria-label="Descargar foto"
+              title="Descargar"
+            >
+              {downloading ? (
+                <Loader2 size={20} className="media-viewer__spin" aria-hidden="true" />
+              ) : (
+                <Download size={20} aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="media-viewer__icon-btn"
+              onClick={handleTopShare}
+              disabled={sharing}
+              aria-label={canForward ? 'Reenviar foto' : 'Compartir foto'}
+              title={canForward ? 'Reenviar' : 'Compartir'}
+            >
+              {sharing ? (
+                <Loader2 size={20} className="media-viewer__spin" aria-hidden="true" />
+              ) : (
+                <Share size={19} aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              className={`media-viewer__icon-btn ${
+                menuOpen ? 'is-active' : ''
+              }`.trim()}
+              onClick={() => setMenuOpen((open) => !open)}
+              aria-label="Más opciones"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              title="Más opciones"
+            >
+              <MoreVertical size={20} aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
-        <figcaption className="image-lightbox__meta">
-          {alt && (
-            <span className="image-lightbox__caption">{alt}</span>
+        {showCounter && (
+          <div className="media-viewer__counter" aria-live="polite">
+            {activeIndex + 1} / {items.length}
+          </div>
+        )}
+      </header>
+
+      {menuOpen && (
+        <div
+          className="media-viewer__menu"
+          role="menu"
+          aria-label="Opciones de la foto"
+        >
+          {canForward && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false)
+                onForward(activeItem)
+              }}
+            >
+              <Forward size={18} aria-hidden="true" />
+              <span>Reenviar</span>
+            </button>
           )}
-          <span className="image-lightbox__hint" aria-hidden="true">
-            <Maximize2 size={14} />
-            Imagen completa · Toca fuera para cerrar
-          </span>
-        </figcaption>
-      </figure>
+
+          <button type="button" role="menuitem" onClick={runShare}>
+            <Share size={18} aria-hidden="true" />
+            <span>Compartir…</span>
+          </button>
+
+          <button type="button" role="menuitem" onClick={runDownload}>
+            <Download size={18} aria-hidden="true" />
+            <span>Descargar</span>
+          </button>
+
+          {canReply && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false)
+                onReply(activeItem)
+              }}
+            >
+              <Reply size={18} aria-hidden="true" />
+              <span>Responder</span>
+            </button>
+          )}
+
+          {typeof onOpenMessage === 'function' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false)
+                onOpenMessage(activeItem)
+              }}
+            >
+              <MessageSquare size={18} aria-hidden="true" />
+              <span>Ir al mensaje</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false)
+              setDetailsOpen((open) => !open)
+            }}
+          >
+            <Info size={18} aria-hidden="true" />
+            <span>Detalles</span>
+          </button>
+        </div>
+      )}
+
+      {items.length > 1 && (
+        <>
+          <button
+            type="button"
+            className="media-viewer__nav media-viewer__nav--prev"
+            onClick={() => goTo(activeIndex - 1)}
+            disabled={activeIndex === 0}
+            aria-label="Foto anterior"
+            title="Anterior"
+          >
+            <ChevronLeft size={26} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="media-viewer__nav media-viewer__nav--next"
+            onClick={() => goTo(activeIndex + 1)}
+            disabled={activeIndex === items.length - 1}
+            aria-label="Foto siguiente"
+            title="Siguiente"
+          >
+            <ChevronRight size={26} aria-hidden="true" />
+          </button>
+        </>
+      )}
+
+      {notice && (
+        <div className="media-viewer__notice" role="status" aria-live="polite">
+          {notice}
+        </div>
+      )}
+
+      {burst && (
+        <div
+          key={burst.key}
+          className="media-viewer__burst"
+          aria-hidden="true"
+          onAnimationEnd={() => setBurst(null)}
+        >
+          {burst.emoji}
+        </div>
+      )}
+
+      <footer className="media-viewer__bottom">
+        {detailsOpen && (
+          <section
+            className="media-viewer__details"
+            aria-label="Detalles de la foto"
+          >
+            <header className="media-viewer__details-head">
+              <div>
+                <strong>Detalles de la foto</strong>
+                <span>
+                  {displaySubtitle
+                    ? `${displayTitle} · ${displaySubtitle}`
+                    : displayTitle}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="media-viewer__details-close"
+                onClick={() => setDetailsOpen(false)}
+                aria-label="Cerrar detalles"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </header>
+            <dl className="media-viewer__details-grid">
+              <div>
+                <dt>Enviada por</dt>
+                <dd>{displayTitle}</dd>
+              </div>
+              {displaySubtitle && (
+                <div>
+                  <dt>Hora</dt>
+                  <dd>{displaySubtitle}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Tipo</dt>
+                <dd>Imagen</dd>
+              </div>
+              <div>
+                <dt>Dimensiones</dt>
+                <dd>
+                  {imageSize
+                    ? `${imageSize.width} × ${imageSize.height} px`
+                    : 'Cargando…'}
+                </dd>
+              </div>
+            </dl>
+          </section>
+        )}
+
+        {(canReply || canReact) && (
+          <div className="media-viewer__replybar">
+            {canReply && (
+              <button
+                type="button"
+                className="media-viewer__reply"
+                onClick={() => onReply(activeItem)}
+              >
+                <MessageCircle size={19} aria-hidden="true" />
+                <span>Responder</span>
+              </button>
+            )}
+
+            {canReply && canReact && (
+              <span className="media-viewer__divider" aria-hidden="true" />
+            )}
+
+            {canReact && (
+              <div
+                className="media-viewer__reactions"
+                role="group"
+                aria-label="Reaccionar a la foto"
+              >
+                {REACTION_EMOJIS.map((emoji) => {
+                  const active = myReaction === emoji
+                  return (
+                    <button
+                      key={emoji}
+                      type="button"
+                      className={`media-viewer__reaction ${
+                        active ? 'is-active' : ''
+                      } ${reacting === emoji ? 'is-busy' : ''}`.trim()}
+                      onClick={() => handleReact(emoji)}
+                      disabled={Boolean(reacting)}
+                      aria-label={
+                        active
+                          ? `Quitar reacción ${REACTION_LABELS[emoji]}`
+                          : `Reaccionar con ${REACTION_LABELS[emoji]}`
+                      }
+                      aria-pressed={active}
+                      title={
+                        active
+                          ? `${REACTION_LABELS[emoji]} (toca para quitar)`
+                          : REACTION_LABELS[emoji]
+                      }
+                    >
+                      {emoji}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="media-viewer__hint" aria-hidden="true">
+          <ArrowDown size={15} aria-hidden="true" />
+          <span>Desliza para cerrar</span>
+        </div>
+      </footer>
     </div>
   )
 
-  return createPortal(lightbox, document.body)
+  return createPortal(viewer, document.body)
 }

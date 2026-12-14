@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
   BellRing,
+  Forward,
   Loader2,
   MapPin,
   Mic,
   Paperclip,
+  Reply,
   Send,
   ShieldAlert,
   Smile,
@@ -16,10 +18,16 @@ import {
 import { useApp } from '../context/AppContext'
 import useVoiceRecorder from '../hooks/useVoiceRecorder'
 import { formatAudioTime } from '../utils/audio'
-import { PRESENCE_LABELS, resolvePresence } from '../utils/chat'
+import {
+  PRESENCE_LABELS,
+  groupMessagesByDay,
+  messagePreview,
+  resolvePresence,
+} from '../utils/chat'
 import { formatTime } from '../utils/format'
 import AudioMessagePlayer from './AudioMessagePlayer'
 import ContactAvatar from './ContactAvatar'
+import ForwardSheet from './ForwardSheet'
 import ImageLightbox from './ImageLightbox'
 import MessageBubble from './MessageBubble'
 import Sheet from './Sheet'
@@ -72,7 +80,9 @@ export default function ChatThread({ conversation, store, onBack }) {
     acceptFollowRequest,
     currentUser,
     followStates,
+    forwardMessage,
     markChatRead,
+    reactToMessage,
     rejectFollowRequest,
     sendAudioMessage,
     sendImageMessage,
@@ -82,16 +92,22 @@ export default function ChatThread({ conversation, store, onBack }) {
   } = useApp()
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState(null)
+  const [viewerMessageId, setViewerMessageId] = useState(null)
   const [vetoedOpen, setVetoedOpen] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const [locating, setLocating] = useState(false)
+  const [replyTarget, setReplyTarget] = useState(null)
+  const [actionsMessage, setActionsMessage] = useState(null)
+  const [forwardTarget, setForwardTarget] = useState(null)
+  const [highlightedMessageId, setHighlightedMessageId] = useState(null)
   const bodyRef = useRef(null)
   const inputRef = useRef(null)
   const imageInputRef = useRef(null)
   const emojiPanelRef = useRef(null)
   const emojiButtonRef = useRef(null)
   const emojiFieldButtonRef = useRef(null)
+  const highlightTimerRef = useRef(0)
   const hasDraft = Boolean(draft.trim())
 
   const connection = store.connection ?? 'accepted'
@@ -106,11 +122,54 @@ export default function ChatThread({ conversation, store, onBack }) {
     (message) => message.senderId !== currentUser.id,
   )
   const vetoed = connected ? [] : peerMessages
-  const visibleMessages = connected
-    ? conversation.messages
-    : conversation.messages.filter(
-        (message) => message.senderId === currentUser.id,
-      )
+  const visibleMessages = useMemo(
+    () =>
+      connected
+        ? conversation.messages
+        : conversation.messages.filter(
+            (message) => message.senderId === currentUser.id,
+          ),
+    [connected, conversation.messages, currentUser.id],
+  )
+  const messagesById = useMemo(
+    () => new Map(conversation.messages.map((message) => [message.id, message])),
+    [conversation.messages],
+  )
+  const messageGroups = useMemo(
+    () => groupMessagesByDay(visibleMessages),
+    [visibleMessages],
+  )
+  const mediaMessages = useMemo(
+    () =>
+      visibleMessages.filter(
+        (message) => message.kind === 'image' && message.attachmentUrl,
+      ),
+    [visibleMessages],
+  )
+  const mediaItems = useMemo(
+    () =>
+      mediaMessages.map((message) => {
+        const own = message.senderId === currentUser.id
+
+        return {
+          id: message.id,
+          src: message.attachmentUrl,
+          alt: own ? 'Foto enviada' : `Foto enviada por ${store.name}`,
+          title: own ? 'Tú' : store.name,
+          subtitle: formatTime(message.sentAt),
+          message,
+        }
+      }),
+    [currentUser.id, mediaMessages, store.name],
+  )
+  const viewerIndex = mediaItems.findIndex(
+    (item) => item.id === viewerMessageId,
+  )
+  const viewerItem = viewerIndex >= 0 ? mediaItems[viewerIndex] : null
+  const viewerReaction =
+    viewerItem?.message?.reactions?.find(
+      (reaction) => reaction.userId === currentUser.id,
+    )?.emoji ?? null
 
   const lockText =
     connection === 'pending_out'
@@ -124,8 +183,17 @@ export default function ChatThread({ conversation, store, onBack }) {
           : `Aún no sigues a ${store.name}.`
 
   const voice = useVoiceRecorder({
-    onSend: (file, durationMs) =>
-      sendAudioMessage(conversation.id, { file, durationMs }),
+    onSend: async (file, durationMs) => {
+      const replyToId = replyTarget?.id ?? null
+      const sent = await sendAudioMessage(conversation.id, {
+        file,
+        durationMs,
+        replyToId,
+      })
+
+      if (sent) setReplyTarget(null)
+      return sent
+    },
     onError: showToast,
   })
 
@@ -196,6 +264,11 @@ export default function ChatThread({ conversation, store, onBack }) {
     return () => window.cancelAnimationFrame(frame)
   }, [conversation.id, visibleMessages.length])
 
+  useEffect(
+    () => () => window.clearTimeout(highlightTimerRef.current),
+    [],
+  )
+
   // Al abrir el teclado la vista se encoge: mantenemos el último mensaje visible.
   useEffect(() => {
     const body = bodyRef.current
@@ -232,8 +305,11 @@ export default function ChatThread({ conversation, store, onBack }) {
 
     if (!draft.trim()) return
 
-    sendMessage(conversation.id, draft)
+    sendMessage(conversation.id, draft, {
+      replyToId: replyTarget?.id ?? null,
+    })
     setDraft('')
+    setReplyTarget(null)
   }
 
   function insertEmoji(emoji) {
@@ -267,9 +343,14 @@ export default function ChatThread({ conversation, store, onBack }) {
 
     if (!file) return
 
+    const replyToId = replyTarget?.id ?? null
+
     setUploadingImage(true)
     try {
-      await sendImageMessage(conversation.id, file)
+      const sent = await sendImageMessage(conversation.id, file, {
+        replyToId,
+      })
+      if (sent) setReplyTarget(null)
     } finally {
       setUploadingImage(false)
     }
@@ -283,6 +364,8 @@ export default function ChatThread({ conversation, store, onBack }) {
       return
     }
 
+    const replyToId = replyTarget?.id ?? null
+
     setLocating(true)
     navigator.geolocation.getCurrentPosition(
       (position) => {
@@ -292,7 +375,10 @@ export default function ChatThread({ conversation, store, onBack }) {
         const url = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`
 
         setLocating(false)
-        sendMessage(conversation.id, `📍 Ubicación compartida\n${url}`)
+        sendMessage(conversation.id, `📍 Ubicación compartida\n${url}`, {
+          replyToId,
+        })
+        if (replyToId) setReplyTarget(null)
       },
       () => {
         setLocating(false)
@@ -302,6 +388,82 @@ export default function ChatThread({ conversation, store, onBack }) {
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
     )
+  }
+
+  function openMessageActions(message) {
+    if (!message) return
+    setEmojiOpen(false)
+    setActionsMessage(message)
+  }
+
+  function startReply(message) {
+    if (!message) return
+
+    if (message.pending || message.failed) {
+      showToast('Espera a que el mensaje se envíe antes de responderlo.')
+      return
+    }
+
+    setActionsMessage(null)
+    setEmojiOpen(false)
+    setReplyTarget(message)
+    window.requestAnimationFrame(() => inputRef.current?.focus())
+  }
+
+  function startForward(message) {
+    if (!message) return
+    setActionsMessage(null)
+    setEmojiOpen(false)
+    setForwardTarget(message)
+  }
+
+  function openMedia(message) {
+    if (!message?.attachmentUrl) return
+    setEmojiOpen(false)
+    setViewerMessageId(message.id)
+  }
+
+  function handleViewerIndexChange(nextIndex) {
+    const nextItem = mediaItems[nextIndex]
+    setViewerMessageId(nextItem ? nextItem.id : null)
+  }
+
+  function handleViewerReply(item) {
+    if (!item?.message) return
+    setViewerMessageId(null)
+    startReply(item.message)
+  }
+
+  function handleViewerForward(item) {
+    if (!item?.message) return
+    setViewerMessageId(null)
+    startForward(item.message)
+  }
+
+  function handleViewerOpenMessage(item) {
+    if (!item?.message) return
+    const messageId = item.message.id
+    setViewerMessageId(null)
+    window.requestAnimationFrame(() => jumpToMessage(messageId))
+  }
+
+  async function handleViewerReact(emoji, item) {
+    if (!item?.message) return { ok: false }
+    return reactToMessage(conversation.id, item.message.id, emoji)
+  }
+
+  function jumpToMessage(messageId) {
+    if (!messageId) return
+
+    const target = document.getElementById(`message-${messageId}`)
+    if (!target) return
+
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setHighlightedMessageId(messageId)
+    window.clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMessageId(null)
+    }, 1600)
   }
 
   function handleNudge() {
@@ -505,13 +667,34 @@ export default function ChatThread({ conversation, store, onBack }) {
             </div>
           )}
 
-          {visibleMessages.map((message) => (
-            <MessageBubble
-              key={message.id}
-              message={message}
-              isOwn={message.senderId === currentUser.id}
-              senderName={store.name}
-            />
+          {messageGroups.map((group) => (
+            <Fragment key={group.key}>
+              <div
+                className="thread-day"
+                role="separator"
+                aria-label={`Mensajes del ${group.label}`}
+              >
+                <span>{group.label}</span>
+              </div>
+              {group.messages.map((message) => (
+                <MessageBubble
+                  key={message.id}
+                  message={message}
+                  isOwn={message.senderId === currentUser.id}
+                  senderName={store.name}
+                  currentUserId={currentUser.id}
+                  replyTo={
+                    message.replyToId
+                      ? (messagesById.get(message.replyToId) ?? null)
+                      : null
+                  }
+                  highlighted={highlightedMessageId === message.id}
+                  onOpenActions={openMessageActions}
+                  onOpenMedia={openMedia}
+                  onJumpToMessage={jumpToMessage}
+                />
+              ))}
+            </Fragment>
           ))}
         </div>
       </div>
@@ -636,6 +819,33 @@ export default function ChatThread({ conversation, store, onBack }) {
             <span>{locating ? 'Buscando…' : 'Ubicación'}</span>
           </button>
         </div>
+
+        {replyTarget && (
+          <div className="composer-reply" role="status">
+            <span className="composer-reply__icon" aria-hidden="true">
+              <Reply size={16} />
+            </span>
+            <span className="composer-reply__body">
+              <span className="composer-reply__title">
+                {replyTarget.senderId === currentUser.id
+                  ? 'Respondiendo a tu mensaje'
+                  : `Respondiendo a ${store.name}`}
+              </span>
+              <span className="composer-reply__text">
+                {messagePreview(replyTarget)}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="composer-reply__close"
+              onClick={() => setReplyTarget(null)}
+              aria-label="Cancelar la respuesta"
+              title="Cancelar respuesta"
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
         <input
           ref={imageInputRef}
@@ -918,11 +1128,100 @@ export default function ChatThread({ conversation, store, onBack }) {
         </Sheet>
       )}
 
+      {actionsMessage && (
+        <Sheet
+          title="Opciones del mensaje"
+          subtitle={
+            actionsMessage.senderId === currentUser.id
+              ? 'Tu mensaje'
+              : `Mensaje de ${store.name}`
+          }
+          onClose={() => setActionsMessage(null)}
+          className="sheet--message-actions"
+        >
+          <div className="sheet__body message-actions-sheet">
+            <div className="message-actions__preview">
+              <strong>
+                {actionsMessage.senderId === currentUser.id
+                  ? 'Tú'
+                  : store.name}
+              </strong>
+              <span>{messagePreview(actionsMessage)}</span>
+            </div>
+
+            <button
+              type="button"
+              className="chat-actions-sheet__item"
+              onClick={() => startReply(actionsMessage)}
+              disabled={Boolean(
+                actionsMessage.pending || actionsMessage.failed,
+              )}
+              title={
+                actionsMessage.pending || actionsMessage.failed
+                  ? 'Espera a que el mensaje se envíe'
+                  : 'Responder citando este mensaje'
+              }
+            >
+              <Reply size={18} aria-hidden="true" />
+              <span>Responder</span>
+            </button>
+
+            <button
+              type="button"
+              className="chat-actions-sheet__item"
+              onClick={() => startForward(actionsMessage)}
+              disabled={actionsMessage.kind === 'nudge'}
+              title={
+                actionsMessage.kind === 'nudge'
+                  ? 'Los zumbidos no se pueden reenviar'
+                  : 'Reenviar a otra persona'
+              }
+            >
+              <Forward size={18} aria-hidden="true" />
+              <span>Reenviar</span>
+            </button>
+
+            <button
+              type="button"
+              className="chat-actions-sheet__item chat-actions-sheet__item--ghost"
+              onClick={() => setActionsMessage(null)}
+            >
+              <X size={18} aria-hidden="true" />
+              <span>Cancelar</span>
+            </button>
+          </div>
+        </Sheet>
+      )}
+
+      {forwardTarget && (
+        <ForwardSheet
+          message={forwardTarget}
+          excludeStoreId={store.id}
+          onClose={() => setForwardTarget(null)}
+          onForward={forwardMessage}
+        />
+      )}
+
       {preview && (
         <ImageLightbox
           image={preview.src}
           alt={preview.alt}
           onClose={() => setPreview(null)}
+        />
+      )}
+
+      {viewerItem && (
+        <ImageLightbox
+          items={mediaItems}
+          index={viewerIndex}
+          onIndexChange={handleViewerIndexChange}
+          onClose={() => setViewerMessageId(null)}
+          onReply={handleViewerReply}
+          onReact={handleViewerReact}
+          onForward={handleViewerForward}
+          onOpenMessage={handleViewerOpenMessage}
+          myReaction={viewerReaction}
+          backLabel="Volver al chat"
         />
       )}
     </div>
