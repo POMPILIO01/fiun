@@ -3206,7 +3206,7 @@ export function AppProvider({ children, authUser = null }) {
       }
 
       if (message.pending || message.failed) {
-        showToast('Espera a que la foto se envíe antes de reaccionar.')
+        showToast('Espera a que el mensaje se envíe antes de reaccionar.')
         return { ok: false }
       }
 

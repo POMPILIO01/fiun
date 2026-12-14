@@ -120,9 +120,9 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - En la pestaña Estados, las miniaturas pequeñas de los estados de vídeo muestran ahora un fotograma real del vídeo en lugar de un recuadro gris.
-            - Mantén presionado un estado mientras lo ves para pausarlo (barra de progreso y vídeo); al soltarlo se reanuda justo donde iba.
-            - El avance automático y la barra de progreso se mantienen sincronizados después de cualquier pausa.
+            - Mantén presionado un mensaje en el chat para reaccionar con las reacciones típicas: 👍 Me gusta, ❤️ Me encanta, 😂 Me divierte, 😮 Me sorprende, 😢 Me entristece y 🙏 Gracias.
+            - Toca de nuevo la misma reacción para quitarla o elige otra para cambiarla; las reacciones también están disponibles en el menú ⋮ del mensaje.
+            - Las reacciones se guardan en la conversación y se actualizan en tiempo real para la otra persona.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

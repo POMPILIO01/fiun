@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   BellRing,
@@ -15,11 +15,15 @@ import { formatTime } from '../utils/format'
 import AudioMessagePlayer from './AudioMessagePlayer'
 import ImageLightbox from './ImageLightbox'
 import MessagePreview from './MessagePreview'
+import MessageReactionPicker from './MessageReactionPicker'
 
 const SWIPE_SLOP = 8
 const SWIPE_TRIGGER = 64
 const SWIPE_SOFT_LIMIT = 104
 const SWIPE_HARD_LIMIT = 120
+const LONG_PRESS_MS = 480
+const LONG_PRESS_TOLERANCE = 12
+const CLICK_SUPPRESS_MS = 700
 
 function resistSwipe(dx) {
   const distance = Math.abs(dx)
@@ -85,9 +89,11 @@ export default function MessageBubble({
   onJumpToMessage,
   onReply,
   onForward,
+  onReact,
 }) {
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const [imageFailed, setImageFailed] = useState(false)
+  const [reactionAnchor, setReactionAnchor] = useState(null)
   const [swipe, setSwipe] = useState({
     offset: 0,
     side: null,
@@ -98,14 +104,18 @@ export default function MessageBubble({
   const swipeRef = useRef({ offset: 0 })
   const readyRef = useRef(false)
   const suppressClickUntilRef = useRef(0)
+  const longPressTimerRef = useRef(0)
+  const bubbleRef = useRef(null)
   const status = STATUS_META[message.status] ?? STATUS_META.sent
   const isNudge = message.kind === 'nudge'
   const isAudio = message.kind === 'audio'
   const isImage = message.kind === 'image' && Boolean(message.attachmentUrl)
   const reactionGroups = []
+  let myReaction = null
   for (const reaction of Array.isArray(message.reactions)
     ? message.reactions
     : []) {
+    if (reaction.userId === currentUserId) myReaction = reaction.emoji
     const group = reactionGroups.find((item) => item.emoji === reaction.emoji)
     if (group) group.users.push(reaction.userId)
     else reactionGroups.push({ emoji: reaction.emoji, users: [reaction.userId] })
@@ -139,6 +149,50 @@ export default function MessageBubble({
     setSwipe(next)
   }
 
+  function clearLongPressTimer() {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = 0
+    }
+  }
+
+  useEffect(() => () => clearLongPressTimer(), [])
+
+  function openReactionPicker(pressY) {
+    if (!onReact) return
+
+    const bubble = bubbleRef.current
+    if (!bubble) return
+
+    const rect = bubble.getBoundingClientRect()
+    const bandHeight = Math.min(rect.height, 46)
+    let bandTop = rect.top
+
+    // En mensajes altos (por ejemplo una foto) la barra se coloca cerca del
+    // punto presionado para que no quede fuera de la pantalla.
+    if (rect.height > 120 && Number.isFinite(pressY)) {
+      bandTop = Math.min(
+        Math.max(pressY - bandHeight / 2, rect.top),
+        rect.bottom - bandHeight,
+      )
+    }
+
+    window.getSelection?.()?.removeAllRanges?.()
+    setReactionAnchor({
+      top: bandTop,
+      bottom: bandTop + bandHeight,
+      left: rect.left,
+      right: rect.right,
+      width: rect.width,
+      height: bandHeight,
+    })
+  }
+
+  function handleReactionPick(emoji) {
+    setReactionAnchor(null)
+    if (emoji) onReact?.(message, emoji)
+  }
+
   function handlePointerDown(event) {
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if (event.isPrimary === false) return
@@ -152,16 +206,54 @@ export default function MessageBubble({
       startY: event.clientY,
       dragging: false,
       cancelled: false,
+      longPressed: false,
     }
     readyRef.current = false
+    clearLongPressTimer()
+
+    if (!onReact) return
+
+    const pointerId = event.pointerId
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = 0
+      const gesture = gestureRef.current
+      if (!gesture || gesture.pointerId !== pointerId) return
+      if (gesture.dragging || gesture.cancelled || gesture.longPressed) return
+
+      gesture.longPressed = true
+      suppressClickUntilRef.current = Date.now() + CLICK_SUPPRESS_MS
+      updateSwipe({ offset: 0, side: null, ready: false, dragging: false })
+
+      if (gesture.pointerType !== 'mouse') {
+        try {
+          navigator.vibrate?.(12)
+        } catch {
+          // La vibración es opcional.
+        }
+      }
+
+      openReactionPicker(gesture.startY)
+    }, LONG_PRESS_MS)
   }
 
   function handlePointerMove(event) {
     const gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
 
+    if (gesture.longPressed) {
+      if (event.cancelable) event.preventDefault()
+      return
+    }
+
     const dx = event.clientX - gesture.startX
     const dy = event.clientY - gesture.startY
+
+    if (
+      Math.abs(dx) > LONG_PRESS_TOLERANCE ||
+      Math.abs(dy) > LONG_PRESS_TOLERANCE
+    ) {
+      clearLongPressTimer()
+    }
 
     if (!gesture.dragging) {
       const absX = Math.abs(dx)
@@ -207,6 +299,7 @@ export default function MessageBubble({
   }
 
   function finishSwipe(event, cancelled) {
+    clearLongPressTimer()
     const gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
 
@@ -241,6 +334,7 @@ export default function MessageBubble({
     // la superficie y no debe cancelar el arrastre que acaba de comenzar.
     if (event.target !== event.currentTarget) return
 
+    clearLongPressTimer()
     const gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
 
@@ -249,7 +343,31 @@ export default function MessageBubble({
     updateSwipe({ offset: 0, side: null, ready: false, dragging: false })
   }
 
+  function handleContextMenu(event) {
+    const gesture = gestureRef.current
+    if (gesture?.dragging) {
+      event.preventDefault()
+      return
+    }
+
+    // En Android mantener presionado abre el menú contextual del sistema;
+    // lo sustituimos por la barra de reacciones.
+    event.preventDefault()
+    clearLongPressTimer()
+
+    if (gesture?.longPressed) return
+    if (gesture) gesture.cancelled = true
+
+    suppressClickUntilRef.current = Date.now() + CLICK_SUPPRESS_MS
+    openReactionPicker(event.clientY)
+  }
+
   function handleClickCapture(event) {
+    // Las opciones de la barra de reacciones viven en un portal, pero React
+    // sigue propagando sus clics por este componente: no deben bloquearse
+    // aunque se toquen justo después del mantenimiento presionado.
+    if (event.target?.closest?.('.message-reaction-picker')) return
+
     if (Date.now() < suppressClickUntilRef.current) {
       event.preventDefault()
       event.stopPropagation()
@@ -294,9 +412,11 @@ export default function MessageBubble({
         onPointerUp={(event) => finishSwipe(event, false)}
         onPointerCancel={(event) => finishSwipe(event, true)}
         onLostPointerCapture={handleLostPointerCapture}
+        onContextMenu={handleContextMenu}
         onDragStart={(event) => event.preventDefault()}
       >
         <div
+          ref={bubbleRef}
           className={`message-bubble ${
             isNudge ? 'message-bubble--nudge' : ''
           } ${isAudio ? 'message-bubble--audio' : ''} ${
@@ -442,20 +562,59 @@ export default function MessageBubble({
                 )
                 .join(', ')
 
+              const className = `message-reaction ${
+                mine ? 'is-mine' : ''
+              }`.trim()
+
+              if (!onReact) {
+                return (
+                  <span
+                    key={group.emoji}
+                    className={className}
+                    title={`Reaccionó: ${names}`}
+                  >
+                    <span aria-hidden="true">{group.emoji}</span>
+                    {group.users.length > 1 && <em>{group.users.length}</em>}
+                  </span>
+                )
+              }
+
               return (
-                <span
+                <button
                   key={group.emoji}
-                  className={`message-reaction ${mine ? 'is-mine' : ''}`.trim()}
-                  title={`Reaccionó: ${names}`}
+                  type="button"
+                  className={className}
+                  onClick={() => onReact(message, group.emoji)}
+                  aria-label={
+                    mine
+                      ? `Quitar tu reacción ${group.emoji}`
+                      : `Reaccionar con ${group.emoji}`
+                  }
+                  aria-pressed={mine}
+                  title={
+                    mine
+                      ? `Reaccionó: ${names} · Toca para quitar`
+                      : `Reaccionó: ${names}`
+                  }
                 >
                   <span aria-hidden="true">{group.emoji}</span>
                   {group.users.length > 1 && <em>{group.users.length}</em>}
-                </span>
+                </button>
               )
             })}
           </div>
         )}
       </div>
+
+      {reactionAnchor && (
+        <MessageReactionPicker
+          anchor={reactionAnchor}
+          isOwn={isOwn}
+          activeEmoji={myReaction}
+          onPick={handleReactionPick}
+          onClose={() => setReactionAnchor(null)}
+        />
+      )}
     </div>
   )
 }

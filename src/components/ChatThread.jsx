@@ -27,6 +27,7 @@ import {
 import { useApp } from '../context/AppContext'
 import useVoiceRecorder from '../hooks/useVoiceRecorder'
 import { getChatBackground } from '../config/chatBackgrounds'
+import { MESSAGE_REACTIONS } from '../config/messageReactions'
 import { formatAudioTime } from '../utils/audio'
 import {
   PRESENCE_LABELS,
@@ -244,6 +245,10 @@ export default function ChatThread({ conversation, store, onBack }) {
   const viewerItem = viewerIndex >= 0 ? mediaItems[viewerIndex] : null
   const viewerReaction =
     viewerItem?.message?.reactions?.find(
+      (reaction) => reaction.userId === currentUser.id,
+    )?.emoji ?? null
+  const actionsReaction =
+    actionsMessage?.reactions?.find(
       (reaction) => reaction.userId === currentUser.id,
     )?.emoji ?? null
 
@@ -606,6 +611,11 @@ export default function ChatThread({ conversation, store, onBack }) {
   async function handleViewerReact(emoji, item) {
     if (!item?.message) return { ok: false }
     return reactToMessage(conversation.id, item.message.id, emoji)
+  }
+
+  function handleMessageReact(message, emoji) {
+    if (!message) return Promise.resolve({ ok: false })
+    return reactToMessage(conversation.id, message.id, emoji)
   }
 
   function jumpToMessage(messageId) {
@@ -1124,6 +1134,7 @@ export default function ChatThread({ conversation, store, onBack }) {
                   onJumpToMessage={jumpToMessage}
                   onReply={startReply}
                   onForward={startForward}
+                  onReact={handleMessageReact}
                 />
               ))}
             </Fragment>
@@ -1708,6 +1719,50 @@ export default function ChatThread({ conversation, store, onBack }) {
                   : store.name}
               </strong>
               <MessagePreview message={actionsMessage} variant="sheet" />
+            </div>
+
+            <div
+              className="message-actions__reactions"
+              role="group"
+              aria-label="Reaccionar al mensaje"
+            >
+              {MESSAGE_REACTIONS.map((reaction) => {
+                const active = actionsReaction === reaction.emoji
+                const blocked = Boolean(
+                  actionsMessage.pending || actionsMessage.failed,
+                )
+
+                return (
+                  <button
+                    key={reaction.emoji}
+                    type="button"
+                    className={`message-reaction-option ${
+                      active ? 'is-active' : ''
+                    }`.trim()}
+                    onClick={() => {
+                      const target = actionsMessage
+                      setActionsMessage(null)
+                      handleMessageReact(target, reaction.emoji)
+                    }}
+                    disabled={blocked}
+                    aria-label={
+                      active
+                        ? `Quitar reacción: ${reaction.label}`
+                        : `Reaccionar con ${reaction.label}`
+                    }
+                    aria-pressed={active}
+                    title={
+                      blocked
+                        ? 'Espera a que el mensaje se envíe'
+                        : active
+                          ? `${reaction.label} · Toca para quitar`
+                          : reaction.label
+                    }
+                  >
+                    <span aria-hidden="true">{reaction.emoji}</span>
+                  </button>
+                )
+              })}
             </div>
 
             <button

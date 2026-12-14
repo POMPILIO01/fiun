@@ -112,6 +112,8 @@ Las citas y los reenvíos muestran siempre el contenido real: miniatura de la fo
 
 La burbuja acompaña el dedo con resistencia en los extremos y muestra un icono de acción que se ilumina al superar el umbral; en Android vibra brevemente al alcanzarlo. El gesto no interfiere con el desplazamiento vertical ni con los clics en fotos, notas de voz, enlaces, citas o el menú **⋮**, y evita clics accidentales al soltar. Los zumbidos no se pueden reenviar y los mensajes pendientes o fallidos deben esperar antes de responderse, igual que desde el menú de opciones.
 
+Mantener presionado un mensaje abre una barra flotante con las reacciones típicas: **👍 Me gusta**, **❤️ Me encanta**, **😂 Me divierte**, **😮 Me sorprende**, **😢 Me entristece** y **🙏 Gracias**. Cada cuenta guarda una sola reacción por mensaje en `message_reactions`: tocar la misma reacción la quita, elegir otra la cambia y las demás personas la ven en tiempo real. Las reacciones acumuladas aparecen como pastillas bajo la burbuja y también se pueden poner o quitar desde **⋮ → Opciones del mensaje**.
+
 Cuando llega un mensaje de texto se reproduce un bip corto en el dispositivo que lo recibe (Web Audio en web y WebView; AudioTrack nativo con la app cerrada o minimizada). Al enviar no se reproduce ningún sonido, salvo el propio zumbido.
 
 ## Estados reales

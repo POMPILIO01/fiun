@@ -1,0 +1,155 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { MESSAGE_REACTIONS } from '../config/messageReactions'
+
+const VIEWPORT_MARGIN = 8
+const ANCHOR_GAP = 10
+
+/**
+ * Barra flotante de reacciones que aparece junto al mensaje presionado.
+ * Se monta en <body> para que el scroll del hilo no la recorte.
+ */
+export default function MessageReactionPicker({
+  anchor,
+  isOwn = false,
+  activeEmoji = null,
+  onPick,
+  onClose,
+}) {
+  const barRef = useRef(null)
+  const [layout, setLayout] = useState(null)
+
+  useLayoutEffect(() => {
+    const bar = barRef.current
+    if (!bar || !anchor) return
+
+    // offsetWidth/offsetHeight ignoran la animación de escala inicial; con
+    // getBoundingClientRect la barra se mediría más estrecha y podría salirse
+    // de la pantalla en los mensajes propios pegados al borde derecho.
+    const width = bar.offsetWidth
+    const height = bar.offsetHeight
+    const viewportWidth = window.innerWidth
+    const viewportHeight = window.innerHeight
+    const maxLeft = Math.max(
+      VIEWPORT_MARGIN,
+      viewportWidth - width - VIEWPORT_MARGIN,
+    )
+    const preferredLeft = isOwn ? anchor.right - width : anchor.left
+    const left = Math.min(Math.max(VIEWPORT_MARGIN, preferredLeft), maxLeft)
+
+    const above = anchor.top - height - ANCHOR_GAP
+    const below = anchor.bottom + ANCHOR_GAP
+    let placement = 'above'
+    let top = above
+
+    if (above < VIEWPORT_MARGIN) {
+      placement = 'below'
+      top = below
+      if (top + height > viewportHeight - VIEWPORT_MARGIN) {
+        top = Math.max(
+          VIEWPORT_MARGIN,
+          viewportHeight - height - VIEWPORT_MARGIN,
+        )
+      }
+    }
+
+    const anchorCenter = (anchor.left + anchor.right) / 2
+    const arrowLeft = Math.min(
+      Math.max(20, anchorCenter - left),
+      Math.max(20, width - 20),
+    )
+
+    setLayout({ left, top, arrowLeft, placement })
+  }, [anchor, isOwn])
+
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') onClose?.()
+    }
+
+    function handleDismiss() {
+      onClose?.()
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('resize', handleDismiss)
+    window.addEventListener('scroll', handleDismiss, true)
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('resize', handleDismiss)
+      window.removeEventListener('scroll', handleDismiss, true)
+    }
+  }, [onClose])
+
+  function handleBackdropPointerDown(event) {
+    event.stopPropagation()
+    if (event.target === event.currentTarget) onClose?.()
+  }
+
+  function stopPortalPointer(event) {
+    // Evita que los gestos de la barra (que vive en <body>) activen el
+    // arrastre o el mantenimiento presionado del mensaje que queda debajo.
+    event.stopPropagation()
+  }
+
+  return createPortal(
+    <div
+      className="message-reaction-picker"
+      onPointerDown={handleBackdropPointerDown}
+      onPointerMove={stopPortalPointer}
+      onPointerUp={stopPortalPointer}
+      onPointerCancel={stopPortalPointer}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+      }}
+    >
+      <div
+        ref={barRef}
+        className={`message-reaction-picker__bar ${
+          layout ? `is-${layout.placement}` : ''
+        }`.trim()}
+        style={{
+          left: layout ? `${layout.left}px` : 0,
+          top: layout ? `${layout.top}px` : 0,
+          visibility: layout ? 'visible' : 'hidden',
+          '--reaction-arrow-x': `${layout?.arrowLeft ?? 0}px`,
+        }}
+        role="group"
+        aria-label="Reaccionar al mensaje"
+      >
+        {MESSAGE_REACTIONS.map((reaction, index) => {
+          const active = activeEmoji === reaction.emoji
+
+          return (
+            <button
+              key={reaction.emoji}
+              type="button"
+              className={`message-reaction-option ${
+                active ? 'is-active' : ''
+              }`.trim()}
+              style={{ '--reaction-index': index }}
+              onClick={() => onPick?.(reaction.emoji)}
+              aria-label={
+                active
+                  ? `Quitar reacción: ${reaction.label}`
+                  : `Reaccionar con ${reaction.label}`
+              }
+              aria-pressed={active}
+              title={
+                active
+                  ? `${reaction.label} · Toca para quitar`
+                  : reaction.label
+              }
+            >
+              <span aria-hidden="true">{reaction.emoji}</span>
+            </button>
+          )
+        })}
+        <span className="message-reaction-picker__arrow" aria-hidden="true" />
+      </div>
+    </div>,
+    document.body,
+  )
+}

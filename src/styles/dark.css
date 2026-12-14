@@ -2361,3 +2361,30 @@
 [data-mode=dark] .message-actions__preview {
   background: var(--brand-soft);
 }
+
+[data-mode=dark] .message-reaction {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: 0 2px 6px -4px rgba(0, 0, 0, 0.6);
+}
+
+[data-mode=dark] .message-reaction.is-mine {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+[data-mode=dark] .message-reaction-picker__bar {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  box-shadow:
+    0 20px 42px -14px rgba(0, 0, 0, 0.85),
+    0 4px 12px -6px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+[data-mode=dark] .message-reaction-picker__arrow {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
