@@ -120,12 +120,13 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            Incluye el visor de fotos del chat a pantalla completa estilo
-            WhatsApp (descargar, reenviar, compartir, responder, reacciones con
-            emoji, galería deslizable, detalles y deslizar para cerrar),
-            respuestas citadas y reenvío de mensajes, notas de voz, visor de
-            banner y foto de perfil, notificaciones de mensajes y estados, y la
-            actualización automática desde GitHub.
+            Incluye el nuevo visor de estados a pantalla completa estilo
+            WhatsApp: progreso, autor con hora y ubicación, pastilla de música,
+            pie de foto, etiqueta de Fiun, barra para responder con emojis,
+            reacciones rápidas (👍 ❤️ 😂 😮), botón de Zumbido directo al autor,
+            deslizar hacia arriba para chatear y hacia abajo para cerrar.
+            También permite añadir ubicación y música al publicar un estado,
+            además del visor de fotos del chat, notas de voz y notificaciones.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

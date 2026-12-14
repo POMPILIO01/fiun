@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Bell,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock3,
   Eye,
   Hourglass,
-  Laugh,
   Loader2,
+  MapPin,
   MessageCircle,
-  MoreHorizontal,
+  MoreVertical,
+  Music2,
   Send,
   Share2,
-  ThumbsUp,
+  Smile,
   Trash2,
   Users,
   Volume2,
@@ -24,6 +27,7 @@ import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import { formatChatListTime } from '../utils/format'
 import {
   formatStatusExpiry,
+  formatStatusRelativeTime,
   getStatusAuthorId,
   getStatusTextFontSize,
 } from '../utils/status'
@@ -36,7 +40,16 @@ const IMAGE_STATUS_MS = 7000
 const VIDEO_FALLBACK_MS = 15000
 // Un estado de vídeo nunca retiene el carrusel más de medio minuto.
 const VIDEO_MAX_MS = 30000
-const EMPTY_REACTIONS = { like: 0, funny: 0, mine: null }
+const EMPTY_REACTIONS = { like: 0, love: 0, funny: 0, wow: 0, mine: null }
+
+const STATUS_REACTIONS = [
+  { key: 'like', emoji: '👍', label: 'Me gusta' },
+  { key: 'love', emoji: '❤️', label: 'Me encanta' },
+  { key: 'funny', emoji: '😂', label: 'Me divierte' },
+  { key: 'wow', emoji: '😮', label: 'Me sorprende' },
+]
+
+const REPLY_EMOJIS = ['😂', '❤️', '🙌', '🔥', '👏', '😍', '😮', '🥰']
 
 function getCommentEmoji(name) {
   return String(name ?? '').trim().charAt(0).toUpperCase() || '💬'
@@ -49,6 +62,10 @@ function commentContact(comment) {
     emoji: getCommentEmoji(comment.author),
     accent: '#0b6fd1',
   }
+}
+
+function getFirstName(name) {
+  return String(name ?? '').trim().split(/\s+/)[0] || 'esta persona'
 }
 
 export default function StatusQuickView({
@@ -66,6 +83,8 @@ export default function StatusQuickView({
     getStatusViewers,
     markStatusViewed,
     reactToStatus,
+    sendNudgeToStore,
+    showToast,
   } = useApp()
   const viewerList = useMemo(() => {
     const source = Array.isArray(statuses)
@@ -102,10 +121,16 @@ export default function StatusQuickView({
   const [menuOpen, setMenuOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [reactionBusy, setReactionBusy] = useState(false)
+  const [sendingNudge, setSendingNudge] = useState(false)
+  const [replyFocused, setReplyFocused] = useState(false)
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
   const [videoMuted, setVideoMuted] = useState(false)
   const closeButtonRef = useRef(null)
   const surfaceRef = useRef(null)
   const videoRef = useRef(null)
+  const replyInputRef = useRef(null)
+  const emojiButtonRef = useRef(null)
+  const emojiPopRef = useRef(null)
   const touchRef = useRef(null)
   const suppressClickRef = useRef(0)
   const commentsListRef = useRef(null)
@@ -116,9 +141,19 @@ export default function StatusQuickView({
   const isVideo = Boolean(activeStatus.video)
   const isImage = Boolean(activeStatus.image)
   const isTextOnly = !isVideo && !isImage
+  const hasCaption = !isTextOnly && Boolean(activeStatus.text)
   const views = Math.max(0, Number(activeStatus.views) || 0)
+  const isTypingReply = replyFocused || Boolean(commentDraft.trim())
+  const canReply = !isOwn && Boolean(activeStatus.storeId)
   const interactionPaused =
-    menuOpen || commentsOpen || viewersOpen || deleteOpen || shareOpen
+    menuOpen ||
+    commentsOpen ||
+    viewersOpen ||
+    deleteOpen ||
+    shareOpen ||
+    emojiPickerOpen ||
+    replyFocused ||
+    Boolean(commentDraft.trim())
   // Primero se intenta el archivo cacheado localmente; si aún no está, se usa
   // la URL remota. Los ObjectURL se revocan solos al cambiar de estado.
   const videoSrc = useStatusMediaUrl(activeStatus, 'video')
@@ -161,11 +196,7 @@ export default function StatusQuickView({
     return () => {
       active = false
     }
-  }, [
-    activeStatus?.id,
-    getStatusComments,
-    getStatusReactions,
-  ])
+  }, [activeStatus?.id, getStatusComments, getStatusReactions])
 
   useEffect(() => {
     if (!commentsOpen) return
@@ -179,12 +210,34 @@ export default function StatusQuickView({
     return () => window.cancelAnimationFrame(frame)
   }, [comments.length, commentsOpen])
 
+  // Cierra el selector de emojis al tocar fuera de él.
+  useEffect(() => {
+    if (!emojiPickerOpen) return undefined
+
+    function handlePointerDown(event) {
+      if (
+        emojiPopRef.current?.contains(event.target) ||
+        emojiButtonRef.current?.contains(event.target)
+      ) {
+        return
+      }
+
+      setEmojiPickerOpen(false)
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    return () => document.removeEventListener('pointerdown', handlePointerDown)
+  }, [emojiPickerOpen])
+
   const resetInteractions = useCallback(() => {
     setMenuOpen(false)
     setCommentsOpen(false)
     setViewersOpen(false)
     setDeleteOpen(false)
     setShareOpen(false)
+    setEmojiPickerOpen(false)
+    setReplyFocused(false)
+    replyInputRef.current?.blur()
     setCommentDraft('')
     setReactions(EMPTY_REACTIONS)
     setComments([])
@@ -274,6 +327,17 @@ export default function StatusQuickView({
   useEffect(() => {
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
+        if (emojiPickerOpen) {
+          setEmojiPickerOpen(false)
+          return
+        }
+
+        if (replyFocused) {
+          replyInputRef.current?.blur()
+          setReplyFocused(false)
+          return
+        }
+
         if (menuOpen) {
           setMenuOpen(false)
           return
@@ -321,11 +385,13 @@ export default function StatusQuickView({
   }, [
     commentsOpen,
     deleteOpen,
+    emojiPickerOpen,
     goNext,
     goPrev,
     interactionPaused,
     menuOpen,
     onClose,
+    replyFocused,
     shareOpen,
     viewersOpen,
   ])
@@ -335,7 +401,7 @@ export default function StatusQuickView({
     if (Date.now() - suppressClickRef.current < 400) return
     if (
       event.target.closest?.(
-        'button, a, input, textarea, .status-viewer__sheet',
+        'button, a, input, textarea, .status-viewer__sheet, .status-viewer__menu',
       )
     ) {
       return
@@ -355,6 +421,8 @@ export default function StatusQuickView({
   }
 
   function openChatWithAuthor() {
+    if (isOwn || !activeStatus.storeId) return
+
     setMenuOpen(false)
     onOpenChat({
       id: activeStatus.storeId,
@@ -400,8 +468,34 @@ export default function StatusQuickView({
 
     setReactionBusy(true)
     const next = await reactToStatus(activeStatus.id, reaction)
-    if (next) setReactions(next)
+    if (next) {
+      setReactions(next)
+      const option = STATUS_REACTIONS.find((item) => item.key === reaction)
+      showToast(
+        next.mine === reaction
+          ? `${option?.label ?? 'Reacción'} enviada.`
+          : 'Reacción quitada.',
+      )
+    }
     setReactionBusy(false)
+  }
+
+  async function handleNudge() {
+    if (isOwn || sendingNudge) return
+
+    setSendingNudge(true)
+    try {
+      await sendNudgeToStore({ id: activeStatus.storeId })
+    } finally {
+      setSendingNudge(false)
+    }
+  }
+
+  function handlePickEmoji(emoji) {
+    setCommentDraft((previous) => `${previous}${emoji}`.slice(0, 280))
+    setEmojiPickerOpen(false)
+    setReplyFocused(true)
+    window.requestAnimationFrame(() => replyInputRef.current?.focus())
   }
 
   async function handleCommentSubmit(event) {
@@ -415,6 +509,10 @@ export default function StatusQuickView({
     if (comment) {
       setComments((previous) => [...previous, comment])
       setCommentDraft('')
+      setEmojiPickerOpen(false)
+      setReplyFocused(false)
+      replyInputRef.current?.blur()
+      showToast('Respuesta enviada.')
     }
     setPostingComment(false)
   }
@@ -434,6 +532,14 @@ export default function StatusQuickView({
 
   function handleTouchStart(event) {
     if (interactionPaused) return
+    if (
+      event.target.closest?.(
+        'button, a, input, textarea, .status-viewer__sheet, .status-viewer__menu, .status-viewer__reply',
+      )
+    ) {
+      touchRef.current = null
+      return
+    }
 
     const touch = event.touches[0]
     if (!touch) return
@@ -461,6 +567,17 @@ export default function StatusQuickView({
     if (deltaY > 90 && Math.abs(deltaY) > Math.abs(deltaX) * 1.4) {
       suppressClickRef.current = Date.now()
       onClose()
+      return
+    }
+
+    // Deslizar hacia arriba abre el chat con la persona autora del estado.
+    if (
+      deltaY < -70 &&
+      Math.abs(deltaY) > Math.abs(deltaX) * 1.4 &&
+      canReply
+    ) {
+      suppressClickRef.current = Date.now()
+      openChatWithAuthor()
       return
     }
 
@@ -506,9 +623,56 @@ export default function StatusQuickView({
             aria-hidden="true"
           />
         )}
-        <span className="status-viewer__glow" />
-        <span className="status-viewer__scrim" />
       </div>
+
+      <div
+        className="status-viewer__stage"
+        ref={surfaceRef}
+        onClick={handleSurfaceClick}
+      >
+        {isTextOnly ? (
+          <p
+            className="status-viewer__text"
+            style={{
+              fontSize: getStatusTextFontSize(activeStatus.text, 'viewer'),
+            }}
+          >
+            {activeStatus.text}
+          </p>
+        ) : isVideo ? (
+          <video
+            key={activeStatus.id}
+            ref={videoRef}
+            className="status-viewer__media"
+            src={videoSrc ?? undefined}
+            autoPlay
+            playsInline
+            preload="auto"
+            onCanPlay={handleVideoCanPlay}
+            onEnded={() => {
+              if (!interactionPaused) goNext()
+            }}
+          />
+        ) : (
+          <img
+            className="status-viewer__media"
+            src={imageSrc ?? undefined}
+            alt={
+              activeStatus.imageAlt ?? `Estado de ${activeStatus.author}`
+            }
+            draggable="false"
+          />
+        )}
+      </div>
+
+      <span
+        className="status-viewer__shade status-viewer__shade--top"
+        aria-hidden="true"
+      />
+      <span
+        className="status-viewer__shade status-viewer__shade--bottom"
+        aria-hidden="true"
+      />
 
       <header className="status-viewer__top">
         <div
@@ -553,39 +717,21 @@ export default function StatusQuickView({
 
           <div className="status-viewer__who">
             <strong>{activeStatus.author}</strong>
-            <span>
-              <Clock3 size={11} aria-hidden="true" />
-              {formatChatListTime(activeStatus.createdAt)}
+            <span className="status-viewer__meta-line">
+              <span>{formatStatusRelativeTime(activeStatus.createdAt)}</span>
               <span className="status-viewer__dot" aria-hidden="true">
                 ·
               </span>
-              <Hourglass size={11} aria-hidden="true" />
-              {formatStatusExpiry(activeStatus)}
-              {isOwn && (
-                <>
-                  <span className="status-viewer__dot" aria-hidden="true">
-                    ·
-                  </span>
-                  <button
-                    type="button"
-                    className="status-viewer__views-link"
-                    onClick={handleOpenViewers}
-                    aria-label={`Ver quién vio tu estado, ${views} ${
-                      views === 1 ? 'vista' : 'vistas'
-                    }`}
-                  >
-                    <Eye size={11} aria-hidden="true" />
-                    {views} {views === 1 ? 'vista' : 'vistas'}
-                  </button>
-                </>
-              )}
-              {viewerList.length > 1 && (
-                <>
-                  <span className="status-viewer__dot" aria-hidden="true">
-                    ·
-                  </span>
-                  {viewerList.length} estados
-                </>
+              {activeStatus.location ? (
+                <span className="status-viewer__place">
+                  <MapPin size={12} aria-hidden="true" />
+                  {activeStatus.location}
+                </span>
+              ) : (
+                <span className="status-viewer__expiry">
+                  <Hourglass size={11} aria-hidden="true" />
+                  {formatStatusExpiry(activeStatus)}
+                </span>
               )}
             </span>
           </div>
@@ -595,91 +741,58 @@ export default function StatusQuickView({
           <button
             ref={closeButtonRef}
             type="button"
-            className="status-viewer__close"
+            className="status-viewer__icon-btn status-viewer__close"
             onClick={onClose}
             aria-label="Cerrar el estado"
           >
-            <X size={22} aria-hidden="true" />
+            <X size={23} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`status-viewer__icon-btn status-viewer__more ${
+              menuOpen ? 'is-open' : ''
+            }`.trim()}
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-label={
+              menuOpen
+                ? 'Cerrar las opciones del estado'
+                : 'Abrir las opciones del estado'
+            }
+          >
+            <MoreVertical size={22} aria-hidden="true" />
           </button>
         </div>
-      </header>
 
-      <div
-        className="status-viewer__stage"
-        ref={surfaceRef}
-        onClick={handleSurfaceClick}
-      >
-        {isTextOnly ? (
-          <p
-            className="status-viewer__text"
-            style={{
-              fontSize: getStatusTextFontSize(activeStatus.text, 'viewer'),
-            }}
-          >
-            {activeStatus.text}
-          </p>
-        ) : (
-          <div className="status-viewer__media-wrap">
-            <figure
-              className={`status-viewer__media-frame ${
-                isVideo ? 'is-video' : 'is-image'
-              }`}
-            >
-              {isVideo ? (
-                <video
-                  key={activeStatus.id}
-                  ref={videoRef}
-                  className="status-viewer__media"
-                  src={videoSrc ?? undefined}
-                  autoPlay
-                  playsInline
-                  preload="auto"
-                  onCanPlay={handleVideoCanPlay}
-                  onEnded={() => {
-                    if (!interactionPaused) goNext()
-                  }}
-                />
-              ) : (
-                <img
-                  className="status-viewer__media"
-                  src={imageSrc ?? undefined}
-                  alt={
-                    activeStatus.imageAlt ??
-                    `Estado de ${activeStatus.author}`
-                  }
-                  draggable="false"
-                />
-              )}
-
-              {isVideo && (
-                <button
-                  type="button"
-                  className={`status-viewer__sound ${
-                    videoMuted ? 'is-muted' : ''
-                  }`}
-                  onClick={handleToggleSound}
-                  aria-label={
-                    videoMuted
-                      ? 'Activar el sonido del vídeo'
-                      : 'Silenciar el vídeo'
-                  }
-                  aria-pressed={!videoMuted}
-                >
-                  {videoMuted ? (
-                    <VolumeX size={18} aria-hidden="true" />
-                  ) : (
-                    <Volume2 size={18} aria-hidden="true" />
-                  )}
-                </button>
-              )}
-            </figure>
-
-            {activeStatus.text && (
-              <p className="status-viewer__caption">{activeStatus.text}</p>
-            )}
+        {activeStatus.music && (
+          <div className="status-viewer__music" title={activeStatus.music}>
+            <Music2 size={13} aria-hidden="true" />
+            <span>{activeStatus.music}</span>
           </div>
         )}
-      </div>
+      </header>
+
+      {isVideo && (
+        <button
+          type="button"
+          className={`status-viewer__sound ${videoMuted ? 'is-muted' : ''}`.trim()}
+          onClick={handleToggleSound}
+          aria-label={
+            videoMuted
+              ? 'Activar el sonido del vídeo'
+              : 'Silenciar el vídeo'
+          }
+          aria-pressed={!videoMuted}
+        >
+          {videoMuted ? (
+            <VolumeX size={18} aria-hidden="true" />
+          ) : (
+            <Volume2 size={18} aria-hidden="true" />
+          )}
+        </button>
+      )}
 
       {activeIndex > 0 && (
         <button
@@ -703,187 +816,340 @@ export default function StatusQuickView({
         </button>
       )}
 
-      <footer
-        className={`status-viewer__bottom ${
-          menuOpen ? 'has-menu' : ''
-        }`.trim()}
-      >
-        {menuOpen && (
-          <div
-            className="status-viewer__menu-backdrop"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setMenuOpen(false)
-            }}
-          >
+      <footer className="status-viewer__bottom">
+        <div className="status-viewer__bottom-inner">
+          {emojiPickerOpen && canReply && (
             <div
-              className="status-viewer__menu"
-              role="menu"
-              aria-label={`Opciones del estado de ${activeStatus.author}`}
+              className="status-viewer__emoji-pop"
+              ref={emojiPopRef}
+              role="group"
+              aria-label="Elige un emoji para tu respuesta"
             >
-              <div className="status-viewer__menu-head">
-                <strong>Opciones</strong>
+              {REPLY_EMOJIS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => handlePickEmoji(emoji)}
+                  aria-label={`Insertar ${emoji}`}
+                >
+                  <span aria-hidden="true">{emoji}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {hasCaption && (
+            <p className="status-viewer__caption">{activeStatus.text}</p>
+          )}
+
+          <span className="status-viewer__brand">
+            <Music2 size={12} aria-hidden="true" />
+            Fiun
+          </span>
+
+          {isOwn ? (
+            <div className="status-viewer__own-bar">
+              <button
+                type="button"
+                className="status-viewer__own-btn status-viewer__views-btn"
+                onClick={handleOpenViewers}
+                aria-label={`Ver quién vio tu estado, ${views} ${
+                  views === 1 ? 'vista' : 'vistas'
+                }`}
+              >
+                <Eye size={17} aria-hidden="true" />
                 <span>
-                  <Clock3 size={12} aria-hidden="true" />
-                  {isOwn ? 'Tu estado' : `Estado de ${activeStatus.author}`}
-                  <span className="status-viewer__dot" aria-hidden="true">
-                    ·
-                  </span>
-                  {formatStatusExpiry(activeStatus)}
+                  {views} {views === 1 ? 'vista' : 'vistas'}
                 </span>
-              </div>
-
-              <button
-                type="button"
-                role="menuitem"
-                className={`status-viewer__menu-item ${
-                  reactions.mine === 'like' ? 'is-active' : ''
-                }`.trim()}
-                onClick={() => handleReaction('like')}
-                disabled={isOwn || reactionBusy}
-                aria-pressed={reactions.mine === 'like'}
-                aria-label={`Me gusta, ${reactions.like} ${
-                  reactions.like === 1 ? 'reacción' : 'reacciones'
-                }`}
-              >
-                <ThumbsUp
-                  size={17}
-                  fill={reactions.mine === 'like' ? 'currentColor' : 'none'}
-                  aria-hidden="true"
-                />
-                <span>Me gusta</span>
-                <em>{reactions.like}</em>
               </button>
-
               <button
                 type="button"
-                role="menuitem"
-                className={`status-viewer__menu-item ${
-                  reactions.mine === 'funny' ? 'is-active' : ''
-                }`.trim()}
-                onClick={() => handleReaction('funny')}
-                disabled={isOwn || reactionBusy}
-                aria-pressed={reactions.mine === 'funny'}
-                aria-label={`Me divierte, ${reactions.funny} ${
-                  reactions.funny === 1 ? 'reacción' : 'reacciones'
-                }`}
-              >
-                <Laugh
-                  size={17}
-                  fill={reactions.mine === 'funny' ? 'currentColor' : 'none'}
-                  aria-hidden="true"
-                />
-                <span>Me divierte</span>
-                <em>{reactions.funny}</em>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                className={`status-viewer__menu-item ${
-                  commentsOpen ? 'is-active' : ''
-                }`.trim()}
-                onClick={handleOpenComments}
-                aria-label={`Ver y escribir comentarios, ${comments.length} ${
-                  comments.length === 1 ? 'comentario' : 'comentarios'
-                }`}
-              >
-                <MessageCircle size={17} aria-hidden="true" />
-                <span>Comentarios</span>
-                <em>{comments.length}</em>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                className={`status-viewer__menu-item ${
-                  shareOpen ? 'is-active' : ''
-                }`.trim()}
+                className="status-viewer__own-btn status-viewer__share-btn"
                 onClick={() => {
                   setMenuOpen(false)
                   setShareOpen(true)
-                  setCommentsOpen(false)
-                  setViewersOpen(false)
                 }}
-                aria-label="Compartir este estado en Facebook, TikTok, Instagram u otras apps"
+                aria-label="Compartir tu estado"
               >
-                <Share2 size={17} aria-hidden="true" />
+                <Share2 size={16} aria-hidden="true" />
                 <span>Compartir</span>
               </button>
+            </div>
+          ) : (
+            <div
+              className={`status-viewer__reply ${
+                isTypingReply ? 'is-typing' : ''
+              }`.trim()}
+            >
+              <button
+                ref={emojiButtonRef}
+                type="button"
+                className={`status-viewer__reply-emoji ${
+                  emojiPickerOpen ? 'is-open' : ''
+                }`.trim()}
+                onClick={() => setEmojiPickerOpen((open) => !open)}
+                aria-label="Abrir selector de emojis"
+                aria-expanded={emojiPickerOpen}
+              >
+                <Smile size={21} aria-hidden="true" />
+              </button>
 
-              {isOwn && (
+              <form
+                className="status-viewer__reply-form"
+                onSubmit={handleCommentSubmit}
+              >
+                <label className="sr-only" htmlFor="status-reply-input">
+                  Responder al estado de {activeStatus.author}
+                </label>
+                <input
+                  ref={replyInputRef}
+                  id="status-reply-input"
+                  type="text"
+                  value={commentDraft}
+                  onChange={(event) => setCommentDraft(event.target.value)}
+                  onFocus={() => setReplyFocused(true)}
+                  onBlur={() => setReplyFocused(false)}
+                  placeholder={`Responder a ${getFirstName(activeStatus.author)}…`}
+                  maxLength={280}
+                  autoComplete="off"
+                  enterKeyHint="send"
+                />
+
+                {isTypingReply ? (
+                  <button
+                    type="submit"
+                    className="status-viewer__reply-send"
+                    disabled={!commentDraft.trim() || postingComment}
+                    aria-label="Enviar respuesta"
+                  >
+                    {postingComment ? (
+                      <Loader2
+                        size={17}
+                        className="status-viewer__spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Send size={17} aria-hidden="true" />
+                    )}
+                  </button>
+                ) : (
+                  <div
+                    className="status-viewer__quick"
+                    role="group"
+                    aria-label="Reacciones rápidas"
+                  >
+                    {STATUS_REACTIONS.map((option) => {
+                      const active = reactions.mine === option.key
+
+                      return (
+                        <button
+                          key={option.key}
+                          type="button"
+                          className={`status-viewer__quick-btn ${
+                            active ? 'is-active' : ''
+                          }`.trim()}
+                          onClick={() => handleReaction(option.key)}
+                          disabled={reactionBusy}
+                          aria-label={`${option.label}, ${
+                            reactions[option.key] ?? 0
+                          } ${
+                            reactions[option.key] === 1
+                              ? 'reacción'
+                              : 'reacciones'
+                          }`}
+                          aria-pressed={active}
+                          title={option.label}
+                        >
+                          <span aria-hidden="true">{option.emoji}</span>
+                        </button>
+                      )
+                    })}
+
+                    <button
+                      type="button"
+                      className="status-viewer__nudge-btn"
+                      onClick={handleNudge}
+                      disabled={!activeStatus.storeId || sendingNudge}
+                      aria-label={`Enviar un zumbido a ${activeStatus.author}`}
+                      title="Enviar un zumbido"
+                    >
+                      {sendingNudge ? (
+                        <Loader2
+                          size={15}
+                          className="status-viewer__spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Bell size={15} aria-hidden="true" />
+                      )}
+                      <span>Zumbido</span>
+                    </button>
+                  </div>
+                )}
+              </form>
+            </div>
+          )}
+
+          {canReply ? (
+            <button
+              type="button"
+              className="status-viewer__hint"
+              onClick={openChatWithAuthor}
+              aria-label={`Abrir chat con ${activeStatus.author}`}
+            >
+              <ChevronUp size={15} aria-hidden="true" />
+              <span>Desliza para chatear</span>
+            </button>
+          ) : (
+            <span className="status-viewer__hint status-viewer__hint--static">
+              <ChevronUp size={15} aria-hidden="true" />
+              <span>Desliza para cerrar</span>
+            </span>
+          )}
+        </div>
+      </footer>
+
+      {menuOpen && (
+        <div
+          className="status-viewer__menu-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setMenuOpen(false)
+          }}
+        >
+          <div
+            className="status-viewer__menu"
+            role="menu"
+            aria-label={`Opciones del estado de ${activeStatus.author}`}
+          >
+            <div className="status-viewer__menu-head">
+              <strong>Opciones</strong>
+              <span>
+                <Clock3 size={12} aria-hidden="true" />
+                {isOwn ? 'Tu estado' : `Estado de ${activeStatus.author}`}
+                <span className="status-viewer__dot" aria-hidden="true">
+                  ·
+                </span>
+                {formatStatusExpiry(activeStatus)}
+              </span>
+            </div>
+
+            {STATUS_REACTIONS.map((option) => {
+              const count = reactions[option.key] ?? 0
+              const active = reactions.mine === option.key
+
+              return (
+                <button
+                  key={option.key}
+                  type="button"
+                  role="menuitem"
+                  className={`status-viewer__menu-item ${
+                    active ? 'is-active' : ''
+                  }`.trim()}
+                  onClick={() => handleReaction(option.key)}
+                  disabled={isOwn || reactionBusy}
+                  aria-pressed={active}
+                  aria-label={`${option.label}, ${count} ${
+                    count === 1 ? 'reacción' : 'reacciones'
+                  }`}
+                >
+                  <span className="status-viewer__menu-emoji" aria-hidden="true">
+                    {option.emoji}
+                  </span>
+                  <span>{option.label}</span>
+                  <em>{count}</em>
+                </button>
+              )
+            })}
+
+            <button
+              type="button"
+              role="menuitem"
+              className={`status-viewer__menu-item ${
+                commentsOpen ? 'is-active' : ''
+              }`.trim()}
+              onClick={handleOpenComments}
+              aria-label={`Ver y escribir comentarios, ${comments.length} ${
+                comments.length === 1 ? 'comentario' : 'comentarios'
+              }`}
+            >
+              <MessageCircle size={17} aria-hidden="true" />
+              <span>Comentarios</span>
+              <em>{comments.length}</em>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              className={`status-viewer__menu-item ${
+                shareOpen ? 'is-active' : ''
+              }`.trim()}
+              onClick={() => {
+                setMenuOpen(false)
+                setShareOpen(true)
+                setCommentsOpen(false)
+                setViewersOpen(false)
+              }}
+              aria-label="Compartir este estado en Facebook, TikTok, Instagram u otras apps"
+            >
+              <Share2 size={17} aria-hidden="true" />
+              <span>Compartir</span>
+            </button>
+
+            {isOwn && (
+              <button
+                type="button"
+                role="menuitem"
+                className="status-viewer__menu-item"
+                onClick={handleOpenViewers}
+                aria-label={`Ver quién vio tu estado, ${views} ${
+                  views === 1 ? 'vista' : 'vistas'
+                }`}
+              >
+                <Users size={17} aria-hidden="true" />
+                <span>Vistas</span>
+                <em>{views}</em>
+              </button>
+            )}
+
+            <div className="status-viewer__menu-group">
+              {isOwn ? (
                 <button
                   type="button"
                   role="menuitem"
-                  className="status-viewer__menu-item"
-                  onClick={handleOpenViewers}
-                  aria-label={`Ver quién vio tu estado, ${views} ${
-                    views === 1 ? 'vista' : 'vistas'
-                  }`}
+                  className="status-viewer__menu-item status-viewer__menu-item--danger"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setDeleteOpen(true)
+                  }}
                 >
-                  <Users size={17} aria-hidden="true" />
-                  <span>Vistas</span>
-                  <em>{views}</em>
+                  <Trash2 size={17} aria-hidden="true" />
+                  <span>Eliminar estado</span>
                 </button>
+              ) : activeStatus.storeId ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="status-viewer__menu-item status-viewer__menu-item--primary"
+                  onClick={openChatWithAuthor}
+                >
+                  <MessageCircle size={17} aria-hidden="true" />
+                  <span>Abrir chat</span>
+                  <em>Responde</em>
+                </button>
+              ) : (
+                <span className="status-viewer__menu-note">
+                  <Clock3 size={13} aria-hidden="true" />
+                  Estado de {activeStatus.author}
+                </span>
               )}
-
-              <div className="status-viewer__menu-group">
-                {isOwn ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="status-viewer__menu-item status-viewer__menu-item--danger"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      setDeleteOpen(true)
-                    }}
-                  >
-                    <Trash2 size={17} aria-hidden="true" />
-                    <span>Eliminar estado</span>
-                  </button>
-                ) : activeStatus.storeId ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="status-viewer__menu-item status-viewer__menu-item--primary"
-                    onClick={openChatWithAuthor}
-                  >
-                    <MessageCircle size={17} aria-hidden="true" />
-                    <span>Abrir chat</span>
-                    <em>Responde</em>
-                  </button>
-                ) : (
-                  <span className="status-viewer__menu-note">
-                    <Clock3 size={13} aria-hidden="true" />
-                    Estado de {activeStatus.author}
-                  </span>
-                )}
-              </div>
-
-              <span className="status-viewer__menu-hint">
-                Toca para avanzar · Desliza para cambiar · Abajo para cerrar
-              </span>
             </div>
-          </div>
-        )}
 
-        <button
-          type="button"
-          className={`status-viewer__more ${
-            menuOpen ? 'is-open' : ''
-          }`.trim()}
-          onClick={() => setMenuOpen((open) => !open)}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          aria-label={
-            menuOpen
-              ? 'Cerrar las opciones del estado'
-              : 'Abrir las opciones del estado'
-          }
-        >
-          <MoreHorizontal size={18} aria-hidden="true" />
-          <span>Opciones</span>
-        </button>
-      </footer>
+            <span className="status-viewer__menu-hint">
+              Toca para avanzar · Desliza para cambiar · Abajo para cerrar
+            </span>
+          </div>
+        </div>
+      )}
 
       {commentsOpen && (
         <div

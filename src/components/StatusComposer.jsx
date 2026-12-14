@@ -4,6 +4,9 @@ import {
   EyeOff,
   Image as ImageIcon,
   Loader2,
+  LocateFixed,
+  MapPin,
+  Music2,
   Send,
   Users,
   Video,
@@ -35,6 +38,45 @@ function formatDuration(durationMs) {
   return `${minutes}:${String(seconds).padStart(2, '0')}`
 }
 
+/** Convierte coordenadas en un nombre legible; si falla, devuelve cadena vacía. */
+async function reverseGeocode(latitude, longitude) {
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), 4500)
+
+  try {
+    const response = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&accept-language=es`,
+      { signal: controller.signal, headers: { Accept: 'application/json' } },
+    )
+
+    if (!response.ok) return ''
+
+    const data = await response.json()
+    const address = data?.address ?? {}
+    const place =
+      data?.name ||
+      address.tourism ||
+      address.amenity ||
+      address.leisure ||
+      address.neighbourhood ||
+      address.suburb
+    const locality =
+      address.city ||
+      address.town ||
+      address.village ||
+      address.municipality ||
+      address.county ||
+      address.state
+
+    if (place && locality && place !== locality) return `${place}, ${locality}`
+    return place || locality || ''
+  } catch {
+    return ''
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
 /** Igual que formatDuration, pero permite mostrar 0:00 al inicio del recorte. */
 function formatTrimTime(durationMs) {
   const totalSeconds = Math.max(0, Math.round(Number(durationMs) / 1000))
@@ -54,6 +96,9 @@ export default function StatusComposer({ onClose }) {
   const [draft, setDraft] = useState('')
   const [media, setMedia] = useState(null)
   const [palette, setPalette] = useState(STATUS_BG_PALETTES[0])
+  const [location, setLocation] = useState('')
+  const [music, setMusic] = useState('')
+  const [locating, setLocating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [busyLabel, setBusyLabel] = useState('')
   const photoInputRef = useRef(null)
@@ -188,6 +233,40 @@ export default function StatusComposer({ onClose }) {
     handleFile(file)
   }
 
+  function handleUseMyLocation() {
+    if (locating) return
+
+    if (!navigator.geolocation) {
+      showToast('Este dispositivo no permite obtener la ubicación.')
+      return
+    }
+
+    setLocating(true)
+
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const { latitude, longitude } = position.coords
+        const place = await reverseGeocode(latitude, longitude)
+
+        setLocation(
+          (
+            place ||
+            `Ubicación actual (${latitude.toFixed(3)}, ${longitude.toFixed(3)})`
+          ).slice(0, 80),
+        )
+        setLocating(false)
+        showToast('Ubicación añadida a tu estado.')
+      },
+      () => {
+        setLocating(false)
+        showToast(
+          'No se pudo obtener tu ubicación. Revisa el permiso de ubicación.',
+        )
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
+    )
+  }
+
   async function handleSubmit(event) {
     event.preventDefault()
 
@@ -253,6 +332,8 @@ export default function StatusComposer({ onClose }) {
         videoDurationMs,
         bgColor: normalizeStatusBackground(palette.background),
         accent: palette.accent,
+        location,
+        music,
       })
 
       if (published) onClose()
@@ -430,6 +511,59 @@ export default function StatusComposer({ onClose }) {
                 : 'Vídeo de 1 minuto máximo · conserva su audio'}
             </span>
           </div>
+
+          <section
+            className="status-composer__extras"
+            aria-label="Ubicación y música del estado"
+          >
+            <div className="status-composer__extra">
+              <MapPin size={15} aria-hidden="true" />
+              <input
+                id="status-composer-location"
+                type="text"
+                value={location}
+                onChange={(event) => setLocation(event.target.value)}
+                placeholder="Añadir ubicación (opcional)"
+                maxLength={80}
+                disabled={busy}
+                aria-label="Ubicación del estado"
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                className="status-composer__locate"
+                onClick={handleUseMyLocation}
+                disabled={busy || locating}
+                aria-label="Usar mi ubicación actual"
+                title="Usar mi ubicación actual"
+              >
+                {locating ? (
+                  <Loader2
+                    size={15}
+                    className="status-compose__spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <LocateFixed size={15} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            <div className="status-composer__extra">
+              <Music2 size={15} aria-hidden="true" />
+              <input
+                id="status-composer-music"
+                type="text"
+                value={music}
+                onChange={(event) => setMusic(event.target.value)}
+                placeholder="Añadir música: canción — artista (opcional)"
+                maxLength={120}
+                disabled={busy}
+                aria-label="Música del estado"
+                autoComplete="off"
+              />
+            </div>
+          </section>
 
           {media?.type === 'video' && (videoNeedsTrim || videoNeedsShrink) && (
             <div className="status-composer__trim">

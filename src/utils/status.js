@@ -63,6 +63,19 @@ export function isStatusActive(status, now = Date.now()) {
   return getStatusRemainingMs(status, now) > 0
 }
 
+/** Tiempo transcurrido desde la publicación: «Hace 42 min», «Hace 3 h»… */
+export function formatStatusRelativeTime(isoDate, now = Date.now()) {
+  const created = new Date(isoDate ?? 0).getTime()
+  if (!Number.isFinite(created)) return ''
+
+  const minutes = Math.max(0, Math.floor((now - created) / 60000))
+  if (minutes < 1) return 'Ahora'
+  if (minutes === 1) return 'Hace 1 min'
+  if (minutes < 60) return `Hace ${minutes} min`
+
+  return `Hace ${Math.floor(minutes / 60)} h`
+}
+
 export function formatStatusExpiry(status, now = Date.now()) {
   const remaining = getStatusRemainingMs(status, now)
 

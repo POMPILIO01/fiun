@@ -50,8 +50,10 @@ export const INITIAL_STATUSES = [
     accent: '#a4673d',
     image: cafeImage,
     imageAlt: 'Taza de café de especialidad humeante junto a la ventana',
-    text: 'Croissants de almendra recién horneados. El plan perfecto para empezar la tarde.',
-    createdAt: minutesAgo(54),
+    text: 'Croissants de almendra recién horneados. El plan perfecto para empezar la tarde. ☕ #CaféAurora',
+    location: 'Mirador San Cristóbal',
+    music: 'Midnight City — M83',
+    createdAt: minutesAgo(42),
   },
   {
     id: 'status_cafe_aurora_2',

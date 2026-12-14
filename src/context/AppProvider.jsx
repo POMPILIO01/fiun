@@ -109,6 +109,7 @@ import {
   createStatus,
   createStatusComment,
   deleteStatusRow,
+  EMPTY_STATUS_REACTIONS,
   fetchStatusComments,
   fetchStatusReactions,
   fetchStatuses,
@@ -1942,21 +1943,19 @@ export function AppProvider({ children, authUser = null }) {
   /** Contadores de «me gusta» / «me divierte» y la reacción de esta cuenta. */
   const getStatusReactions = useCallback(
     async (statusId) => {
-      if (!statusId) return { like: 0, funny: 0, mine: null }
+      if (!statusId) return { ...EMPTY_STATUS_REACTIONS }
 
       if (remoteUserId) {
         try {
           return await fetchStatusReactions(statusId, remoteUserId)
         } catch {
-          return { like: 0, funny: 0, mine: null }
+          return { ...EMPTY_STATUS_REACTIONS }
         }
       }
 
       return (
         localStatusReactionsRef.current[statusId] ?? {
-          like: 0,
-          funny: 0,
-          mine: null,
+          ...EMPTY_STATUS_REACTIONS,
         }
       )
     },
@@ -1982,13 +1981,15 @@ export function AppProvider({ children, authUser = null }) {
       }
 
       const current = localStatusReactionsRef.current[statusId] ?? {
-        like: 0,
-        funny: 0,
-        mine: null,
+        ...EMPTY_STATUS_REACTIONS,
       }
       const next = {
+        ...EMPTY_STATUS_REACTIONS,
+        ...current,
         like: Math.max(0, Number(current.like) || 0),
+        love: Math.max(0, Number(current.love) || 0),
         funny: Math.max(0, Number(current.funny) || 0),
+        wow: Math.max(0, Number(current.wow) || 0),
         mine: current.mine ?? null,
       }
 
@@ -2935,6 +2936,66 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   /**
+   * Envía un zumbido a la persona autora de un estado. Si aún no existe una
+   * conversación con ella, se crea el chat directo en el momento.
+   */
+  const sendNudgeToStore = useCallback(
+    async (storeOrId) => {
+      const storeId =
+        typeof storeOrId === 'string' ? storeOrId : storeOrId?.id ?? null
+      if (!storeId) {
+        showToast('Este estado no tiene un chat disponible.')
+        return false
+      }
+
+      if (storeId === (remoteUserId ?? currentUser.id)) {
+        showToast('No puedes enviarte un zumbido a ti mismo.')
+        return false
+      }
+
+      let conversationId =
+        conversationsRef.current.find((item) => item.storeId === storeId)?.id ??
+        null
+
+      if (!conversationId) {
+        if (remoteUserId) {
+          if (!isBrowserOnline()) {
+            showToast(
+              'Sin conexión. El zumbido se enviará cuando vuelvas a tener internet.',
+            )
+            return false
+          }
+
+          try {
+            conversationId = await startDirectConversation(storeId)
+          } catch (error) {
+            showToast(conversationErrorMessage(error))
+            return false
+          }
+        } else {
+          conversationId = createId('conv')
+        }
+
+        const conversation = {
+          id: conversationId,
+          storeId,
+          ...(remoteUserId ? { createdBy: remoteUserId } : {}),
+          messages: [],
+        }
+
+        setConversations((previous) =>
+          previous.some((item) => item.id === conversation.id)
+            ? previous
+            : [conversation, ...previous],
+        )
+      }
+
+      return sendNudge(conversationId)
+    },
+    [currentUser.id, remoteUserId, sendNudge, showToast],
+  )
+
+  /**
    * Guarda, cambia o quita la reacción de la cuenta actual a un mensaje.
    * Repetir el mismo emoji quita la reacción.
    */
@@ -3846,6 +3907,8 @@ export function AppProvider({ children, authUser = null }) {
       const accent = /^#[0-9a-fA-F]{6}$/.test(String(draft.accent ?? ''))
         ? String(draft.accent)
         : '#0b6fd1'
+      const location = String(draft.location ?? '').trim().slice(0, 80)
+      const music = String(draft.music ?? '').trim().slice(0, 120)
 
       if (mediaType === 'text' && !text) {
         showToast('Escribe algo antes de publicar tu estado.')
@@ -3869,6 +3932,8 @@ export function AppProvider({ children, authUser = null }) {
             videoDurationMs,
             bgColor,
             accent,
+            location,
+            music,
           })
 
           if (status) {
@@ -3923,6 +3988,8 @@ export function AppProvider({ children, authUser = null }) {
         video: mediaType === 'video' ? localUrl : null,
         videoDurationMs,
         text,
+        location,
+        music,
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + STATUS_TTL_MS).toISOString(),
       }
@@ -4018,6 +4085,7 @@ export function AppProvider({ children, authUser = null }) {
     sendImageMessage,
     sendMessage,
     sendNudge,
+    sendNudgeToStore,
     shareStatusesInCarousels,
     showActiveUsers,
     showStatusSlider,

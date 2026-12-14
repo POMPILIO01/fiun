@@ -14,6 +14,8 @@ const STATUS_COLUMNS = `
   media_duration_ms,
   background,
   bg_color,
+  location,
+  music,
   views,
   created_at,
   expires_at,
@@ -115,6 +117,8 @@ export function mapStatusRow(row) {
     videoDurationMs: row.media_duration_ms ?? null,
     imageAlt: `Estado de ${name}`,
     text: row.body ?? '',
+    location: String(row.location ?? '').trim(),
+    music: String(row.music ?? '').trim(),
     views: Math.max(0, Number(row.views) || 0),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
@@ -224,12 +228,20 @@ export async function registerStatusView(statusId) {
   return Math.max(0, Number(data) || 0)
 }
 
-const STATUS_REACTIONS = new Set(['like', 'funny'])
+const STATUS_REACTIONS = new Set(['like', 'love', 'funny', 'wow'])
+
+export const EMPTY_STATUS_REACTIONS = {
+  like: 0,
+  love: 0,
+  funny: 0,
+  wow: 0,
+  mine: null,
+}
 
 /** Devuelve los contadores de reacciones y la reacción del usuario actual. */
 export async function fetchStatusReactions(statusId, userId) {
   if (!supabase || !statusId) {
-    return { like: 0, funny: 0, mine: null }
+    return { ...EMPTY_STATUS_REACTIONS }
   }
 
   const { data, error } = await supabase
@@ -239,7 +251,7 @@ export async function fetchStatusReactions(statusId, userId) {
 
   if (error) throw error
 
-  const counts = { like: 0, funny: 0, mine: null }
+  const counts = { ...EMPTY_STATUS_REACTIONS }
 
   for (const row of data ?? []) {
     if (!STATUS_REACTIONS.has(row.reaction)) continue
@@ -389,11 +401,15 @@ export async function createStatus(
     videoDurationMs = null,
     bgColor = DEFAULT_STATUS_BG_COLOR,
     accent = '#0b6fd1',
+    location = '',
+    music = '',
   } = {},
 ) {
   if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
 
   const body = String(text ?? '').trim()
+  const place = String(location ?? '').trim().slice(0, 80)
+  const soundtrack = String(music ?? '').trim().slice(0, 120)
   const type = ['text', 'image', 'video'].includes(mediaType)
     ? mediaType
     : 'text'
@@ -422,6 +438,8 @@ export async function createStatus(
           : null,
       background,
       bg_color: normalizeStatusBackground(bgColor),
+      location: place || null,
+      music: soundtrack || null,
     })
     .select(STATUS_COLUMNS)
     .single()
