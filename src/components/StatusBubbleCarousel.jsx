@@ -6,33 +6,76 @@ import {
   Play,
   Type,
 } from 'lucide-react'
+import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import { formatChatListTime } from '../utils/format'
-import { groupStatusesByAuthor } from '../utils/status'
+import {
+  formatStatusRelativeTime,
+  groupStatusesByAuthor,
+} from '../utils/status'
 import ContactAvatar from './ContactAvatar'
+
+const RING_THEMES = ['gold', 'blue', 'green', 'violet', 'rose', 'teal']
+
+const DECO_BUBBLES = ['a', 'b', 'c', 'd', 'e']
 
 function BubbleTypeIcon({ status }) {
   if (status.mediaType === 'video' || status.video) {
-    return <Play size={12} fill="currentColor" aria-hidden="true" />
+    return <Play size={13} fill="currentColor" aria-hidden="true" />
   }
 
   if (status.mediaType === 'image' || status.image) {
-    return <ImageIcon size={12} aria-hidden="true" />
+    return <ImageIcon size={13} aria-hidden="true" />
   }
 
-  return <Type size={12} aria-hidden="true" />
+  return <Type size={13} aria-hidden="true" />
 }
 
 function isVideoStatus(status) {
   return status.mediaType === 'video' || Boolean(status.video)
 }
 
+/**
+ * Retrato del círculo: primero la foto de perfil del autor, luego la foto de
+ * la tienda (modo de prueba) y, si no existe, la imagen del propio estado. Así
+ * los círculos muestran una foto real como en el diseño de referencia.
+ */
+function BubblePortrait({ status, storePhoto }) {
+  const statusImage = useStatusMediaUrl(status, 'image')
+  const photo =
+    status.photo || storePhoto || statusImage || status.image || ''
+
+  return (
+    <ContactAvatar
+      contact={{
+        name: status.author,
+        photo,
+        emoji: status.emoji,
+        accent: status.accent,
+      }}
+      size="lg"
+      className="status-bubble__avatar"
+    />
+  )
+}
+
 const EMPTY_SEEN_STATUS_IDS = new Set()
 
 export default function StatusBubbleCarousel({
   statuses,
+  stores = [],
   seenStatusIds = EMPTY_SEEN_STATUS_IDS,
   onOpen,
 }) {
+  const storePhotos = useMemo(() => {
+    const photos = new Map()
+
+    for (const store of stores ?? []) {
+      if (store?.id && store.photo) photos.set(store.id, store.photo)
+    }
+
+    return photos
+  }, [stores])
+
   const groups = useMemo(() => {
     const allGroups = groupStatusesByAuthor(statuses)
 
@@ -94,10 +137,11 @@ export default function StatusBubbleCarousel({
     if (!scroller) return
 
     const center = scroller.scrollLeft + scroller.clientWidth / 2
-    const range = Math.min(
-      430,
-      Math.max(280, scroller.clientWidth * 0.72),
-    )
+    const nodes = [...itemRefs.current.values()]
+    const spacing = nodes[0]?.offsetWidth || 126
+    // Un círculo vecino queda a una separación completa y debe verse pequeño;
+    // el rango ligeramente mayor que la separación mantiene la transición suave.
+    const range = Math.max(110, spacing * 1.1)
     let nearestId = null
     let nearestDistance = Number.POSITIVE_INFINITY
 
@@ -109,7 +153,7 @@ export default function StatusBubbleCarousel({
 
       element.style.setProperty(
         '--bubble-scale',
-        (0.6 + eased * 0.46).toFixed(3),
+        (0.64 + eased * 0.36).toFixed(3),
       )
       element.style.setProperty('--bubble-light', eased.toFixed(3))
 
@@ -211,6 +255,16 @@ export default function StatusBubbleCarousel({
 
   return (
     <section className="status-bubbles" aria-label="Carrusel de estados">
+      <span className="status-bubbles__wave" aria-hidden="true" />
+
+      {DECO_BUBBLES.map((variant) => (
+        <span
+          key={variant}
+          className={`status-bubbles__bubble status-bubbles__bubble--${variant}`}
+          aria-hidden="true"
+        />
+      ))}
+
       <div className="status-bubbles__stage">
         <div
           className="status-bubbles__viewport"
@@ -221,6 +275,14 @@ export default function StatusBubbleCarousel({
             const status = group.latest
             const isActive = group.id === currentId
             const total = group.statuses.length
+            const theme = RING_THEMES[index % RING_THEMES.length]
+            const place = String(status.location ?? '').trim()
+            const music = String(status.music ?? '').trim()
+            const timeLabel = isActive
+              ? `${total > 1 ? `${total} estados · ` : ''}${formatChatListTime(
+                  status.createdAt,
+                )}`
+              : formatStatusRelativeTime(status.createdAt)
 
             return (
               <button
@@ -230,14 +292,12 @@ export default function StatusBubbleCarousel({
                   if (element) itemRefs.current.set(group.id, element)
                   else itemRefs.current.delete(group.id)
                 }}
-                className={`status-bubble ${isActive ? 'is-active' : ''} ${
-                  group.seen ? 'is-seen' : ''
-                } ${isVideoStatus(status) ? 'is-video' : ''}`.trim()}
-                style={{
-                  '--bubble-accent': status.accent ?? '#0b6fd1',
-                  '--bubble-float-duration': `${5.4 + (index % 4) * 0.55}s`,
-                  '--bubble-float-delay': `${(index % 6) * -0.72}s`,
-                }}
+                className={`status-bubble status-bubble--${theme} ${
+                  isActive ? 'is-active' : ''
+                } ${group.seen ? 'is-seen' : ''} ${
+                  isVideoStatus(status) ? 'is-video' : ''
+                }`.trim()}
+                style={{ '--bubble-accent': status.accent ?? '#0b6fd1' }}
                 onClick={() => handlePick(group)}
                 aria-current={isActive ? 'true' : undefined}
                 aria-label={`Ver ${total === 1 ? 'el estado' : `los ${total} estados`} de ${
@@ -249,39 +309,47 @@ export default function StatusBubbleCarousel({
                 <span className="status-bubble__lift" aria-hidden="true">
                   <span className="status-bubble__orb">
                     <span className="status-bubble__aura" />
-                    <span
-                      className={`status-bubble__ring ${
-                        status.image ? 'has-image' : ''
-                      } ${status.video ? 'has-video' : ''}`.trim()}
-                    >
-                      <ContactAvatar
-                        contact={{
-                          name: status.author,
-                          photo: status.photo,
-                          emoji: status.emoji,
-                          accent: status.accent,
-                        }}
-                        size="lg"
-                        className="status-bubble__avatar"
+                    <span className="status-bubble__ring">
+                      <BubblePortrait
+                        status={status}
+                        storePhoto={storePhotos.get(group.id)}
                       />
 
+                      <span className="status-bubble__rim" />
                       <span className="status-bubble__shine" />
+                    </span>
 
-                      <span className="status-bubble__type">
-                        <BubbleTypeIcon status={status} />
-                      </span>
+                    <span className="status-bubble__index">{index + 1}</span>
 
-                      {total > 1 && (
-                        <span className="status-bubble__count">{total}</span>
-                      )}
+                    <span className="status-bubble__type">
+                      <BubbleTypeIcon status={status} />
                     </span>
                   </span>
                 </span>
 
-                <span className="status-bubble__name">{status.author}</span>
-                <span className="status-bubble__time">
-                  {total > 1 ? `${total} estados · ` : ''}
-                  {formatChatListTime(status.createdAt)}
+                <span className="status-bubble__info">
+                  <span className="status-bubble__name">{status.author}</span>
+                  <span className="status-bubble__time">{timeLabel}</span>
+
+                  {place && (
+                    <span className="status-bubble__extra">
+                      <span className="status-bubble__extra-icon" aria-hidden="true">
+                        🌤️
+                      </span>
+                      <span>{place}</span>
+                    </span>
+                  )}
+
+                  {music && (isActive || !place) && (
+                    <span className="status-bubble__extra">
+                      <span className="status-bubble__extra-icon" aria-hidden="true">
+                        🎵
+                      </span>
+                      <span>
+                        {isActive ? `Escuchando: ${music}` : music}
+                      </span>
+                    </span>
+                  )}
                 </span>
               </button>
             )
@@ -308,11 +376,24 @@ export default function StatusBubbleCarousel({
             </button>
           </>
         )}
-      </div>
 
-      <p className="status-bubbles__hint">
-        Desliza y toca un círculo para ver todos sus estados
-      </p>
+        <div className="status-bubbles__footer">
+          <div className="status-bubbles__dots" aria-hidden="true">
+            {groups.map((group) => (
+              <span
+                key={group.id}
+                className={`status-bubbles__dot ${
+                  group.id === currentId ? 'is-active' : ''
+                }`}
+              />
+            ))}
+          </div>
+
+          <p className="status-bubbles__hint">
+            Desliza para explorar estados • Toca para abrir
+          </p>
+        </div>
+      </div>
     </section>
   )
 }

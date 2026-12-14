@@ -2,35 +2,35 @@ import { MessageCircle, Radio, Store } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 
 const TABS = [
-  { id: 'chats', label: 'CHAT', icon: MessageCircle },
-  { id: 'status', label: 'ESTADO', icon: Radio },
-  { id: 'stores', label: 'TIENDAS', icon: Store },
+  { id: 'chats', label: 'Chat', icon: MessageCircle },
+  { id: 'status', label: 'Estado', icon: Radio },
+  { id: 'stores', label: 'Tiendas', icon: Store },
 ]
 
 export default function MainDock() {
   const { activeTab, selectTab } = useApp()
 
   return (
-    <footer className="main-dock chat-actions" aria-label="Acciones principales">
-      {TABS.map((tab) => {
-        const Icon = tab.icon
-        const isActive = activeTab === tab.id
+    <footer className="main-dock" aria-label="Acciones principales">
+      <div className="main-dock__bar">
+        {TABS.map((tab) => {
+          const Icon = tab.icon
+          const isActive = activeTab === tab.id
 
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            className={`chat-action ${
-              isActive ? 'chat-action--primary is-active' : 'chat-action--secondary'
-            }`}
-            onClick={() => selectTab(tab.id)}
-            aria-current={isActive ? 'page' : undefined}
-          >
-            <Icon size={18} aria-hidden="true" />
-            <span>{tab.label}</span>
-          </button>
-        )
-      })}
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              className={`main-dock__tab ${isActive ? 'is-active' : ''}`.trim()}
+              onClick={() => selectTab(tab.id)}
+              aria-current={isActive ? 'page' : undefined}
+            >
+              <Icon size={22} aria-hidden="true" />
+              <span>{tab.label}</span>
+            </button>
+          )
+        })}
+      </div>
     </footer>
   )
 }
