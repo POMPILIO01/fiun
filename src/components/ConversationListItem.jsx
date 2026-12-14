@@ -25,13 +25,14 @@ export default function ConversationListItem({
   ).length
   const isNudge = lastMessage?.kind === 'nudge'
   const isAudio = lastMessage?.kind === 'audio'
+  const isImage = lastMessage?.kind === 'image'
   const preview = lastMessage
     ? isNudge
       ? isOwnLastMessage
         ? 'Has enviado un zumbido'
         : `${store.name} te ha enviado un zumbido`
       : `${isOwnLastMessage ? 'Tú: ' : ''}${
-          isAudio ? 'Nota de voz' : lastMessage.text
+          isAudio ? 'Nota de voz' : isImage ? 'Foto' : lastMessage.text
         }`
     : 'Inicia la conversación'
 

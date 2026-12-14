@@ -54,6 +54,7 @@ function profileContact(profile, stores) {
 function messagePreview(message) {
   if (!message) return 'Sin mensajes todavía'
   if (message.kind === 'audio') return 'Nota de voz'
+  if (message.kind === 'image') return 'Foto'
   if (message.kind === 'nudge') return 'Zumbido'
   return message.text || 'Mensaje'
 }

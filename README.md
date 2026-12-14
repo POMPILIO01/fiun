@@ -96,6 +96,10 @@ El audio se sube al bucket público `chat_media` dentro de la carpeta del usuari
 
 En escritorio (web) el zumbido suena más fuerte y hace temblar la interfaz. Si la pestaña está en segundo plano, muestra una notificación del navegador (cuando se concede el permiso) y solicita un `Wake Lock` para mantener la pantalla activa. Por seguridad, ningún navegador puede encender un equipo bloqueado ni mostrar avisos por encima del bloqueo del sistema operativo.
 
+### Accesos rápidos del chat
+
+Sobre la caja de texto hay una fila de accesos rápidos: **Guiños** abre un panel de emojis que se insertan en el mensaje, **Adjuntar** envía una foto (se reduce y comprime antes de subirla a `chat_media` con `kind = 'image'`), **Zumbido** mantiene el timbre clásico y **Ubicación** comparte las coordenadas actuales con un enlace que se abre en el mapa. Las fotos se muestran en la burbuja y se pueden ampliar tocándolas; los enlaces de ubicación se presentan como una tarjeta compacta con el texto **Abrir en el mapa**.
+
 **Herramientas** vive en el menú **⋮** de la cabecera (ya no ocupa un botón del dock inferior). Su pantalla es un menú de opciones: **Zumbidos** abre una subpantalla con el interruptor, la prueba de sonido y el selector **Elegir sonido de zumbido**, y el botón de volver (o el gesto de retroceso de Android) regresa a la lista de Herramientas. También incluye **Restringir estados del carrusel** (antes dentro de Personalizar).
 
 Cuando llega un mensaje de texto se reproduce un bip corto en el dispositivo que lo recibe (Web Audio en web y WebView; AudioTrack nativo con la app cerrada o minimizada). Al enviar no se reproduce ningún sonido, salvo el propio zumbido.

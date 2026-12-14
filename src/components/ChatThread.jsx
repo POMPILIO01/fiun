@@ -4,9 +4,12 @@ import {
   ArrowLeft,
   BellRing,
   Loader2,
+  MapPin,
   Mic,
+  Paperclip,
   Send,
   ShieldAlert,
+  Smile,
   Square,
   X,
 } from 'lucide-react'
@@ -23,9 +26,45 @@ import Sheet from './Sheet'
 
 function vetoedBody(message) {
   if (message.kind === 'audio') return 'Nota de voz'
+  if (message.kind === 'image') return 'Foto'
   if (message.kind === 'nudge') return 'Zumbido'
   return message.text
 }
+
+const QUICK_EMOJIS = [
+  '😀',
+  '😄',
+  '😁',
+  '😊',
+  '😉',
+  '😜',
+  '😝',
+  '🤪',
+  '🥳',
+  '😍',
+  '😘',
+  '🤗',
+  '😎',
+  '🤩',
+  '😂',
+  '🤭',
+  '😇',
+  '🙃',
+  '🫶',
+  '👋',
+  '👍',
+  '👏',
+  '🙌',
+  '💪',
+  '🎉',
+  '❤️',
+  '💙',
+  '🔥',
+  '⭐',
+  '🌟',
+  '🍀',
+  '🌙',
+]
 
 export default function ChatThread({ conversation, store, onBack }) {
   const {
@@ -36,6 +75,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     markChatRead,
     rejectFollowRequest,
     sendAudioMessage,
+    sendImageMessage,
     sendMessage,
     sendNudge,
     showToast,
@@ -43,7 +83,15 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState(null)
   const [vetoedOpen, setVetoedOpen] = useState(false)
+  const [emojiOpen, setEmojiOpen] = useState(false)
+  const [uploadingImage, setUploadingImage] = useState(false)
+  const [locating, setLocating] = useState(false)
   const bodyRef = useRef(null)
+  const inputRef = useRef(null)
+  const imageInputRef = useRef(null)
+  const emojiPanelRef = useRef(null)
+  const emojiButtonRef = useRef(null)
+  const emojiFieldButtonRef = useRef(null)
   const hasDraft = Boolean(draft.trim())
 
   const connection = store.connection ?? 'accepted'
@@ -82,6 +130,29 @@ export default function ChatThread({ conversation, store, onBack }) {
   })
 
   const voiceActive = voice.status !== 'idle'
+
+  useEffect(() => {
+    if (!emojiOpen) return undefined
+
+    function handlePointerDown(event) {
+      if (emojiPanelRef.current?.contains(event.target)) return
+      if (emojiButtonRef.current?.contains(event.target)) return
+      if (emojiFieldButtonRef.current?.contains(event.target)) return
+      setEmojiOpen(false)
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') setEmojiOpen(false)
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [emojiOpen])
 
   useEffect(() => {
     function markIfVisible() {
@@ -163,6 +234,74 @@ export default function ChatThread({ conversation, store, onBack }) {
 
     sendMessage(conversation.id, draft)
     setDraft('')
+  }
+
+  function insertEmoji(emoji) {
+    const input = inputRef.current
+    const start = input?.selectionStart ?? draft.length
+    const end = input?.selectionEnd ?? draft.length
+    const nextDraft = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`
+
+    setDraft(nextDraft)
+    setEmojiOpen(false)
+    window.requestAnimationFrame(() => {
+      input?.focus()
+      const position = start + emoji.length
+      input?.setSelectionRange(position, position)
+    })
+  }
+
+  function handlePickImage() {
+    if (uploadingImage) return
+    imageInputRef.current?.click()
+  }
+
+  function startVoice() {
+    setEmojiOpen(false)
+    voice.start()
+  }
+
+  async function handleImageChange(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+
+    if (!file) return
+
+    setUploadingImage(true)
+    try {
+      await sendImageMessage(conversation.id, file)
+    } finally {
+      setUploadingImage(false)
+    }
+  }
+
+  function handleLocation() {
+    if (locating) return
+
+    if (!navigator.geolocation) {
+      showToast('Este dispositivo no permite compartir la ubicación.')
+      return
+    }
+
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude, longitude } = position.coords
+        const lat = latitude.toFixed(5)
+        const lng = longitude.toFixed(5)
+        const url = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`
+
+        setLocating(false)
+        sendMessage(conversation.id, `📍 Ubicación compartida\n${url}`)
+      },
+      () => {
+        setLocating(false)
+        showToast(
+          'No se pudo obtener tu ubicación. Revisa los permisos del dispositivo.',
+        )
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+    )
   }
 
   function handleNudge() {
@@ -417,6 +556,97 @@ export default function ChatThread({ conversation, store, onBack }) {
           </div>
         )}
 
+        <div
+          className="composer-tools"
+          role="toolbar"
+          aria-label="Acciones del chat"
+        >
+          <button
+            ref={emojiButtonRef}
+            type="button"
+            className={`composer-tool composer-tool--emoji ${
+              emojiOpen ? 'is-active' : ''
+            }`.trim()}
+            onClick={() => setEmojiOpen((open) => !open)}
+            aria-expanded={emojiOpen}
+            aria-controls="chat-emojis"
+            title="Guiños y emojis"
+          >
+            <Smile size={15} aria-hidden="true" />
+            <span>Guiños</span>
+          </button>
+
+          <button
+            type="button"
+            className={`composer-tool ${uploadingImage ? 'is-busy' : ''}`.trim()}
+            onClick={handlePickImage}
+            aria-disabled={uploadingImage}
+            title="Adjuntar una foto"
+          >
+            {uploadingImage ? (
+              <Loader2
+                size={15}
+                className="composer__voice-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <Paperclip size={15} aria-hidden="true" />
+            )}
+            <span>{uploadingImage ? 'Subiendo…' : 'Adjuntar'}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`composer-tool composer-tool--nudge ${
+              connected ? '' : 'is-locked'
+            }`.trim()}
+            onClick={handleNudge}
+            aria-label={
+              connected
+                ? `Enviar un zumbido a ${store.name}`
+                : `Zumbidos bloqueados hasta que ${store.name} acepte tu solicitud`
+            }
+            aria-disabled={!connected}
+            title={
+              connected
+                ? 'Enviar zumbido'
+                : 'Los zumbidos se activan cuando acepten tu solicitud'
+            }
+          >
+            <BellRing size={15} aria-hidden="true" />
+            <span>Zumbido</span>
+          </button>
+
+          <button
+            type="button"
+            className={`composer-tool ${locating ? 'is-busy' : ''}`.trim()}
+            onClick={handleLocation}
+            aria-disabled={locating}
+            title="Compartir mi ubicación"
+          >
+            {locating ? (
+              <Loader2
+                size={15}
+                className="composer__voice-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <MapPin size={15} aria-hidden="true" />
+            )}
+            <span>{locating ? 'Buscando…' : 'Ubicación'}</span>
+          </button>
+        </div>
+
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept="image/*"
+          className="composer__file-input"
+          onChange={handleImageChange}
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+
         <form
           className={`composer ${voiceActive ? 'composer--voice' : ''}`.trim()}
           onSubmit={handleSubmit}
@@ -426,37 +656,33 @@ export default function ChatThread({ conversation, store, onBack }) {
               <label className="sr-only" htmlFor="chat-message">
                 Escribe un mensaje a {store.name}
               </label>
-              <input
-                id="chat-message"
-                type="text"
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder={`Escribe a ${store.name}…`}
-                autoComplete="off"
-                enterKeyHint="send"
-              />
-              <button
-                type="button"
-                className={`composer__nudge ${connected ? '' : 'is-locked'}`.trim()}
-                onClick={handleNudge}
-                aria-label={
-                  connected
-                    ? `Enviar un zumbido a ${store.name}`
-                    : `Zumbidos bloqueados hasta que ${store.name} acepte tu solicitud`
-                }
-                aria-disabled={!connected}
-                title={
-                  connected
-                    ? 'Enviar zumbido'
-                    : 'Los zumbidos se activan cuando acepten tu solicitud'
-                }
-              >
-                <BellRing size={19} aria-hidden="true" />
-              </button>
+              <div className="composer__field">
+                <button
+                  ref={emojiFieldButtonRef}
+                  type="button"
+                  className="composer__emoji"
+                  onClick={() => setEmojiOpen((open) => !open)}
+                  aria-label="Abrir guiños y emojis"
+                  aria-expanded={emojiOpen}
+                  title="Guiños y emojis"
+                >
+                  <Smile size={19} aria-hidden="true" />
+                </button>
+                <input
+                  ref={inputRef}
+                  id="chat-message"
+                  type="text"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  placeholder={`Escribe a ${store.name}…`}
+                  autoComplete="off"
+                  enterKeyHint="send"
+                />
+              </div>
               <button
                 type={hasDraft ? 'submit' : 'button'}
                 className={hasDraft ? 'composer__send' : 'composer__mic'}
-                onClick={hasDraft ? undefined : voice.start}
+                onClick={hasDraft ? undefined : startVoice}
                 aria-label={
                   hasDraft ? 'Enviar mensaje' : 'Grabar una nota de voz'
                 }
@@ -571,6 +797,39 @@ export default function ChatThread({ conversation, store, onBack }) {
             </div>
           )}
         </form>
+
+        {emojiOpen && (
+          <div
+            ref={emojiPanelRef}
+            id="chat-emojis"
+            className="composer__emoji-pop"
+            role="dialog"
+            aria-label="Guiños y emojis"
+          >
+            <div className="composer__emoji-head">
+              <span>Guiños rápidos</span>
+              <button
+                type="button"
+                onClick={() => setEmojiOpen(false)}
+                aria-label="Cerrar guiños y emojis"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="composer__emoji-grid">
+              {QUICK_EMOJIS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => insertEmoji(emoji)}
+                  aria-label={`Insertar ${emoji}`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {vetoedOpen && (

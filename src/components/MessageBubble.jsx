@@ -1,6 +1,8 @@
-import { AlertCircle, BellRing, Check, Clock3 } from 'lucide-react'
+import { useState } from 'react'
+import { AlertCircle, BellRing, Check, Clock3, MapPin } from 'lucide-react'
 import { formatTime } from '../utils/format'
 import AudioMessagePlayer from './AudioMessagePlayer'
+import ImageLightbox from './ImageLightbox'
 
 const STATUS_META = {
   sent: { className: 'is-sent', label: 'Enviado' },
@@ -10,17 +12,55 @@ const STATUS_META = {
   failed: { className: 'is-failed', label: 'No enviado' },
 }
 
+const URL_PATTERN = /(https?:\/\/[^\s]+)/g
+
+const LOCATION_PREFIX = '📍 Ubicación compartida'
+
+function locationUrlFromText(text) {
+  const value = String(text ?? '')
+
+  if (!value.startsWith(LOCATION_PREFIX)) return null
+
+  const match = value.match(/https?:\/\/[^\s]+/)
+  return match?.[0] ?? null
+}
+
 function StatusIcon({ status }) {
   if (status === 'pending') return <Clock3 size={12} aria-hidden="true" />
   if (status === 'failed') return <AlertCircle size={12} aria-hidden="true" />
   return <Check size={12} strokeWidth={2.6} aria-hidden="true" />
 }
 
+function renderText(text) {
+  const value = String(text ?? '')
+
+  return value.split(URL_PATTERN).map((part, index) => {
+    if (/^https?:\/\//.test(part)) {
+      return (
+        <a
+          key={`${part}-${index}`}
+          href={part}
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          {part}
+        </a>
+      )
+    }
+
+    return part
+  })
+}
+
 export default function MessageBubble({ message, isOwn, senderName }) {
+  const [lightboxOpen, setLightboxOpen] = useState(false)
   const status = STATUS_META[message.status] ?? STATUS_META.sent
   const isNudge = message.kind === 'nudge'
   const isAudio = message.kind === 'audio'
+  const isImage = message.kind === 'image' && Boolean(message.attachmentUrl)
   const isWaiting = message.status === 'pending'
+  const locationUrl =
+    isNudge || isAudio || isImage ? null : locationUrlFromText(message.text)
   const nudgeText = isOwn
     ? 'Has enviado un zumbido'
     : `${senderName?.trim() || 'Alguien'} te ha enviado un zumbido`
@@ -34,7 +74,9 @@ export default function MessageBubble({ message, isOwn, senderName }) {
       <div
         className={`message-bubble ${
           isNudge ? 'message-bubble--nudge' : ''
-        } ${isAudio ? 'message-bubble--audio' : ''}`.trim()}
+        } ${isAudio ? 'message-bubble--audio' : ''} ${
+          isImage ? 'message-bubble--image' : ''
+        }`.trim()}
       >
         {isNudge ? (
           <>
@@ -47,8 +89,48 @@ export default function MessageBubble({ message, isOwn, senderName }) {
             durationMs={message.audioDurationMs}
             isOwn={isOwn}
           />
+        ) : isImage ? (
+          <>
+            <button
+              type="button"
+              className="message-bubble__image-btn"
+              onClick={() => setLightboxOpen(true)}
+              aria-label="Ampliar la foto"
+              title="Ampliar foto"
+            >
+              <img
+                className="message-bubble__image"
+                src={message.attachmentUrl}
+                alt={isOwn ? 'Foto enviada' : 'Foto recibida'}
+                loading="lazy"
+              />
+            </button>
+            {lightboxOpen && (
+              <ImageLightbox
+                image={message.attachmentUrl}
+                alt={isOwn ? 'Foto enviada' : 'Foto recibida'}
+                onClose={() => setLightboxOpen(false)}
+              />
+            )}
+          </>
+        ) : locationUrl ? (
+          <a
+            className="message-location"
+            href={locationUrl}
+            target="_blank"
+            rel="noreferrer noopener"
+            title="Abrir la ubicación en el mapa"
+          >
+            <span className="message-location__pin" aria-hidden="true">
+              <MapPin size={17} />
+            </span>
+            <span className="message-location__body">
+              <strong>Ubicación compartida</strong>
+              <span>Abrir en el mapa</span>
+            </span>
+          </a>
         ) : (
-          message.text
+          renderText(message.text)
         )}
       </div>
       <div className="message-meta">

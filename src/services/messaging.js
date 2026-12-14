@@ -295,6 +295,111 @@ export async function createAudioMessage(
   return data
 }
 
+const CHAT_IMAGE_MAX_BYTES = 15 * 1024 * 1024
+const CHAT_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+])
+
+function chatImageExtension(mimeType, fileName) {
+  const base = String(mimeType ?? '').toLowerCase().split(';')[0].trim()
+
+  if (base.includes('png')) return 'png'
+  if (base.includes('webp')) return 'webp'
+  if (base.includes('gif')) return 'gif'
+  if (base.includes('jpeg') || base.includes('jpg')) return 'jpg'
+
+  const fromName = String(fileName ?? '').includes('.')
+    ? String(fileName).split('.').pop().toLowerCase()
+    : ''
+  if (/^[a-z0-9]{2,5}$/.test(fromName)) return fromName
+
+  return 'jpg'
+}
+
+/** Sube una foto del chat al bucket público `chat_media`. */
+export async function uploadChatImage(userId, conversationId, file) {
+  if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
+  if (!file) throw new Error('No hay foto para enviar.')
+
+  const mimeType = String(file.type ?? '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim()
+
+  if (!CHAT_IMAGE_MIME_TYPES.has(mimeType)) {
+    throw new Error(
+      'Este formato de imagen no es compatible. Usa una foto JPG, PNG, WEBP o GIF.',
+    )
+  }
+
+  if (file.size > CHAT_IMAGE_MAX_BYTES) {
+    throw new Error('La foto supera los 15 MB. Elige una imagen más ligera.')
+  }
+
+  const extension = chatImageExtension(mimeType, file.name)
+  let lastError = null
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await wait(600 * attempt)
+
+    const path = `${userId}/${conversationId}/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}.${extension}`
+
+    const { error } = await supabase.storage
+      .from('chat_media')
+      .upload(path, file, {
+        contentType: mimeType,
+        cacheControl: '3600',
+        upsert: false,
+      })
+
+    if (!error) {
+      const { data } = supabase.storage.from('chat_media').getPublicUrl(path)
+      return data.publicUrl
+    }
+
+    lastError = error
+    if (!isNetworkError(error)) break
+  }
+
+  if (isNetworkError(lastError)) {
+    throw new Error(
+      'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.',
+    )
+  }
+
+  throw lastError ?? new Error('No se pudo subir la foto.')
+}
+
+/** Guarda una foto ya subida y devuelve el mensaje real de Supabase. */
+export async function createImageMessage(
+  conversationId,
+  senderId,
+  { imageUrl, body = 'Foto' } = {},
+) {
+  if (!imageUrl) throw new Error('Falta el archivo de la foto.')
+
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from('messages')
+    .insert({
+      conversation_id: conversationId,
+      sender_id: senderId,
+      kind: 'image',
+      body,
+      attachment_url: imageUrl,
+    })
+    .select(MESSAGE_COLUMNS)
+    .single()
+
+  if (error) throw error
+  return data
+}
+
 /** Envía un zumbido (nudge) que hace vibrar y sonar la app de la otra persona. */
 export async function sendNudgeMessage(conversationId, senderId) {
   const client = requireSupabase()

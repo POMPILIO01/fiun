@@ -50,6 +50,7 @@ import { INITIAL_STATUSES } from '../data/statuses'
 import { STORES } from '../data/stores'
 import {
   createAudioMessage,
+  createImageMessage,
   deleteConversationRow,
   fetchDirectConversations,
   mapMessage,
@@ -62,6 +63,7 @@ import {
   subscribeToMessages,
   unsubscribeFromMessages,
   uploadChatAudio,
+  uploadChatImage,
 } from '../services/messaging'
 import {
   beginOfflineSession,
@@ -117,6 +119,7 @@ import {
   uploadStatusMedia,
 } from '../services/statuses'
 import { normalizeText } from '../utils/format'
+import { prepareStatusImage } from '../utils/images'
 import { isBrowserOnline, isNetworkError } from '../utils/network'
 import { getNudgeSoundPresetId } from '../utils/nudgeSound'
 import { getStatusAuthorId } from '../utils/status'
@@ -1149,7 +1152,9 @@ export function AppProvider({ children, authUser = null }) {
     const preview =
       kind === 'audio'
         ? 'Nota de voz'
-        : String(rawBody ?? '').trim().slice(0, 140) || 'Nuevo mensaje'
+        : kind === 'image'
+          ? 'Foto'
+          : String(rawBody ?? '').trim().slice(0, 140) || 'Nuevo mensaje'
 
     const appVisible = isNativeApp
       ? nativeAppActiveRef.current && document.visibilityState === 'visible'
@@ -2704,6 +2709,82 @@ export function AppProvider({ children, authUser = null }) {
     [currentUser.id, remoteUserId, showToast],
   )
 
+  const sendImageMessage = useCallback(
+    async (conversationId, file) => {
+      if (!conversationId || !file) return false
+
+      if (remoteUserId) {
+        if (!isBrowserOnline()) {
+          showToast('Sin conexión. No puedes enviar fotos hasta reconectar.')
+          return false
+        }
+
+        try {
+          const prepared = await prepareStatusImage(file, {
+            maxSide: 1920,
+            quality: 0.86,
+          })
+          const imageUrl = await uploadChatImage(
+            remoteUserId,
+            conversationId,
+            prepared,
+          )
+          const row = await createImageMessage(conversationId, remoteUserId, {
+            imageUrl,
+          })
+          const message = mapMessage(row)
+
+          setConversations((previous) =>
+            previous.map((conversation) => {
+              if (conversation.id !== conversationId) return conversation
+              if (
+                conversation.messages.some(
+                  (existingMessage) => existingMessage.id === message.id,
+                )
+              ) {
+                return conversation
+              }
+
+              return {
+                ...conversation,
+                messages: [...conversation.messages, message],
+              }
+            }),
+          )
+
+          return true
+        } catch (error) {
+          showToast(
+            error?.message ||
+              'No se pudo enviar la foto. Inténtalo de nuevo.',
+          )
+          return false
+        }
+      }
+
+      const message = {
+        id: createId('msg'),
+        senderId: currentUser.id,
+        text: 'Foto',
+        kind: 'image',
+        attachmentUrl: URL.createObjectURL(file),
+        sentAt: new Date().toISOString(),
+        status: 'sent',
+      }
+
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === conversationId
+            ? { ...conversation, messages: [...conversation.messages, message] }
+            : conversation,
+        ),
+      )
+
+      return true
+    },
+    [currentUser.id, remoteUserId, showToast],
+  )
+
   const sendNudge = useCallback(
     async (conversationId) => {
       if (!conversationId) return false
@@ -3628,6 +3709,7 @@ export function AppProvider({ children, authUser = null }) {
     selectTheme,
     selectedStoreId,
     sendAudioMessage,
+    sendImageMessage,
     sendMessage,
     sendNudge,
     shareStatusesInCarousels,
