@@ -120,10 +120,9 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Nuevo aviso cuando alguien te envía una solicitud de seguimiento: «[usuario] te envió una solicitud de seguimiento».
-            - El aviso aparece dentro de la app si está abierta y llega como notificación push con sonido y vibración si está cerrada o en segundo plano.
-            - Al desbloquear a un contacto que ya era tu amigo antes del bloqueo, la amistad se restaura automáticamente sin tener que volver a seguir.
-            - Se conservan los avisos de mensajes, zumbidos, reacciones y respuestas a estados.
+            - Las fotos y vídeos de los estados ahora se muestran completos, sin recortes ni deformaciones, tanto en el visor como en el carrusel.
+            - Los estados verticales, panorámicos y cuadrados se adaptan con un fondo desenfocado que rellena los laterales.
+            - La vista previa del compositor y el bloque «Mis estados» también respetan la proporción original de cada archivo.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

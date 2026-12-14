@@ -26,9 +26,29 @@ function OwnStatusMedia({ status, variant = 'hero' }) {
   const isHero = variant === 'hero'
 
   if (status.image) {
+    if (isHero) {
+      return (
+        <>
+          <img
+            className="status-own__media-backdrop"
+            src={imageSrc ?? undefined}
+            alt=""
+            aria-hidden="true"
+            draggable="false"
+          />
+          <img
+            className="status-own__media"
+            src={imageSrc ?? undefined}
+            alt=""
+            aria-hidden="true"
+            draggable="false"
+          />
+        </>
+      )
+    }
+
     return (
       <img
-        className={isHero ? 'status-own__media' : undefined}
         src={imageSrc ?? undefined}
         alt=""
         aria-hidden="true"

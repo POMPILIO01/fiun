@@ -70,6 +70,13 @@ function StatusSlideMedia({
     return (
       <>
         <img
+          className="status-slide__backdrop"
+          src={imageSrc ?? undefined}
+          alt=""
+          aria-hidden="true"
+          draggable="false"
+        />
+        <img
           className="status-slide__image"
           src={imageSrc ?? undefined}
           alt={status.imageAlt ?? `Estado de ${status.author}`}

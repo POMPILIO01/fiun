@@ -406,7 +406,9 @@ export default function StatusComposer({ onClose }) {
             className={`status-composer__preview ${
               media ? 'has-media' : ''
             }`}
-            style={{ background: palette.background }}
+            style={{
+              background: media ? '#05111f' : palette.background,
+            }}
             onClick={(event) => {
               if (event.target.closest?.('button, video, input, textarea')) {
                 return
@@ -415,11 +417,19 @@ export default function StatusComposer({ onClose }) {
             }}
           >
             {media?.type === 'image' && (
-              <img
-                className="status-composer__preview-media"
-                src={media.url}
-                alt="Vista previa del estado"
-              />
+              <>
+                <img
+                  className="status-composer__preview-backdrop"
+                  src={media.url}
+                  alt=""
+                  aria-hidden="true"
+                />
+                <img
+                  className="status-composer__preview-media"
+                  src={media.url}
+                  alt="Vista previa del estado"
+                />
+              </>
             )}
 
             {media?.type === 'video' && (
