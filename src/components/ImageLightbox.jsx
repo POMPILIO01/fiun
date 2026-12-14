@@ -12,30 +12,51 @@ import { Maximize2, X } from 'lucide-react'
  */
 export default function ImageLightbox({ image, alt = '', onClose }) {
   const closeRef = useRef(null)
+  const onCloseRef = useRef(onClose)
+
+  // La referencia evita reiniciar el efecto (y el historial) en cada render
+  // del chat mientras el visor está abierto.
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     closeRef.current?.focus()
 
+    function close() {
+      onCloseRef.current()
+    }
+
     function handleKeyDown(event) {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') close()
+    }
+
+    // Android envía este evento antes de navegar; si el visor lo captura, el
+    // botón atrás cierra solo la foto y no el chat.
+    function handleNativeBack(event) {
+      event.preventDefault()
+      close()
     }
 
     document.addEventListener('keydown', handleKeyDown)
+    document.addEventListener('fiun:back', handleNativeBack)
 
-    // En Android el botón atrás navega por el historial del WebView. Apilamos
-    // una entrada para que ese atrás cierre solo el visor y no el chat.
-    const canStackHistory = Boolean(window.history.state?.fiun)
+    // En la web apilamos una entrada propia para que el atrás del navegador
+    // también cierre el visor sin abandonar el chat.
+    const token = `fiun-lightbox-${Date.now()}-${Math.random()}`
+    const canStackHistory =
+      !Capacitor.isNativePlatform() && Boolean(window.history.state?.fiun)
     if (canStackHistory) {
       window.history.pushState(
-        { ...window.history.state, fiunLightbox: true },
+        { ...window.history.state, fiunLightbox: token },
         '',
       )
     }
 
     function handlePopState() {
-      onClose()
+      close()
     }
 
     if (canStackHistory) {
@@ -47,7 +68,7 @@ export default function ImageLightbox({ image, alt = '', onClose }) {
     let active = true
 
     if (Capacitor.isNativePlatform()) {
-      CapacitorApp.addListener('backButton', () => onClose())
+      CapacitorApp.addListener('backButton', close)
         .then((handle) => {
           if (active) backHandle = handle
           else handle.remove()
@@ -59,15 +80,16 @@ export default function ImageLightbox({ image, alt = '', onClose }) {
       active = false
       document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', handleKeyDown)
+      document.removeEventListener('fiun:back', handleNativeBack)
       window.removeEventListener('popstate', handlePopState)
       backHandle?.remove()
 
-      // Al cerrar con la X o tocando fuera, quitamos la entrada apilada.
-      if (canStackHistory && window.history.state?.fiunLightbox) {
+      // Al cerrar con la X o tocando fuera, quitamos solo nuestra entrada.
+      if (canStackHistory && window.history.state?.fiunLightbox === token) {
         window.history.back()
       }
     }
-  }, [onClose])
+  }, [])
 
   if (!image || typeof document === 'undefined') return null
 

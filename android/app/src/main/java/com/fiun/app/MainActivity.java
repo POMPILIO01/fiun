@@ -28,19 +28,34 @@ public class MainActivity extends BridgeActivity {
         disableLockScreenPresentation();
 
         // Android back button / edge-swipe gesture:
-        // navigate through the app's internal history before leaving the app.
+        // first let the web app close overlays (for example the photo viewer),
+        // then navigate through the app's internal history before leaving.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
                 WebView webView = bridge != null ? bridge.getWebView() : null;
 
-                if (webView != null && webView.canGoBack()) {
-                    webView.goBack();
+                if (webView == null) {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
                     return;
                 }
 
-                setEnabled(false);
-                getOnBackPressedDispatcher().onBackPressed();
+                webView.evaluateJavascript(
+                    "(function(){try{var event=new CustomEvent('fiun:back',{cancelable:true,bubbles:true});return window.dispatchEvent(event)?'0':'1';}catch(e){return '0';}})()",
+                    result -> {
+                        // El visor de fotos llamó a preventDefault(): ya cerró.
+                        if ("\"1\"".equals(result)) return;
+
+                        if (webView.canGoBack()) {
+                            webView.goBack();
+                            return;
+                        }
+
+                        setEnabled(false);
+                        getOnBackPressedDispatcher().onBackPressed();
+                    }
+                );
             }
         });
     }
