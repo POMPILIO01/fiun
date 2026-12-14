@@ -58,13 +58,38 @@ function OwnStatusMedia({ status, variant = 'hero' }) {
   }
 
   if (status.video) {
+    if (isHero) {
+      return (
+        <>
+          <video
+            className="status-own__media-backdrop"
+            src={videoSrc ?? undefined}
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+            aria-hidden="true"
+            tabIndex={-1}
+          />
+          <video
+            className="status-own__media"
+            src={videoSrc ?? undefined}
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+            aria-hidden="true"
+          />
+        </>
+      )
+    }
+
     return (
       <video
-        className={isHero ? 'status-own__media' : undefined}
         src={videoSrc ?? undefined}
-        autoPlay={isHero}
         muted
-        loop={isHero}
         playsInline
         preload="auto"
         aria-hidden="true"

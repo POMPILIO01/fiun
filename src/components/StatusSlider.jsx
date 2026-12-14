@@ -43,13 +43,27 @@ function StatusSlideMedia({
   const imageSrc = useStatusMediaUrl(status, 'image')
 
   if (status.video) {
+    const videoKey = isClone ? `clone-${status.id}` : status.id
+
     return (
       <>
         <video
-          ref={(element) => registerVideo(
-            isClone ? `clone-${status.id}` : status.id,
-            element,
-          )}
+          ref={(element) => registerVideo(`${videoKey}__bg`, element)}
+          className="status-slide__backdrop"
+          src={videoSrc ?? undefined}
+          loop
+          playsInline
+          muted
+          preload="auto"
+          aria-hidden="true"
+          tabIndex={-1}
+          onCanPlay={(event) => {
+            if (!active || paused) return
+            event.currentTarget.play?.().catch(() => {})
+          }}
+        />
+        <video
+          ref={(element) => registerVideo(videoKey, element)}
           className="status-slide__video"
           src={videoSrc ?? undefined}
           loop
@@ -125,9 +139,13 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
   // silenciado y se activa únicamente cuando la persona toca el altavoz.
   useEffect(() => {
     videoRefs.current.forEach((video, key) => {
-      video.muted = !soundEnabled
+      const isBackdrop = key.endsWith('__bg')
+      video.muted = isBackdrop ? true : !soundEnabled
 
-      if (paused || key !== activeTrackKey) {
+      if (
+        paused ||
+        (key !== activeTrackKey && key !== `${activeTrackKey}__bg`)
+      ) {
         video.pause()
         return
       }
