@@ -1034,6 +1034,113 @@
   overflow: visible;
 }
 
+.thread-swipe-hint {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 8px;
+  width: fit-content;
+  max-width: calc(100% - 20px);
+  margin: 8px auto 0;
+  padding: 4px 5px 4px 11px;
+  border: 1px solid color-mix(in srgb, var(--brand) 18%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  color: var(--text-soft);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  box-shadow:
+    0 2px 8px -5px rgba(8, 45, 85, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  backdrop-filter: blur(8px);
+  animation: swipe-hint-in 280ms ease both;
+}
+
+.thread-swipe-hint__lead {
+  color: var(--text-soft);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.thread-swipe-hint__tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.thread-swipe-hint__arrow {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow:
+    0 2px 5px -2px rgba(4, 30, 60, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.thread-swipe-hint__tip--reply .thread-swipe-hint__arrow {
+  background: linear-gradient(
+    145deg,
+    hsl(calc(var(--ui-h, 210) - 1.8), 88%, 55%) 0%,
+    hsl(calc(var(--ui-h, 210) + 0.5), 90%, 38%) 100%
+  );
+}
+
+.thread-swipe-hint__tip--forward .thread-swipe-hint__arrow {
+  background: linear-gradient(145deg, #22c58b 0%, #0a8f6a 100%);
+}
+
+.thread-swipe-hint__close {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  margin: -4px -3px -4px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.thread-swipe-hint__close:hover {
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+.thread-swipe-hint__close:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+@keyframes swipe-hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .thread-body {
   position: relative;
   z-index: 1;
@@ -1042,6 +1149,8 @@
   flex-direction: column;
   gap: 9px;
   min-height: 0;
+  overflow-x: hidden;
+  overflow-x: clip;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 14px 11px 16px;
@@ -1049,17 +1158,107 @@
 }
 
 .message-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  animation: message-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.message-row.is-own {
+  align-items: flex-end;
+}
+
+.message-row.is-swiping {
+  z-index: 2;
+}
+
+.message-swipe__content {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
   max-width: 88%;
-  animation: message-in 180ms ease;
+  touch-action: pan-y;
+  transition: transform 280ms cubic-bezier(0.22, 1.25, 0.36, 1);
 }
 
-.message-row.is-own {
-  align-self: flex-end;
+.message-row.is-own .message-swipe__content {
   align-items: flex-end;
+}
+
+.message-row.is-swiping .message-swipe__content {
+  transition: none;
+  will-change: transform;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.message-swipe__rail {
+  position: absolute;
+  top: calc(50% - 9px);
+  z-index: 0;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, -50%, 0) scale(0.55);
+  transition:
+    opacity 140ms ease,
+    transform 220ms cubic-bezier(0.22, 1.3, 0.36, 1),
+    box-shadow 160ms ease;
+}
+
+.message-swipe__rail--reply {
+  left: 5px;
+  background: linear-gradient(
+    145deg,
+    hsl(calc(var(--ui-h, 210) - 1.8), 88%, 55%) 0%,
+    hsl(calc(var(--ui-h, 210) + 0.5), 90%, 38%) 100%
+  );
+  box-shadow:
+    0 5px 12px -5px hsla(calc(var(--ui-h, 210) + 0.5), 90%, 30%, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.message-swipe__rail--forward {
+  right: 5px;
+  background: linear-gradient(145deg, #22c58b 0%, #0a8f6a 100%);
+  box-shadow:
+    0 5px 12px -5px rgba(4, 120, 87, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.message-row.is-swiping-reply .message-swipe__rail--reply,
+.message-row.is-swiping-forward .message-swipe__rail--forward {
+  opacity: calc(0.3 + var(--swipe-progress, 0) * 0.7);
+  transform: translate3d(0, -50%, 0)
+    scale(calc(0.76 + var(--swipe-progress, 0) * 0.24));
+}
+
+.message-row.is-swiping-reply.is-swipe-ready .message-swipe__rail--reply {
+  opacity: 1;
+  transform: translate3d(0, -50%, 0) scale(1.12);
+  box-shadow:
+    0 0 0 4px var(--brand-glow),
+    0 7px 16px -5px hsla(calc(var(--ui-h, 210) + 0.5), 90%, 30%, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.message-row.is-swiping-forward.is-swipe-ready .message-swipe__rail--forward {
+  opacity: 1;
+  transform: translate3d(0, -50%, 0) scale(1.12);
+  box-shadow:
+    0 0 0 4px rgba(16, 185, 129, 0.24),
+    0 7px 16px -5px rgba(4, 120, 87, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
 .message-bubble--nudge {
@@ -2096,8 +2295,22 @@
     padding: 20px 18px 22px;
   }
 
-  .message-row {
+  .thread-swipe-hint {
+    margin-top: 10px;
+    padding: 5px 6px 5px 13px;
+    font-size: 11.5px;
+  }
+
+  .message-swipe__content {
     max-width: min(80%, 580px);
+  }
+
+  .message-swipe__rail--reply {
+    left: 3px;
+  }
+
+  .message-swipe__rail--forward {
+    right: 3px;
   }
 
   .message-bubble {
@@ -4530,8 +4743,16 @@
   .msn-buddy,
   .msn-veto__content,
   .msn-veto__signal.is-live .msn-veto__signal-dot,
-  .vetoed-fab__badge {
+  .vetoed-fab__badge,
+  .thread-swipe-hint,
+  .message-row {
     animation: none;
+  }
+
+  .message-swipe__content,
+  .message-swipe__rail,
+  .thread-swipe-hint__close {
+    transition: none;
   }
 }
 

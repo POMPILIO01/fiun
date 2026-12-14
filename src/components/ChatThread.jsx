@@ -39,6 +39,16 @@ function vetoedBody(message) {
   return message.text
 }
 
+const SWIPE_HINT_STORAGE_KEY = 'fiun.chatSwipeHintDismissed.v1'
+
+function readSwipeHintVisible() {
+  try {
+    return window.localStorage.getItem(SWIPE_HINT_STORAGE_KEY) !== '1'
+  } catch {
+    return true
+  }
+}
+
 const QUICK_EMOJIS = [
   '😀',
   '😄',
@@ -101,6 +111,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [actionsMessage, setActionsMessage] = useState(null)
   const [forwardTarget, setForwardTarget] = useState(null)
   const [highlightedMessageId, setHighlightedMessageId] = useState(null)
+  const [showSwipeHint, setShowSwipeHint] = useState(readSwipeHintVisible)
   const bodyRef = useRef(null)
   const inputRef = useRef(null)
   const imageInputRef = useRef(null)
@@ -412,9 +423,25 @@ export default function ChatThread({ conversation, store, onBack }) {
 
   function startForward(message) {
     if (!message) return
+
+    if (message.kind === 'nudge') {
+      showToast('Los zumbidos no se pueden reenviar.')
+      return
+    }
+
     setActionsMessage(null)
     setEmojiOpen(false)
     setForwardTarget(message)
+  }
+
+  function dismissSwipeHint() {
+    setShowSwipeHint(false)
+
+    try {
+      window.localStorage.setItem(SWIPE_HINT_STORAGE_KEY, '1')
+    } catch {
+      // Si el almacenamiento no está disponible, solo se oculta en esta sesión.
+    }
   }
 
   function openMedia(message) {
@@ -594,6 +621,41 @@ export default function ChatThread({ conversation, store, onBack }) {
       </header>
 
       <div className="thread-body-shell">
+        {showSwipeHint && visibleMessages.length > 0 && (
+          <div
+            className="thread-swipe-hint"
+            role="note"
+            aria-label="Desliza un mensaje a la derecha para responder o a la izquierda para reenviar"
+          >
+            <span className="thread-swipe-hint__lead" aria-hidden="true">
+              Desliza:
+            </span>
+            <span
+              className="thread-swipe-hint__tip thread-swipe-hint__tip--reply"
+              aria-hidden="true"
+            >
+              <span className="thread-swipe-hint__arrow">→</span>
+              Responder
+            </span>
+            <span
+              className="thread-swipe-hint__tip thread-swipe-hint__tip--forward"
+              aria-hidden="true"
+            >
+              <span className="thread-swipe-hint__arrow">←</span>
+              Reenviar
+            </span>
+            <button
+              type="button"
+              className="thread-swipe-hint__close"
+              onClick={dismissSwipeHint}
+              aria-label="Ocultar sugerencia de gestos"
+              title="Ocultar sugerencia"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         <span className="thread-body__watermark" aria-hidden="true">
           <svg viewBox="0 0 240 240" fill="none">
             <path
@@ -692,6 +754,8 @@ export default function ChatThread({ conversation, store, onBack }) {
                   onOpenActions={openMessageActions}
                   onOpenMedia={openMedia}
                   onJumpToMessage={jumpToMessage}
+                  onReply={startReply}
+                  onForward={startForward}
                 />
               ))}
             </Fragment>

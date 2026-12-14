@@ -102,6 +102,12 @@ Sobre la caja de texto hay una fila de accesos rápidos: **Guiños** abre un pan
 
 **Herramientas** vive en el menú **⋮** de la cabecera (ya no ocupa un botón del dock inferior). Su pantalla es un menú de opciones: **Zumbidos** abre una subpantalla con el interruptor, la prueba de sonido y el selector **Elegir sonido de zumbido**, y el botón de volver (o el gesto de retroceso de Android) regresa a la lista de Herramientas. También incluye **Restringir estados del carrusel** (antes dentro de Personalizar).
 
+### Gestos en los mensajes
+
+Dentro de un chat, cada burbuja se puede arrastrar horizontalmente con el dedo o con el ratón. Arrastrar hacia la derecha y soltar (a partir de 64 px) cita el mensaje en el compositor para responderlo; arrastrar hacia la izquierda abre la hoja **Reenviar mensaje** con los demás contactos de Fiun. Una pista descartable en la parte superior del hilo explica ambos gestos y recuerda la preferencia en `localStorage`.
+
+La burbuja acompaña el dedo con resistencia en los extremos y muestra un icono de acción que se ilumina al superar el umbral; en Android vibra brevemente al alcanzarlo. El gesto no interfiere con el desplazamiento vertical ni con los clics en fotos, notas de voz, enlaces, citas o el menú **⋮**, y evita clics accidentales al soltar. Los zumbidos no se pueden reenviar y los mensajes pendientes o fallidos deben esperar antes de responderse, igual que desde el menú de opciones.
+
 Cuando llega un mensaje de texto se reproduce un bip corto en el dispositivo que lo recibe (Web Audio en web y WebView; AudioTrack nativo con la app cerrada o minimizada). Al enviar no se reproduce ningún sonido, salvo el propio zumbido.
 
 ## Estados reales
