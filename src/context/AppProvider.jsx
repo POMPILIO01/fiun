@@ -99,7 +99,6 @@ import {
   isNativeApp,
   notifyNativeNudge,
   setNotificationSound as setNativeNotificationSound,
-  setNudgeSound as setNativeNudgeSound,
   setNudgesEnabled as setNativeNudgesEnabled,
 } from '../services/nativeAlerts'
 import {
@@ -157,10 +156,7 @@ import {
 import { prepareStatusImage } from '../utils/images'
 import { prefetchStatusVideoPosters } from '../utils/videoPoster'
 import { isBrowserOnline, isNetworkError } from '../utils/network'
-import {
-  getNudgeSoundPresetId,
-  preloadNudgeSound,
-} from '../utils/nudgeSound'
+import { preloadNudgeSound } from '../utils/nudgeSound'
 import {
   getNotificationSoundPresetId,
   preloadNotificationSound,
@@ -1513,21 +1509,19 @@ export function AppProvider({ children, authUser = null }) {
     setNativeNudgesEnabled(nudgesEnabled)
   }, [nudgesEnabled])
 
-  // El plugin nativo y el audio web comparten el sonido elegido. Precargamos
-  // solo el preset activo de cada sistema (nunca todos) en tiempo libre para
-  // no frenar el arranque. El zumbido y la notificación se guardan por separado.
+  // Precargamos en tiempo libre el zumbido por defecto y el tono de
+  // notificación activo para no frenar el arranque. La notificación mantiene
+  // su propia selección, independiente del zumbido.
   useEffect(() => {
-    const selectedNudge = getNudgeSoundPresetId()
     const selectedNotification = getNotificationSoundPresetId()
 
     if (isNativeApp) {
-      setNativeNudgeSound(selectedNudge)
       setNativeNotificationSound(selectedNotification)
     }
 
     return scheduleIdle(
       () => {
-        preloadNudgeSound(selectedNudge)
+        preloadNudgeSound()
         preloadNotificationSound(selectedNotification)
       },
       { delay: 180, timeout: 1200 },

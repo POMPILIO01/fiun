@@ -112,13 +112,6 @@ export function setNudgesEnabled(enabled) {
   return callNative(NativeFiunAlerts, 'setNudgesEnabled', { enabled })
 }
 
-/** Guarda el sonido elegido para el zumbido nativo y el servicio en segundo plano. */
-export function setNudgeSound(sound) {
-  return callNative(NativeFiunAlerts, 'setNudgeSound', {
-    sound: sound || 'classic',
-  })
-}
-
 /** Guarda el tono de notificación elegido (independiente del zumbido). */
 export function setNotificationSound(sound) {
   return callNative(NativeFiunAlerts, 'setNotificationSound', {

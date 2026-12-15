@@ -4,7 +4,6 @@ import {
   BellRing,
   CheckCircle2,
   ChevronRight,
-  Music2,
   Play,
   ShieldOff,
   Volume2,
@@ -16,20 +15,12 @@ import { useApp } from '../context/AppContext'
 import {
   isNativeApp,
   setNotificationSound as setNativeNotificationSound,
-  setNudgeSound as setNativeNudgeSound,
 } from '../services/nativeAlerts'
 import {
   getNudgeNotificationPermission,
-  playNudgeSound,
   requestNudgeNotificationPermission,
   triggerNudgeEffect,
 } from '../utils/nudge'
-import {
-  NUDGE_SOUND_PRESETS,
-  getNudgeSoundPreset,
-  getNudgeSoundPresetId,
-  setNudgeSoundPresetId,
-} from '../utils/nudgeSound'
 import {
   NOTIFICATION_SOUND_PRESETS,
   getNotificationSoundPreset,
@@ -53,15 +44,12 @@ export default function ToolsPage() {
   const [webPermission, setWebPermission] = useState(
     getNudgeNotificationPermission,
   )
-  const [nudgeSoundId, setNudgeSoundId] = useState(getNudgeSoundPresetId)
-  const [soundPickerOpen, setSoundPickerOpen] = useState(false)
   const [notificationSoundId, setNotificationSoundId] = useState(
     getNotificationSoundPresetId,
   )
   const [notificationPickerOpen, setNotificationPickerOpen] = useState(false)
 
   const showingNudges = panel === 'nudgeOptions'
-  const activeSound = getNudgeSoundPreset(nudgeSoundId)
   const activeNotificationSound = getNotificationSoundPreset(
     notificationSoundId,
   )
@@ -69,15 +57,6 @@ export default function ToolsPage() {
   async function handleWebPermission() {
     const result = await requestNudgeNotificationPermission()
     setWebPermission(result)
-  }
-
-  function handlePickSound(presetId) {
-    const applied = setNudgeSoundPresetId(presetId)
-
-    setNudgeSoundId(applied)
-    playNudgeSound(applied)
-
-    if (isNativeApp) setNativeNudgeSound(applied)
   }
 
   function handlePickNotificationSound(presetId) {
@@ -90,7 +69,7 @@ export default function ToolsPage() {
   }
 
   function handleTestNudge() {
-    // Igual que un zumbido recibido: sonido del preset activo, vibración corta,
+    // Igual que un zumbido recibido: sonido por defecto, vibración corta,
     // sacudida brusca y parpadeo rojo simultáneos (~280 ms, con cooldown).
     triggerNudgeEffect({ native: isNativeApp })
   }
@@ -121,7 +100,7 @@ export default function ToolsPage() {
             <h2>{showingNudges ? 'Zumbidos' : 'Herramientas'}</h2>
             <p>
               {showingNudges
-                ? 'Sonido, vibración y prueba'
+                ? 'Aviso, vibración y prueba'
                 : 'Opciones de Fiun'}
             </p>
           </div>
@@ -213,28 +192,6 @@ export default function ToolsPage() {
                 </div>
               )}
             </section>
-
-            <section
-              className="tool-card tool-card--sound"
-              aria-labelledby="tool-sound-title"
-            >
-              <button
-                type="button"
-                className="tool-link"
-                onClick={() => setSoundPickerOpen(true)}
-              >
-                <span className="tool-card__icon" aria-hidden="true">
-                  <Music2 size={20} />
-                </span>
-                <span className="tool-card__copy">
-                  <h3 id="tool-sound-title">Elegir sonido de zumbido</h3>
-                  <p>
-                    {activeSound.name} · {activeSound.description}
-                  </p>
-                </span>
-                <ChevronRight size={19} aria-hidden="true" />
-              </button>
-            </section>
           </div>
         ) : (
           <div className="tools-page__content">
@@ -254,8 +211,8 @@ export default function ToolsPage() {
                   <h3 id="tool-nudges-entry-title">Zumbidos</h3>
                   <p>
                     {nudgesEnabled
-                      ? 'Activados. Toca para ajustar el sonido y la vibración.'
-                      : 'Desactivados. Toca para activarlos y ajustar sus opciones.'}
+                      ? 'Activados. Toca para ver las opciones del zumbido.'
+                      : 'Desactivados. Toca para activarlos y probarlos.'}
                   </p>
                 </span>
                 <ChevronRight size={19} aria-hidden="true" />
@@ -317,87 +274,6 @@ export default function ToolsPage() {
 
       {panel === 'statusRestrictions' && (
         <StatusCarouselRestrictions onClose={closePanel} />
-      )}
-
-      {soundPickerOpen && (
-        <Sheet
-          title="Elegir sonido de zumbido"
-          subtitle="Inspirados en Windows Live Messenger"
-          onClose={() => setSoundPickerOpen(false)}
-          className="sheet--nudge-sound"
-        >
-          <div className="nudge-sound-picker">
-            <div className="nudge-sound-picker__messenger">
-              <span className="nudge-sound-picker__logo" aria-hidden="true">
-                <BellRing size={17} />
-              </span>
-              <span className="nudge-sound-picker__brand">
-                <strong>Windows Live Messenger</strong>
-                <span>Sonidos de zumbido · elige tu favorito</span>
-              </span>
-              <span className="nudge-sound-picker__status">En línea</span>
-            </div>
-
-            <ul
-              className="nudge-sound-list"
-              role="radiogroup"
-              aria-label="Sonidos de zumbido"
-            >
-              {NUDGE_SOUND_PRESETS.map((preset, index) => {
-                const selected = preset.id === nudgeSoundId
-
-                return (
-                  <li key={preset.id}>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`nudge-sound-option ${
-                        selected ? 'is-selected' : ''
-                      }`}
-                      onClick={() => handlePickSound(preset.id)}
-                    >
-                      <span
-                        className="nudge-sound-option__index"
-                        aria-hidden="true"
-                      >
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
-
-                      <span className="nudge-sound-option__copy">
-                        <strong>{preset.name}</strong>
-                        <span>{preset.description}</span>
-                      </span>
-
-                      <span
-                        className="nudge-sound-option__action"
-                        aria-hidden="true"
-                      >
-                        {selected ? (
-                          <>
-                            <CheckCircle2 size={15} />
-                            Elegido
-                          </>
-                        ) : (
-                          <>
-                            <Play size={13} fill="currentColor" />
-                            Escuchar
-                          </>
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-
-            <p className="nudge-sound-picker__hint">
-              <Volume2 size={14} aria-hidden="true" />
-              Toca un sonido para escucharlo y guardarlo. Se usará en los
-              zumbidos que recibas.
-            </p>
-          </div>
-        </Sheet>
       )}
 
       {notificationPickerOpen && (

@@ -2526,7 +2526,7 @@
   color:#ff9c91
 }
 
-/* ---------- Selector de sonido de zumbido (siempre estilo MSN claro) ---------- */
+/* ---------- Selector de sonido de notificación (siempre estilo MSN claro) ---------- */
 
 [data-mode=dark] .sheet--nudge-sound {
   border-color:#8ec6f5;

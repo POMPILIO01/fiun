@@ -11,9 +11,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.AudioAttributes;
-import android.media.AudioFormat;
 import android.media.AudioManager;
-import android.media.AudioTrack;
 import android.media.MediaPlayer;
 import android.media.ToneGenerator;
 import android.os.Build;
@@ -32,7 +30,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Efectos nativos del zumbido: volumen máximo, sonido sintetizado, vibración
+ * Efectos nativos del zumbido: volumen máximo, sonido por defecto, vibración
  * de ~0,65 s, encendido breve de la pantalla (4 s) y notificación superior.
  * Nunca abre Fiun ni se coloca encima del bloqueo: eso queda para cuando el
  * usuario toca el aviso.
@@ -44,8 +42,7 @@ final class FiunNudgePlayer {
     private static final String NUDGE_CHANNEL = "fiun_nudge_v6";
     private static final String PREFS = "fiun_native";
     private static final String KEY_SEEN = "seenNudgeIds";
-    // Primer preset y sonido por defecto: MP3 ligero incluido en res/raw.
-    private static final String DEFAULT_SOUND = "classic";
+    // Sonido por defecto: MP3 ligero incluido en res/raw.
     private static final int DEFAULT_SOUND_RAW = R.raw.fiun_nudge_default;
     // Vibración corta y seca (~0,36 s): dos golpes fuertes muy seguidos.
     private static final long[] NUDGE_VIBRATION_PATTERN = { 0, 180, 60, 120 };
@@ -58,11 +55,7 @@ final class FiunNudgePlayer {
 
     private static Context appContext;
     private static ToneGenerator toneGenerator;
-    private static AudioTrack alarmTrack;
     private static MediaPlayer alarmPlayer;
-    // Un único clip activo en RAM; al cambiar de sonido se sustituye.
-    private static String cachedSoundId = null;
-    private static NudgeClip cachedClip = null;
     private static MediaPlayer cachedAssetPlayer = null;
     private static PowerManager.WakeLock wakeLock;
     private static int previousAlarmVolume = -1;
@@ -150,6 +143,7 @@ final class FiunNudgePlayer {
 
     static synchronized void stop(Context context) {
         stopAlarmTrack();
+        releaseCachedSoundLocked();
         cancelVibration(context);
         handler.removeCallbacks(releaseWakeLock);
         handler.removeCallbacks(restoreVolumes);
@@ -295,25 +289,6 @@ final class FiunNudgePlayer {
     }
 
     private static void stopAlarmTrack() {
-        AudioTrack track = alarmTrack;
-        alarmTrack = null;
-
-        if (track != null) {
-            try {
-                if (track.getPlayState() != AudioTrack.PLAYSTATE_STOPPED) {
-                    track.stop();
-                }
-            } catch (Exception ignored) {
-                // La pista ya terminó.
-            }
-
-            try {
-                track.release();
-            } catch (Exception ignored) {
-                // Liberación best-effort.
-            }
-        }
-
         MediaPlayer player = alarmPlayer;
         alarmPlayer = null;
 
@@ -327,7 +302,7 @@ final class FiunNudgePlayer {
             try {
                 player.seekTo(0);
             } catch (Exception ignored) {
-                // El reproductor se liberará al cambiar de sonido.
+                // El reproductor se reutilizará en el siguiente zumbido.
             }
         }
     }
@@ -348,20 +323,6 @@ final class FiunNudgePlayer {
         } catch (Exception ignoredAgain) {
             // El dispositivo puede no tener generador de tonos.
         }
-    }
-
-    private static String normalizeSound(String sound) {
-        return sound == null || sound.isEmpty() ? DEFAULT_SOUND : sound;
-    }
-
-    private static String getStoredSound(Context context) {
-        return normalizeSound(
-            prefs(context).getString("nudgeSound", DEFAULT_SOUND)
-        );
-    }
-
-    private static boolean isAssetSound(String sound) {
-        return DEFAULT_SOUND.equals(sound);
     }
 
     /** Crea un único reproductor precargado para el MP3 ligero por defecto. */
@@ -393,10 +354,7 @@ final class FiunNudgePlayer {
         player.setOnErrorListener((mp, what, extra) -> {
             synchronized (FiunNudgePlayer.class) {
                 if (alarmPlayer == mp) alarmPlayer = null;
-                if (cachedAssetPlayer == mp) {
-                    cachedAssetPlayer = null;
-                    cachedSoundId = null;
-                }
+                if (cachedAssetPlayer == mp) cachedAssetPlayer = null;
             }
 
             try {
@@ -412,24 +370,17 @@ final class FiunNudgePlayer {
     }
 
     private static synchronized MediaPlayer getCachedAssetPlayer(
-        Context context,
-        String sound
+        Context context
     ) throws Exception {
-        if (sound.equals(cachedSoundId) && cachedAssetPlayer != null) {
-            return cachedAssetPlayer;
-        }
+        if (cachedAssetPlayer != null) return cachedAssetPlayer;
 
         releaseCachedSoundLocked();
         MediaPlayer player = buildAssetPlayer(context);
-        cachedSoundId = sound;
         cachedAssetPlayer = player;
         return player;
     }
 
-    /**
-     * Libera el sonido activo anterior (clip sintetizado o reproductor del
-     * MP3) para que nunca haya dos presets cargados a la vez en memoria.
-     */
+    /** Libera el reproductor precargado para no dejar audio extra en memoria. */
     private static void releaseCachedSoundLocked() {
         stopAlarmTrack();
 
@@ -441,103 +392,32 @@ final class FiunNudgePlayer {
             }
             cachedAssetPlayer = null;
         }
-
-        cachedClip = null;
-        cachedSoundId = null;
     }
 
     private static void playAlarmSound(Context context) {
         forceMaxVolumes(context);
         stopAlarmTrack();
 
-        String sound = getStoredSound(context);
-
-        if (isAssetSound(sound)) {
-            try {
-                MediaPlayer player = getCachedAssetPlayer(context, sound);
-                player.seekTo(0);
-                player.start();
-                alarmPlayer = player;
-                return;
-            } catch (Exception ignored) {
-                playFallbackTone();
-                return;
-            }
-        }
-
         try {
-            // Mismo diseño que src/utils/nudgeSound.js. El sonido elegido se
-            // guarda en SharedPreferences, así también vale con la app cerrada.
-            NudgeClip clip = synthesizeNudge(context, sound);
-            final int sampleRate = 44100;
-
-            AudioTrack track = new AudioTrack.Builder()
-                .setAudioAttributes(
-                    new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    new AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(clip.samples.length * 2)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build();
-
-            track.write(clip.samples, 0, clip.samples.length);
-            track.setVolume(1f);
-            track.play();
-
-            alarmTrack = track;
-
-            handler.postDelayed(() -> {
-                if (alarmTrack == track) stopAlarmTrack();
-            }, (long) Math.ceil((clip.seconds + 0.25) * 1000));
+            MediaPlayer player = getCachedAssetPlayer(context);
+            player.seekTo(0);
+            player.start();
+            alarmPlayer = player;
         } catch (Exception ignored) {
             playFallbackTone();
         }
     }
 
-    /** Muestras del zumbido y su duración total. */
-    private static final class NudgeClip {
-
-        final short[] samples;
-        final double seconds;
-
-        NudgeClip(short[] samples, double seconds) {
-            this.samples = samples;
-            this.seconds = seconds;
-        }
-    }
-
-    /**
-     * Precarga en segundo plano únicamente el sonido elegido, para que el
-     * primer zumbido no tenga que sintetizar en el hilo principal.
-     */
-    static void preload(Context context, String sound) {
+    /** Precarga en segundo plano el MP3 por defecto. */
+    static void preload(Context context) {
         if (context == null) return;
 
         final Context app = context.getApplicationContext();
-        final String requested = normalizeSound(sound);
 
         try {
             PRELOAD_EXECUTOR.execute(() -> {
                 try {
-                    String current = getStoredSound(app);
-                    // Si el usuario cambió de sonido mientras había otro en
-                    // cola, se descarta el antiguo y solo se deja el nuevo.
-                    if (!requested.equals(current)) return;
-
-                    if (isAssetSound(requested)) {
-                        getCachedAssetPlayer(app, requested);
-                    } else {
-                        synthesizeNudge(app, requested);
-                    }
+                    getCachedAssetPlayer(app);
                 } catch (Exception ignored) {
                     // Si falla la precarga, el zumbido suena al vuelo.
                 }
@@ -545,248 +425,6 @@ final class FiunNudgePlayer {
         } catch (Exception ignored) {
             // Sin cola disponible, el zumbido sigue funcionando al vuelo.
         }
-    }
-
-    /**
-     * Sintetiza el sonido elegido por el usuario. Cada preset cambia la
-     * afinación, la velocidad de la ráfaga de pulsos y la saturación, pero
-     * todos mantienen el carácter fuerte del zumbido clásico.
-     */
-    private static synchronized NudgeClip synthesizeNudge(
-        Context context,
-        String requestedSound
-    ) {
-        String sound = normalizeSound(requestedSound);
-
-        if (sound.equals(cachedSoundId) && cachedClip != null) {
-            return cachedClip;
-        }
-
-        releaseCachedSoundLocked();
-        NudgeClip clip = buildNudgeClip(sound);
-        cachedSoundId = sound;
-        cachedClip = clip;
-        return clip;
-    }
-
-    private static NudgeClip buildNudgeClip(String sound) {
-        double seconds = 0.65;
-        double drive = 2.4;
-        double pulseRate = 32;
-        double pulseMin = 0.22;
-        double gritRate = 64;
-        double gritMin = 0.55;
-        double sweepRate = 0;
-        double sweepDepth = 0;
-        // Cada voz: { forma (0 sierra, 1 cuadrada, 2 seno), desde, hasta, ganancia }.
-        double[][] voices;
-
-        switch (sound) {
-            case "thunder":
-                seconds = 0.85;
-                drive = 2.9;
-                pulseRate = 22;
-                pulseMin = 0.18;
-                gritRate = 44;
-                voices = new double[][] {
-                    { 0, 60, 48, 0.82 },
-                    { 1, 90, 76, 0.52 },
-                    { 0, 126, 102, 0.3 },
-                    { 2, 40, 33, 0.55 },
-                };
-                break;
-            case "metal":
-                seconds = 0.55;
-                drive = 3.4;
-                pulseRate = 52;
-                pulseMin = 0.18;
-                gritRate = 104;
-                gritMin = 0.45;
-                voices = new double[][] {
-                    { 0, 152, 118, 0.5 },
-                    { 1, 228, 176, 0.58 },
-                    { 0, 336, 252, 0.36 },
-                    { 2, 76, 64, 0.3 },
-                };
-                break;
-            case "alarm":
-                seconds = 0.9;
-                drive = 2.1;
-                pulseRate = 16;
-                pulseMin = 0.25;
-                gritRate = 32;
-                voices = new double[][] {
-                    { 1, 660, 620, 0.36 },
-                    { 1, 880, 820, 0.3 },
-                    { 0, 1320, 1180, 0.14 },
-                    { 2, 110, 96, 0.42 },
-                };
-                break;
-            case "siren":
-                seconds = 0.95;
-                drive = 2.7;
-                pulseRate = 28;
-                pulseMin = 0.2;
-                gritRate = 56;
-                sweepRate = 3.2;
-                sweepDepth = 0.42;
-                voices = new double[][] {
-                    { 0, 250, 460, 0.45 },
-                    { 1, 380, 620, 0.3 },
-                    { 2, 92, 120, 0.46 },
-                };
-                break;
-            case "nudge2000":
-                seconds = 0.7;
-                drive = 3.0;
-                pulseRate = 44;
-                pulseMin = 0.18;
-                gritRate = 88;
-                gritMin = 0.5;
-                voices = new double[][] {
-                    { 0, 130, 105, 0.6 },
-                    { 1, 196, 160, 0.5 },
-                    { 0, 262, 214, 0.34 },
-                    { 2, 66, 58, 0.3 },
-                };
-                break;
-            case "bell":
-                seconds = 1.0;
-                drive = 2.0;
-                pulseRate = 8;
-                pulseMin = 0.55;
-                gritRate = 16;
-                gritMin = 0.72;
-                voices = new double[][] {
-                    { 2, 880, 830, 0.4 },
-                    { 2, 1320, 1240, 0.26 },
-                    { 1, 1760, 1660, 0.12 },
-                    { 2, 440, 415, 0.32 },
-                };
-                break;
-            case "klaxon":
-                seconds = 0.85;
-                drive = 2.4;
-                pulseRate = 12;
-                pulseMin = 0.2;
-                gritRate = 24;
-                gritMin = 0.62;
-                sweepRate = 2.0;
-                sweepDepth = 0.12;
-                voices = new double[][] {
-                    { 1, 440, 392, 0.34 },
-                    { 1, 554, 494, 0.3 },
-                    { 0, 220, 196, 0.3 },
-                    { 2, 110, 98, 0.2 },
-                };
-                break;
-            case "desk":
-                seconds = 0.5;
-                drive = 3.2;
-                pulseRate = 18;
-                pulseMin = 0.3;
-                gritRate = 36;
-                gritMin = 0.5;
-                voices = new double[][] {
-                    { 0, 48, 38, 0.9 },
-                    { 1, 72, 58, 0.55 },
-                    { 0, 96, 76, 0.3 },
-                    { 2, 32, 27, 0.6 },
-                };
-                break;
-            case "turbine":
-                seconds = 1.0;
-                drive = 2.8;
-                pulseRate = 26;
-                pulseMin = 0.18;
-                gritRate = 52;
-                sweepRate = 2.2;
-                sweepDepth = 0.28;
-                voices = new double[][] {
-                    { 0, 160, 520, 0.45 },
-                    { 1, 240, 780, 0.28 },
-                    { 2, 60, 150, 0.4 },
-                };
-                break;
-            default:
-                voices = new double[][] {
-                    { 0, 92, 80, 0.68 },
-                    { 1, 138, 121, 0.46 },
-                    { 0, 184, 160, 0.34 },
-                    { 2, 58, 52, 0.38 },
-                };
-                break;
-        }
-
-        final int sampleRate = 44100;
-        final int sampleCount = (int) (sampleRate * seconds);
-        final short[] buffer = new short[sampleCount];
-        final double[] phases = new double[voices.length];
-        final double twoPi = 2 * Math.PI;
-        final double driveDivisor = Math.tanh(drive);
-
-        for (int index = 0; index < sampleCount; index += 1) {
-            double time = index / (double) sampleRate;
-            double progress = time / seconds;
-            double sweep = sweepRate > 0
-                ? 1 + sweepDepth * Math.sin(twoPi * sweepRate * time)
-                : 1;
-            double tone = 0;
-
-            for (int voice = 0; voice < voices.length; voice += 1) {
-                double from = voices[voice][1];
-                double to = voices[voice][2];
-                double frequency = from;
-
-                if (progress > 0.78) {
-                    frequency +=
-                        (to - from) * ((progress - 0.78) / 0.22);
-                }
-
-                phases[voice] +=
-                    (twoPi * frequency * sweep) / sampleRate;
-
-                double wave;
-                int shape = (int) voices[voice][0];
-
-                if (shape == 1) {
-                    wave = Math.sin(phases[voice]) >= 0 ? 1.0 : -1.0;
-                } else if (shape == 2) {
-                    wave = Math.sin(phases[voice]);
-                } else {
-                    wave =
-                        2 *
-                        ((phases[voice] / twoPi) % 1.0) -
-                        1;
-                }
-
-                tone += wave * voices[voice][3];
-            }
-
-            double pulse = Math.sin(twoPi * pulseRate * time) >= 0
-                ? 1.0
-                : pulseMin;
-            double grit = Math.sin(twoPi * gritRate * time) >= 0
-                ? 1.0
-                : gritMin;
-            double modulation = pulse * (0.82 + 0.18 * grit);
-
-            double attack = Math.min(1.0, time / 0.012);
-            double release = Math.min(1.0, (seconds - time) / 0.12);
-            double envelope = Math.max(0.0, Math.min(attack, release));
-
-            // Saturación tipo válvula: fuerte, compacta y sin cortes.
-            double sample =
-                (Math.tanh(tone * modulation * envelope * drive) /
-                    driveDivisor) *
-                0.98;
-
-            buffer[index] = (short) (
-                Math.max(-1, Math.min(1, sample)) * Short.MAX_VALUE
-            );
-        }
-
-        return new NudgeClip(buffer, seconds);
     }
 
     private static Vibrator getVibrator(Context context) {

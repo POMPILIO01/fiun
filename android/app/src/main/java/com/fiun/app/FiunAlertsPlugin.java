@@ -38,6 +38,7 @@ public class FiunAlertsPlugin extends Plugin {
     @PluginMethod
     public void appReady(PluginCall call) {
         MainActivity.webReady = true;
+        FiunNudgePlayer.preload(getContext());
         call.resolve();
     }
 
@@ -71,22 +72,6 @@ public class FiunAlertsPlugin extends Plugin {
         JSObject result = statusObject();
         result.put("nudges", enabled);
         call.resolve(result);
-    }
-
-    /** Guarda el sonido de zumbido elegido (lo usa también FCM). */
-    @PluginMethod
-    public void setNudgeSound(PluginCall call) {
-        String sound = call.getString("sound", "classic");
-        String normalized = sound == null || sound.isEmpty() ? "classic" : sound;
-
-        prefs()
-            .edit()
-            .putString("nudgeSound", normalized)
-            .apply();
-        // Libera el clip anterior y precarga en segundo plano solo el nuevo.
-        FiunNudgePlayer.preload(getContext(), normalized);
-
-        call.resolve();
     }
 
     /** Guarda el tono de notificación (independiente del sonido de zumbido). */

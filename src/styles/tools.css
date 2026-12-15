@@ -340,7 +340,7 @@
   }
 }
 
-/* ---------- Selector de sonido de zumbido (MSN) ---------- */
+/* ---------- Selector de sonido de notificación (MSN) ---------- */
 
 .tool-card--sound .tool-card__icon {
   background: linear-gradient(180deg, #e3f3ff 0%, #c9e6ff 100%);

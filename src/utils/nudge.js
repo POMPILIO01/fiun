@@ -5,10 +5,10 @@ import { playNotificationSound } from './notificationSound'
 let wakeLockSentinel = null
 let wakeLockTimer = 0
 
-/** Zumbido del sonido activo precargado (con respaldo sintetizado). */
-export function playNudgeSound(presetId) {
+/** Zumbido por defecto precargado (con respaldo sintetizado). */
+export function playNudgeSound() {
   try {
-    return playPreloadedNudgeSound(presetId)
+    return playPreloadedNudgeSound()
   } catch {
     return false
   }
