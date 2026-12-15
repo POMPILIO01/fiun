@@ -32,6 +32,47 @@ function createCanvas(width, height) {
  * Genera la imagen original completa (sin recortar) para el visor a pantalla
  * completa. Solo limita el lado mayor para que el archivo siga siendo ligero.
  */
+/**
+ * Límites por defecto para subir la foto de perfil o el banner originales.
+ * `social.js` intenta leer el límite real del bucket y, si el servidor rechaza
+ * el archivo por tamaño, vuelve a preparar la imagen con un objetivo menor.
+ */
+export const PROFILE_UPLOAD_MAX_BYTES = 15 * 1024 * 1024
+export const PROFILE_IMAGE_MIME_TYPES = Object.freeze([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+])
+
+const PROFILE_UPLOAD_MIN_BYTES = 48 * 1024
+const PROFILE_UPLOAD_MAX_SIDE = 6000
+const PROFILE_UPLOAD_MAX_ROUNDS = 16
+const PROFILE_UPLOAD_QUALITY_MAX = 0.94
+const PROFILE_UPLOAD_QUALITY_MIN = 0.4
+
+function mimeExtension(type) {
+  if (type === 'image/png') return 'png'
+  if (type === 'image/webp') return 'webp'
+  if (type === 'image/gif') return 'gif'
+  return 'jpg'
+}
+
+function normalizeMimeList(list) {
+  const values = Array.isArray(list)
+    ? list.map((value) => String(value || '').toLowerCase()).filter(Boolean)
+    : []
+
+  return values.length ? values : [...PROFILE_IMAGE_MIME_TYPES]
+}
+
+function chooseUploadMimeType(allowed) {
+  if (allowed.includes('image/jpeg')) return 'image/jpeg'
+  if (allowed.includes('image/webp')) return 'image/webp'
+  if (allowed.includes('image/png')) return 'image/png'
+  return allowed[0] || 'image/jpeg'
+}
+
 export function createOriginalDataUrl(image) {
   const naturalWidth = image.naturalWidth || image.width
   const naturalHeight = image.naturalHeight || image.height
@@ -353,6 +394,178 @@ export async function prepareStatusImage(
       type: 'image/jpeg',
       lastModified: Date.now(),
     })
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+}
+
+/**
+ * Prepara una foto de perfil o banner para subirla sin superar el límite del
+ * bucket. Si el archivo original ya cabe y su formato está permitido se sube
+ * intacto; si no, se recomprime manteniendo primero la resolución completa y
+ * bajando solo lo imprescindible (calidad y, después, tamaño) para conservar
+ * la mejor calidad posible dentro del límite permitido.
+ */
+export async function prepareProfileUpload(
+  file,
+  {
+    maxBytes = PROFILE_UPLOAD_MAX_BYTES,
+    allowedMimeTypes = PROFILE_IMAGE_MIME_TYPES,
+    forceReencode = false,
+  } = {},
+) {
+  if (!file?.size) throw new Error('La imagen está vacía.')
+
+  const originalType = String(file.type || '').toLowerCase()
+  const allowed = normalizeMimeList(allowedMimeTypes)
+  const limit = Math.max(
+    PROFILE_UPLOAD_MIN_BYTES,
+    Math.floor(Number(maxBytes) || PROFILE_UPLOAD_MAX_BYTES),
+  )
+  // Margen de seguridad para no quedar justo en el borde del límite.
+  const target = Math.max(
+    PROFILE_UPLOAD_MIN_BYTES,
+    Math.floor(limit * 0.97),
+  )
+  const typeAllowed = allowed.includes(originalType)
+
+  if (!forceReencode && typeAllowed && file.size <= target) {
+    return {
+      blob: file,
+      contentType: originalType,
+      extension: mimeExtension(originalType),
+      adapted: false,
+      size: file.size,
+      width: 0,
+      height: 0,
+      quality: null,
+    }
+  }
+
+  const encodeType = chooseUploadMimeType(allowed)
+  const objectUrl = URL.createObjectURL(file)
+
+  try {
+    let image
+    try {
+      image = await loadImage(objectUrl)
+    } catch {
+      throw new Error(
+        'No se pudo leer la imagen. Prueba con una foto JPG, PNG o WebP.',
+      )
+    }
+
+    const naturalWidth = image.naturalWidth || image.width
+    const naturalHeight = image.naturalHeight || image.height
+    if (!naturalWidth || !naturalHeight) {
+      throw new Error('La imagen seleccionada no es válida.')
+    }
+
+    const maxSide = Math.max(naturalWidth, naturalHeight)
+    const initialScale = Math.min(1, PROFILE_UPLOAD_MAX_SIDE / maxSide)
+    let width = Math.max(1, Math.round(naturalWidth * initialScale))
+    let height = Math.max(1, Math.round(naturalHeight * initialScale))
+    let result = null
+
+    for (let round = 0; round < PROFILE_UPLOAD_MAX_ROUNDS; round += 1) {
+      const { canvas, context } = createCanvas(width, height)
+
+      if (encodeType === 'image/jpeg') {
+        context.fillStyle = '#ffffff'
+        context.fillRect(0, 0, width, height)
+      }
+      context.drawImage(image, 0, 0, width, height)
+
+      let candidate = null
+      let smallest = null
+
+      if (encodeType === 'image/png') {
+        smallest = await canvasToBlob(canvas, encodeType)
+        if (smallest.size <= target) {
+          candidate = { blob: smallest, quality: null }
+        }
+      } else {
+        const high = await canvasToBlob(
+          canvas,
+          encodeType,
+          PROFILE_UPLOAD_QUALITY_MAX,
+        )
+
+        if (high.size <= target) {
+          candidate = { blob: high, quality: PROFILE_UPLOAD_QUALITY_MAX }
+        } else {
+          smallest = high
+          const low = await canvasToBlob(
+            canvas,
+            encodeType,
+            PROFILE_UPLOAD_QUALITY_MIN,
+          )
+          if (low.size < smallest.size) smallest = low
+
+          if (low.size <= target) {
+            let lo = PROFILE_UPLOAD_QUALITY_MIN
+            let hi = PROFILE_UPLOAD_QUALITY_MAX
+            let best = { blob: low, quality: lo }
+
+            for (let step = 0; step < 4; step += 1) {
+              const mid = (lo + hi) / 2
+              const blob = await canvasToBlob(canvas, encodeType, mid)
+              if (blob.size <= target) {
+                best = { blob, quality: mid }
+                lo = mid
+              } else {
+                hi = mid
+              }
+            }
+
+            candidate = best
+          }
+        }
+      }
+
+      if (candidate) {
+        result = { ...candidate, width, height }
+        break
+      }
+
+      // Ni con la calidad mínima cabe: reducimos dimensiones manteniendo la
+      // proporción y volvemos a probar. Así el archivo final conserva el mayor
+      // detalle posible dentro del límite del servidor.
+      const overflow = smallest?.size || 1
+      const factor = Math.max(
+        0.45,
+        Math.min(0.88, Math.sqrt(target / overflow) * 0.97),
+      )
+      const nextWidth = Math.max(1, Math.floor(width * factor))
+      const nextHeight = Math.max(1, Math.floor(height * factor))
+
+      if (
+        nextWidth === width &&
+        nextHeight === height
+      ) {
+        break
+      }
+
+      width = Math.max(1, nextWidth)
+      height = Math.max(1, nextHeight)
+
+      if (Math.max(width, height) <= 96) break
+    }
+
+    if (!result) {
+      throw new Error('No se pudo adaptar la imagen al tamaño permitido.')
+    }
+
+    return {
+      blob: result.blob,
+      contentType: result.blob.type || encodeType,
+      extension: mimeExtension(encodeType),
+      adapted: true,
+      size: result.blob.size,
+      width: result.width,
+      height: result.height,
+      quality: result.quality,
+    }
   } finally {
     URL.revokeObjectURL(objectUrl)
   }

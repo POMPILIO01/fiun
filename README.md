@@ -140,11 +140,13 @@ El visor de estados incluye un botón **Compartir**. Abre una hoja con accesos d
 
 ## Perfil
 
-La tabla `profiles` guarda `avatar_url` y `banner_url`. En **Configuración → Cuenta** se puede subir o cambiar el banner y la foto; al elegir una imagen se abre un cuadro para elegir el encuadre (posición y zoom) sin recortar ni recomprimir el archivo original. El encuadre queda guardado (en la URL remota como `#fiun-frame=x,y,zoom` y en el perfil local como `photoFraming`/`bannerFraming`) y se aplica con CSS `object-fit: cover` + `object-position`, de modo que volver a cargar o sincronizar el perfil nunca lo pierde. Los botones **Ajustar banner** y **Ajustar foto** permiten cambiar solo el encuadre cuando la imagen ya está subida.
+La tabla `profiles` guarda `avatar_url` y `banner_url`. En **Configuración → Cuenta** se puede subir o cambiar el banner y la foto; al elegir una imagen se abre un cuadro para elegir el encuadre (posición y zoom) sin recortar la imagen. El encuadre queda guardado (en la URL remota como `#fiun-frame=x,y,zoom` y en el perfil local como `photoFraming`/`bannerFraming`) y se aplica con CSS `object-fit: cover` + `object-position`, de modo que volver a cargar o sincronizar el perfil nunca lo pierde. Los botones **Ajustar banner** y **Ajustar foto** permiten cambiar solo el encuadre cuando la imagen ya está subida.
+
+La subida se adapta automáticamente al límite del bucket `avatars`: si la imagen original cabe y su formato está permitido se sube intacta; si no, se recomprime conservando primero la resolución completa y bajando solo la calidad necesaria, y si aun así el servidor la rechaza por tamaño o formato se reintenta con un objetivo menor hasta que quepa. Así nunca aparece el error «The object exceeded the maximum allowed size» y la imagen completa queda en la mejor calidad que el servidor permite.
 
 Los estados de foto funcionan igual: al elegir una foto se abre el ajuste de encuadre, que se guarda junto al archivo original y se aplica en el compositor, las tarjetas y el carrusel. Los archivos originales se conservan intactos y se cachean localmente.
 
-Tocar la foto de perfil, el banner o un estado (propio o de un contacto) en cualquier parte de la app abre el visor a pantalla completa con la imagen original completa, sin recortes (`object-fit: contain`) y con su calidad original. El visor usa la caché local para abrir al instante y no emplea fondos desenfocados ni `backdrop-filter` costosos, pensando en teléfonos de gama baja.
+Tocar la foto de perfil, el banner o un estado (propio o de un contacto) en cualquier parte de la app abre el visor a pantalla completa con la imagen original completa, sin recortes (`object-fit: contain`) y con toda su calidad. En el visor se puede hacer zoom con doble toque o pinza (y doble clic en escritorio), arrastrar para recorrer la imagen ampliada y elegir **Ver tamaño real** en el menú **⋮** para verla al 100 % de sus píxeles. El visor usa la caché local para abrir al instante y no emplea fondos desenfocados ni `backdrop-filter` costosos, pensando en teléfonos de gama baja.
 
 ## Verificación de correo
 

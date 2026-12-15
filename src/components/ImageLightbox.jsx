@@ -11,8 +11,10 @@ import {
   Forward,
   Info,
   Loader2,
+  Maximize2,
   MessageCircle,
   MessageSquare,
+  Minimize2,
   MoreVertical,
   Reply,
   Share,
@@ -24,6 +26,13 @@ import { VIDEO_PLACEHOLDER_POSTER } from '../utils/videoPoster'
 import '../styles/media-viewer.css'
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '⚡']
+const MIN_ZOOM = 1
+const MAX_ZOOM = 16
+const DOUBLE_TAP_ZOOM = 2.5
+
+function clampNumber(value, min, max) {
+  return Math.min(max, Math.max(min, value))
+}
 
 const REACTION_LABELS = {
   '👍': 'Me gusta',
@@ -144,17 +153,49 @@ export default function ImageLightbox({
   const [naturalSize, setNaturalSize] = useState(null)
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
+  const activeSrc = activeItem?.src ?? ''
+  const [zoomState, setZoomState] = useState({
+    src: activeSrc,
+    scale: MIN_ZOOM,
+    x: 0,
+    y: 0,
+  })
+  // El zoom pertenece a la foto activa: al cambiar de foto se reinicia solo.
+  const zoom = useMemo(
+    () =>
+      zoomState.src === activeSrc
+        ? zoomState
+        : { src: activeSrc, scale: MIN_ZOOM, x: 0, y: 0 },
+    [activeSrc, zoomState],
+  )
 
   const rootRef = useRef(null)
+  const trackRef = useRef(null)
   const backRef = useRef(null)
   const actionsRef = useRef(null)
   const dragRef = useRef(null)
+  const pointersRef = useRef(new Map())
+  const activeSrcRef = useRef(activeSrc)
+  const zoomRef = useRef(zoom)
+  const lastTapRef = useRef({ time: 0, x: 0, y: 0 })
+  const lastTouchTimeRef = useRef(0)
   const noticeTimerRef = useRef(0)
   const onCloseRef = useRef(onClose)
 
   useEffect(() => {
+    activeSrcRef.current = activeSrc
+    zoomRef.current = zoom
+  }, [activeSrc, zoom])
+
+  useEffect(() => {
     onCloseRef.current = onClose
   }, [onClose])
+
+  const applyZoom = useCallback((next) => {
+    const nextZoom = { src: activeSrcRef.current, ...next }
+    zoomRef.current = nextZoom
+    setZoomState(nextZoom)
+  }, [])
 
   function flashNotice(message) {
     if (!message) return
@@ -170,11 +211,12 @@ export default function ImageLightbox({
 
       if (!controlled) setInternalIndex(nextIndex)
       onIndexChange?.(nextIndex)
+      applyZoom({ scale: MIN_ZOOM, x: 0, y: 0 })
       setMenuOpen(false)
       setDetailsOpen(false)
       setBurst(null)
     },
-    [activeIndex, controlled, items.length, onIndexChange],
+    [activeIndex, applyZoom, controlled, items.length, onIndexChange],
   )
 
   useEffect(() => {
@@ -391,7 +433,147 @@ export default function ImageLightbox({
     }
   }
 
+  function getViewportSize() {
+    const rect = trackRef.current?.getBoundingClientRect()
+    return {
+      width: rect?.width || window.innerWidth || 1,
+      height: rect?.height || window.innerHeight || 1,
+    }
+  }
+
+  /** Escala a la que la imagen se ve con sus píxeles reales (100 %). */
+  function getRealZoomScale() {
+    if (!imageSize?.width || !imageSize?.height) return 1
+    const { width: viewW, height: viewH } = getViewportSize()
+    const fitRatio = Math.min(
+      viewW / imageSize.width,
+      viewH / imageSize.height,
+    )
+    return fitRatio > 0 ? 1 / fitRatio : 1
+  }
+
+  function getMaxZoomScale() {
+    return clampNumber(
+      Math.max(4, getRealZoomScale()),
+      MIN_ZOOM,
+      MAX_ZOOM,
+    )
+  }
+
+  function clampZoom(next) {
+    const { width: viewW, height: viewH } = getViewportSize()
+    const naturalWidth = imageSize?.width || viewW
+    const naturalHeight = imageSize?.height || viewH
+    const fitRatio = Math.min(
+      viewW / naturalWidth,
+      viewH / naturalHeight,
+    )
+    const fitWidth = naturalWidth * fitRatio
+    const fitHeight = naturalHeight * fitRatio
+    const maxX = Math.max(0, (fitWidth * next.scale - viewW) / 2)
+    const maxY = Math.max(0, (fitHeight * next.scale - viewH) / 2)
+
+    return {
+      scale: clampNumber(next.scale, MIN_ZOOM, getMaxZoomScale()),
+      x: clampNumber(next.x, -maxX, maxX),
+      y: clampNumber(next.y, -maxY, maxY),
+    }
+  }
+
+  function setZoomAround(nextScale, clientX, clientY) {
+    const current = zoomRef.current
+    const rect = trackRef.current?.getBoundingClientRect()
+    const targetScale = clampNumber(nextScale, MIN_ZOOM, getMaxZoomScale())
+
+    if (targetScale <= MIN_ZOOM + 0.01) {
+      applyZoom({ scale: MIN_ZOOM, x: 0, y: 0 })
+      return
+    }
+
+    const centerX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2
+    const centerY = rect ? rect.top + rect.height / 2 : window.innerHeight / 2
+    const oldScale = Math.max(current.scale, 0.001)
+    const localX = (clientX - centerX - current.x) / oldScale
+    const localY = (clientY - centerY - current.y) / oldScale
+
+    applyZoom(
+      clampZoom({
+        scale: targetScale,
+        x: clientX - centerX - targetScale * localX,
+        y: clientY - centerY - targetScale * localY,
+      }),
+    )
+  }
+
+  function toggleZoomAt(clientX, clientY) {
+    if (zoomRef.current.scale > MIN_ZOOM + 0.02) {
+      applyZoom({ scale: MIN_ZOOM, x: 0, y: 0 })
+      return
+    }
+
+    setZoomAround(
+      Math.min(getMaxZoomScale(), DOUBLE_TAP_ZOOM),
+      clientX,
+      clientY,
+    )
+  }
+
+  function toggleRealSize() {
+    setMenuOpen(false)
+    if (isVideo) return
+
+    if (zoomRef.current.scale > MIN_ZOOM + 0.02) {
+      applyZoom({ scale: MIN_ZOOM, x: 0, y: 0 })
+      return
+    }
+
+    const realScale = clampNumber(
+      getRealZoomScale(),
+      MIN_ZOOM,
+      MAX_ZOOM,
+    )
+    if (realScale <= MIN_ZOOM + 0.02) return
+    applyZoom({ scale: realScale, x: 0, y: 0 })
+  }
+
+  function registerTap(event) {
+    if (event.pointerType === 'mouse') return
+    lastTouchTimeRef.current = performance.now()
+    const now = performance.now()
+    const last = lastTapRef.current
+
+    if (
+      now - last.time < 320 &&
+      Math.hypot(event.clientX - last.x, event.clientY - last.y) < 28
+    ) {
+      lastTapRef.current = { time: 0, x: 0, y: 0 }
+      toggleZoomAt(event.clientX, event.clientY)
+      return
+    }
+
+    lastTapRef.current = { time: now, x: event.clientX, y: event.clientY }
+  }
+
+  function startSinglePointerDrag(pointerId, clientX, clientY, pointerType) {
+    const current = zoomRef.current
+    return {
+      id: pointerId,
+      startX: clientX,
+      startY: clientY,
+      startTime: performance.now(),
+      axis: null,
+      dx: 0,
+      dy: 0,
+      moved: false,
+      pointerType,
+      startZoom: current.scale,
+      startPanX: current.x,
+      startPanY: current.y,
+    }
+  }
+
   function handlePointerDown(event) {
+    if (isVideo) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if (
       event.target.closest?.(
@@ -401,28 +583,97 @@ export default function ImageLightbox({
       return
     }
 
-    dragRef.current = {
-      id: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      startTime: performance.now(),
-      axis: null,
-      dx: 0,
-      dy: 0,
-    }
+    const pointers = pointersRef.current
+    if (pointers.size >= 2 || pointers.has(event.pointerId)) return
+
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
     } catch {
       // Algunos navegadores no permiten capturar el puntero.
     }
+
+    if (pointers.size === 1) {
+      dragRef.current = startSinglePointerDrag(
+        event.pointerId,
+        event.clientX,
+        event.clientY,
+        event.pointerType,
+      )
+      return
+    }
+
+    const [first, second] = [...pointers.values()]
+    const current = zoomRef.current
+    dragRef.current = {
+      pinch: true,
+      startDistance: Math.max(
+        1,
+        Math.hypot(first.x - second.x, first.y - second.y),
+      ),
+      startZoom: current.scale,
+      startPanX: current.x,
+      startPanY: current.y,
+      startMidX: (first.x + second.x) / 2,
+      startMidY: (first.y + second.y) / 2,
+    }
+    setDragOffset({ x: 0, y: 0 })
+    setDragging(true)
   }
 
   function handlePointerMove(event) {
+    const pointers = pointersRef.current
+    if (!pointers.has(event.pointerId)) return
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+
     const drag = dragRef.current
-    if (!drag || drag.id !== event.pointerId) return
+    if (!drag) return
+
+    if (drag.pinch) {
+      if (pointers.size < 2) return
+      const [first, second] = [...pointers.values()]
+      const distance = Math.max(
+        1,
+        Math.hypot(first.x - second.x, first.y - second.y),
+      )
+      const nextScale = clampNumber(
+        drag.startZoom * (distance / drag.startDistance),
+        MIN_ZOOM,
+        getMaxZoomScale(),
+      )
+      const midX = (first.x + second.x) / 2
+      const midY = (first.y + second.y) / 2
+
+      applyZoom(
+        clampZoom({
+          scale: nextScale,
+          x: drag.startPanX + (midX - drag.startMidX),
+          y: drag.startPanY + (midY - drag.startMidY),
+        }),
+      )
+      return
+    }
+
+    if (drag.id !== event.pointerId) return
 
     const dx = event.clientX - drag.startX
     const dy = event.clientY - drag.startY
+    if (Math.hypot(dx, dy) > 6) drag.moved = true
+
+    // Con la imagen ampliada, arrastrar sirve para recorrerla.
+    if (drag.startZoom > MIN_ZOOM + 0.01) {
+      if (!drag.moved) return
+      setDragging(true)
+      applyZoom(
+        clampZoom({
+          scale: zoomRef.current.scale,
+          x: drag.startPanX + dx,
+          y: drag.startPanY + dy,
+        }),
+      )
+      return
+    }
 
     if (!drag.axis) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
@@ -447,12 +698,78 @@ export default function ImageLightbox({
     setDragOffset({ x: drag.dx, y: drag.dy })
   }
 
+  function handleDoubleClick(event) {
+    if (isVideo) return
+    if (performance.now() - lastTouchTimeRef.current < 600) return
+    if (
+      event.target.closest?.(
+        'button, a, video, .media-viewer__video-frame, .media-viewer__menu, .media-viewer__details',
+      )
+    ) {
+      return
+    }
+    event.preventDefault()
+    toggleZoomAt(event.clientX, event.clientY)
+  }
+
   function finishDrag(event) {
+    const pointers = pointersRef.current
+    if (!pointers.has(event.pointerId)) return
+
+    const isPointerUp = event.type === 'pointerup'
+    pointers.delete(event.pointerId)
     const drag = dragRef.current
+
+    if (drag?.pinch) {
+      if (pointers.size === 1) {
+        const [pointerId, point] = [...pointers.entries()][0]
+        dragRef.current = {
+          ...startSinglePointerDrag(
+            pointerId,
+            point.x,
+            point.y,
+            'touch',
+          ),
+          moved: true,
+        }
+        return
+      }
+
+      dragRef.current = null
+      setDragging(false)
+      setDragOffset({ x: 0, y: 0 })
+      if (zoomRef.current.scale <= MIN_ZOOM + 0.01) {
+        applyZoom({ scale: MIN_ZOOM, x: 0, y: 0 })
+      }
+      return
+    }
+
     if (!drag || drag.id !== event.pointerId) return
+
     dragRef.current = null
     setDragging(false)
+
+    if (drag.startZoom > MIN_ZOOM + 0.01) {
+      setDragOffset({ x: 0, y: 0 })
+      if (!drag.moved && isPointerUp) {
+        registerTap({
+          pointerType: drag.pointerType,
+          clientX: event.clientX,
+          clientY: event.clientY,
+        })
+      }
+      return
+    }
+
     setDragOffset({ x: 0, y: 0 })
+
+    if (!drag.moved && isPointerUp) {
+      registerTap({
+        pointerType: drag.pointerType,
+        clientX: event.clientX,
+        clientY: event.clientY,
+      })
+    }
 
     const elapsed = Math.max(performance.now() - drag.startTime, 1)
     const speedY = drag.dy / elapsed
@@ -489,11 +806,18 @@ export default function ImageLightbox({
     '--media-drag-y': `${dragOffset.y}px`,
     '--media-drag-fade': String(1 - dragProgress * 0.55),
   }
+  const zoomed = zoom.scale > MIN_ZOOM + 0.01
+  const imageStyle = {
+    transform: `translate3d(${zoom.x}px, ${zoom.y}px, 0) scale(${zoom.scale})`,
+    transition: dragging ? 'none' : undefined,
+  }
 
   const viewer = (
     <div
       ref={rootRef}
       className={`media-viewer ${dragging ? 'is-dragging' : ''} ${
+        zoomed ? 'is-zoomed' : ''
+      } ${
         canReply || canReact ? 'has-actions' : ''
       }`.trim()}
       role="dialog"
@@ -502,6 +826,7 @@ export default function ImageLightbox({
       style={stageStyle}
     >
       <div
+        ref={trackRef}
         className={`media-viewer__track ${
           isVideo ? 'media-viewer__track--video' : ''
         }`.trim()}
@@ -509,6 +834,7 @@ export default function ImageLightbox({
         onPointerMove={handlePointerMove}
         onPointerUp={finishDrag}
         onPointerCancel={finishDrag}
+        onDoubleClick={handleDoubleClick}
       >
         {isVideo ? (
           <ViewerVideo
@@ -528,6 +854,7 @@ export default function ImageLightbox({
             draggable="false"
             decoding="async"
             fetchPriority="high"
+            style={imageStyle}
             onLoad={handleImageLoad}
             onDragStart={(event) => event.preventDefault()}
           />
@@ -665,6 +992,17 @@ export default function ImageLightbox({
             >
               <MessageSquare size={18} aria-hidden="true" />
               <span>Ir al mensaje</span>
+            </button>
+          )}
+
+          {!isVideo && (
+            <button type="button" role="menuitem" onClick={toggleRealSize}>
+              {zoomed ? (
+                <Minimize2 size={18} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={18} aria-hidden="true" />
+              )}
+              <span>{zoomed ? 'Ajustar a pantalla' : 'Ver tamaño real'}</span>
             </button>
           )}
 

@@ -2266,8 +2266,8 @@ export default function SettingsPanel({ onClose }) {
           description="Arrastra y acerca para elegir el área visible"
           hint={
             cropSource.target === 'banner'
-              ? 'El recuadro marca el área visible del banner. La imagen original se conserva intacta.'
-              : 'El recuadro marca el área visible de tu foto. La imagen original se conserva intacta.'
+              ? 'El recuadro marca el área visible del banner. La imagen completa se conserva en la mejor calidad permitida.'
+              : 'El recuadro marca el área visible de tu foto. La imagen completa se conserva en la mejor calidad permitida.'
           }
           applyLabel={
             cropSource.existing
@@ -2301,8 +2301,8 @@ export default function SettingsPanel({ onClose }) {
           description="Arrastra y acerca para elegir el área visible"
           hint={
             accountCrop.target === 'banner'
-              ? 'El recuadro marca el área visible del banner. La imagen original se sube intacta.'
-              : 'El recuadro marca el área visible de tu foto. La imagen original se sube intacta.'
+              ? 'El recuadro marca el área visible del banner. La imagen completa se sube y se adapta automáticamente al tamaño permitido.'
+              : 'El recuadro marca el área visible de tu foto. La imagen completa se sube y se adapta automáticamente al tamaño permitido.'
           }
           applyLabel={
             accountCrop.existing

@@ -1,4 +1,9 @@
 import { getSupabase } from '../config/supabase'
+import {
+  prepareProfileUpload,
+  PROFILE_IMAGE_MIME_TYPES,
+  PROFILE_UPLOAD_MAX_BYTES,
+} from '../utils/images'
 
 export const PROFILE_COLUMNS =
   'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at'
@@ -161,6 +166,117 @@ export async function updateOwnProfile(userId, patch) {
   return data
 }
 
+const PROFILE_BUCKET = 'avatars'
+const PROFILE_UPLOAD_ATTEMPTS = 6
+const PROFILE_UPLOAD_RETRY_FLOOR = 64 * 1024
+
+function storageErrorText(error) {
+  return [
+    error?.message,
+    error?.error,
+    error?.code,
+    error?.status,
+    error?.statusCode,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+}
+
+function isObjectTooLargeError(error) {
+  const text = storageErrorText(error)
+  return (
+    text.includes('maximum allowed size') ||
+    text.includes('object exceeded') ||
+    text.includes('payload too large') ||
+    text.includes('entity too large') ||
+    text.includes('file size') ||
+    text.includes('too large') ||
+    /\b413\b/.test(text)
+  )
+}
+
+function isMimeTypeError(error) {
+  const text = storageErrorText(error)
+  return (
+    text.includes('mime type') ||
+    text.includes('invalid file type') ||
+    text.includes('not supported')
+  )
+}
+
+/**
+ * Sube una foto de perfil o banner adaptándola automáticamente al límite del
+ * bucket. Primero se intenta conservar el archivo original; si el servidor lo
+ * rechaza por tamaño o formato, se recomprime y se reintenta con un objetivo
+ * menor hasta que quepa. La URL devuelta es la del archivo completo (sin
+ * recortar), que es la que se abre a pantalla completa en el visor.
+ */
+async function uploadProfileBlob(client, userId, file, prefix) {
+  let maxBytes = PROFILE_UPLOAD_MAX_BYTES
+  let allowedMimeTypes = [...PROFILE_IMAGE_MIME_TYPES]
+  let lastSizeError = null
+
+  for (let attempt = 0; attempt < PROFILE_UPLOAD_ATTEMPTS; attempt += 1) {
+    const prepared = await prepareProfileUpload(file, {
+      maxBytes,
+      allowedMimeTypes,
+      forceReencode: attempt > 0,
+    })
+
+    const path = `${userId}/${prefix}-${Date.now()}-${attempt}.${prepared.extension}`
+    const { error } = await client.storage.from(PROFILE_BUCKET).upload(
+      path,
+      prepared.blob,
+      {
+        contentType: prepared.contentType,
+        cacheControl: '3600',
+        upsert: false,
+      },
+    )
+
+    if (!error) {
+      const { data } = client.storage.from(PROFILE_BUCKET).getPublicUrl(path)
+      return data.publicUrl
+    }
+
+    if (isMimeTypeError(error) && attempt < PROFILE_UPLOAD_ATTEMPTS - 1) {
+      allowedMimeTypes = ['image/jpeg']
+      maxBytes = Math.max(
+        PROFILE_UPLOAD_RETRY_FLOOR,
+        Math.floor(maxBytes * 0.9),
+      )
+      continue
+    }
+
+    if (isObjectTooLargeError(error) && attempt < PROFILE_UPLOAD_ATTEMPTS - 1) {
+      lastSizeError = error
+      maxBytes = Math.max(
+        PROFILE_UPLOAD_RETRY_FLOOR,
+        Math.floor(
+          Math.min(maxBytes * 0.65, Math.max(prepared.size * 0.62, 1)),
+        ),
+      )
+      continue
+    }
+
+    if (isObjectTooLargeError(error)) {
+      lastSizeError = error
+      break
+    }
+
+    throw error
+  }
+
+  if (lastSizeError) {
+    throw new Error(
+      'La imagen es demasiado grande para el servidor incluso después de optimizarla. Prueba con otra foto.',
+    )
+  }
+
+  throw new Error('No se pudo subir la imagen.')
+}
+
 export async function uploadProfileImage(userId, dataUrl, prefix = 'avatar') {
   const client = await getSupabase()
   if (!client || !userId) {
@@ -172,19 +288,7 @@ export async function uploadProfileImage(userId, dataUrl, prefix = 'avatar') {
 
   if (!blob.size) throw new Error('La imagen está vacía.')
 
-  const extension = blob.type === 'image/png' ? 'png' : 'jpg'
-  const path = `${userId}/${prefix}-${Date.now()}.${extension}`
-
-  const { error } = await client.storage.from('avatars').upload(path, blob, {
-    contentType: blob.type || 'image/jpeg',
-    cacheControl: '3600',
-    upsert: false,
-  })
-
-  if (error) throw error
-
-  const { data } = client.storage.from('avatars').getPublicUrl(path)
-  return data.publicUrl
+  return uploadProfileBlob(client, userId, blob, prefix)
 }
 
 export function uploadAvatar(userId, dataUrl) {
@@ -192,8 +296,9 @@ export function uploadAvatar(userId, dataUrl) {
 }
 
 /**
- * Sube el archivo original tal cual (sin canvas ni recompresión). El encuadre
- * visible se guarda después en la URL y se aplica con CSS.
+ * Sube la foto de perfil o el banner. Si la imagen original entra en el
+ * límite del bucket se conserva intacta; si no, se adapta automáticamente
+ * manteniendo la máxima resolución y calidad que el servidor permite.
  */
 export async function uploadProfileFile(userId, file, prefix = 'avatar') {
   const client = await getSupabase()
@@ -203,24 +308,5 @@ export async function uploadProfileFile(userId, file, prefix = 'avatar') {
 
   if (!file?.size) throw new Error('La imagen está vacía.')
 
-  const type = String(file.type || 'image/jpeg').toLowerCase()
-  const extension =
-    type === 'image/png'
-      ? 'png'
-      : type === 'image/webp'
-        ? 'webp'
-        : type === 'image/gif'
-          ? 'gif'
-          : 'jpg'
-  const path = `${userId}/${prefix}-${Date.now()}.${extension}`
-  const { error } = await client.storage.from('avatars').upload(path, file, {
-    contentType: type,
-    cacheControl: '3600',
-    upsert: false,
-  })
-
-  if (error) throw error
-
-  const { data } = client.storage.from('avatars').getPublicUrl(path)
-  return data.publicUrl
+  return uploadProfileBlob(client, userId, file, prefix)
 }
