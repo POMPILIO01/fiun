@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Colores de arranque: coinciden con el degradado claro de la app
-         (--bg / .app-backdrop) para que no aparezca una pantalla azul oscura
-         intermedia antes de pintar la interfaz. -->
+         (fondo de .app-backdrop) para que no aparezca una pantalla azul
+         oscura intermedia antes de pintar la interfaz. -->
     <color name="fiun_splash_top">#E9F6FF</color>
     <color name="fiun_splash_mid">#D2EAFF</color>
     <color name="fiun_splash_bottom">#B9DDFF</color>
