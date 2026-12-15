@@ -1307,7 +1307,12 @@
 
 
 [data-mode=dark] .status-bubble {
-  --ring-seen:#5f7a96
+  --ring-seen:#5f7a96;
+  --ring-top:var(--ring-hi-dark);
+  --ring-core:var(--ring-mid-dark);
+  --ring-bottom:var(--ring-deep-dark);
+  --ring-halo:var(--ring-glow-dark);
+  --ring-seen-color:var(--ring-seen-tint-dark, var(--ring-seen))
 }
 
 
@@ -1319,7 +1324,7 @@
 
 
 [data-mode=dark] .status-bubble.is-seen .status-bubble__type {
-  background:linear-gradient(180deg, color-mix(in srgb, var(--badge-hi-dark) 68%, var(--ring-seen)) 0%, color-mix(in srgb, var(--badge-mid-dark) 68%, var(--ring-seen)) 100%);
+  background:linear-gradient(180deg, color-mix(in srgb, var(--badge-hi-dark) 68%, var(--ring-seen-color)) 0%, color-mix(in srgb, var(--badge-mid-dark) 68%, var(--ring-seen-color)) 100%);
   border-color:#ffffff9e;
   box-shadow:0 3px 9px -3px #000000a6, inset 0 1px 0 #ffffff59
 }

@@ -2959,8 +2959,17 @@
   --ring-mid: #57b9f2;
   --ring-deep: #0f6ec2;
   --ring-glow: rgba(50, 160, 235, 0.56);
+  --ring-hi-dark: #bfe9ff;
+  --ring-mid-dark: #4db2f0;
+  --ring-deep-dark: #0c63b5;
+  --ring-glow-dark: rgba(50, 160, 235, 0.62);
+  --ring-top: var(--ring-hi);
+  --ring-core: var(--ring-mid);
+  --ring-bottom: var(--ring-deep);
+  --ring-halo: var(--ring-glow);
   --ring-seen: #a9bdd2;
-  /* Insignia de tipo: azul por defecto, luego el color del contacto. */
+  --ring-seen-color: var(--ring-seen-tint, var(--ring-seen));
+  /* Insignia de tipo: azul por defecto, luego el color de la interfaz. */
   --badge-hi: #74c2f7;
   --badge-mid: #2f96e8;
   --badge-lo: #0b6fd1;
@@ -3022,7 +3031,7 @@
   border-radius: 50%;
   background: radial-gradient(
     circle,
-    var(--ring-glow, rgba(60, 160, 235, 0.5)) 0%,
+    var(--ring-halo, rgba(60, 160, 235, 0.5)) 0%,
     transparent 68%
   );
   opacity: 0.42;
@@ -3044,14 +3053,14 @@
   background: transparent;
   box-shadow:
     0 14px 24px -14px rgba(12, 58, 110, 0.55),
-    0 0 18px -4px var(--ring-glow);
+    0 0 18px -4px var(--ring-halo);
   transition: box-shadow 200ms ease;
 }
 
 .status-bubble.is-active .status-bubble__ring {
   box-shadow:
     0 18px 28px -14px rgba(12, 58, 110, 0.62),
-    0 0 26px -4px var(--ring-glow);
+    0 0 26px -4px var(--ring-halo);
 }
 
 .status-bubble.is-seen .status-bubble__ring {
@@ -3245,8 +3254,8 @@
 .status-bubble.is-seen .status-bubble__type {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--badge-hi) 68%, var(--ring-seen)) 0%,
-    color-mix(in srgb, var(--badge-mid) 68%, var(--ring-seen)) 100%
+    color-mix(in srgb, var(--badge-hi) 68%, var(--ring-seen-color)) 0%,
+    color-mix(in srgb, var(--badge-mid) 68%, var(--ring-seen-color)) 100%
   );
   box-shadow:
     0 3px 8px -4px rgba(6, 40, 85, 0.45),
@@ -3280,9 +3289,9 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    var(--ring-hi) 38%,
+    var(--ring-top) 38%,
     #ffffff 66%,
-    var(--ring-hi) 84%,
+    var(--ring-top) 84%,
     transparent 100%
   );
   opacity: 0.92;

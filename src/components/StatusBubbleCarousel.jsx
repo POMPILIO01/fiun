@@ -84,18 +84,26 @@ function rgbToHex({ r, g, b }) {
 }
 
 function mixRgb(rgb, channel, weight) {
+  return mixChannelRgb(rgb, { r: channel, g: channel, b: channel }, weight)
+}
+
+function mixChannelRgb(from, to, weight) {
   return {
-    r: mixChannel(rgb.r, channel, weight),
-    g: mixChannel(rgb.g, channel, weight),
-    b: mixChannel(rgb.b, channel, weight),
+    r: mixChannel(from.r, to.r, weight),
+    g: mixChannel(from.g, to.g, weight),
+    b: mixChannel(from.b, to.b, weight),
   }
 }
 
+const SEEN_TINT_LIGHT = { r: 169, g: 189, b: 210 }
+const SEEN_TINT_DARK = { r: 95, g: 122, b: 150 }
+
 /**
- * Tema del anillo y de la insignia de tipo a partir del color de perfil del
- * contacto. Devuelve `null` cuando no hay color personalizado para conservar
- * el azul Neo-Aero de CSS. Las variantes oscuras aclaran el color para que
- * siga destacando sobre los fondos profundos del modo oscuro.
+ * Tema del anillo y de la insignia de tipo a partir del color elegido en
+ * Personalizar → Interfaz. Devuelve `null` para el azul Neo-Aero por defecto
+ * de CSS. Cada modo tiene su propia variante: en claro el anillo aclara hacia
+ * blanco y en oscuro se aviva para destacar sobre fondos profundos. Los
+ * estados vistos conservan el tono del tema, más apagado.
  */
 function ringPaletteForAccent(accent) {
   const rgb = parseHexColor(accent)
@@ -110,6 +118,16 @@ function ringPaletteForAccent(accent) {
     '--ring-mid': mid,
     '--ring-deep': rgbToHex(mixRgb(rgb, 0, 0.3)),
     '--ring-glow': `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.5)`,
+    '--ring-hi-dark': rgbToHex(mixRgb(rgb, 255, 0.45)),
+    '--ring-mid-dark': rgbToHex(mixRgb(rgb, 255, 0.1)),
+    '--ring-deep-dark': rgbToHex(mixRgb(rgb, 0, 0.14)),
+    '--ring-glow-dark': `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.62)`,
+    '--ring-seen-tint': rgbToHex(
+      mixChannelRgb(rgb, SEEN_TINT_LIGHT, 0.5),
+    ),
+    '--ring-seen-tint-dark': rgbToHex(
+      mixChannelRgb(rgb, SEEN_TINT_DARK, 0.62),
+    ),
     '--badge-hi': rgbToHex(mixRgb(rgb, 255, 0.28)),
     '--badge-mid': mid,
     '--badge-lo': rgbToHex(mixRgb(rgb, 0, 0.18)),
@@ -200,16 +218,18 @@ const StatusRing = memo(function StatusRing({ statuses, seenStatusIds }) {
           x2="92"
           y2="96"
         >
-          <stop offset="0%" style={{ stopColor: 'var(--ring-hi)' }} />
-          <stop offset="48%" style={{ stopColor: 'var(--ring-mid)' }} />
-          <stop offset="100%" style={{ stopColor: 'var(--ring-deep)' }} />
+          <stop offset="0%" style={{ stopColor: 'var(--ring-top)' }} />
+          <stop offset="48%" style={{ stopColor: 'var(--ring-core)' }} />
+          <stop offset="100%" style={{ stopColor: 'var(--ring-bottom)' }} />
         </linearGradient>
       </defs>
 
       {statuses.map((status, index) => {
         const unseen = !seenStatusIds.has(status.id)
         const segment = segments[index]
-        const stroke = unseen ? `url(#${gradientId})` : 'var(--ring-seen)'
+        const stroke = unseen
+          ? `url(#${gradientId})`
+          : 'var(--ring-seen-color)'
         const common = {
           fill: 'none',
           strokeLinecap: lineCap,
@@ -224,7 +244,7 @@ const StatusRing = memo(function StatusRing({ statuses, seenStatusIds }) {
                   cy="50"
                   r={RING_RADIUS}
                   {...common}
-                  stroke="var(--ring-glow)"
+                  stroke="var(--ring-halo)"
                   strokeWidth="9"
                   opacity="0.34"
                 />
@@ -247,7 +267,7 @@ const StatusRing = memo(function StatusRing({ statuses, seenStatusIds }) {
               <path
                 d={segment.d}
                 {...common}
-                stroke="var(--ring-glow)"
+                stroke="var(--ring-halo)"
                 strokeWidth="9"
                 opacity="0.34"
               />

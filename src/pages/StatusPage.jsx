@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import StatusBubbleCarousel from '../components/StatusBubbleCarousel'
 import StatusOwnSpotlight from '../components/StatusOwnSpotlight'
 import StatusPencilIcon from '../components/StatusPencilIcon'
+import { getThemeById } from '../config/themes'
 import { useApp } from '../context/AppContext'
 import {
   getStatusAuthorId,
@@ -20,7 +21,7 @@ export default function StatusPage({ active = true }) {
     quickStatusId,
     seenStatusIds,
     statuses,
-    stores,
+    themeId,
   } = useApp()
   const [composerOpen, setComposerOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
@@ -69,16 +70,24 @@ export default function StatusPage({ active = true }) {
     [activeStatuses, currentUser.id],
   )
 
-  // Color de perfil de cada contacto para pintar su anillo de estados.
+  // El anillo y la insignia de cada estado usan el color de la interfaz
+  // elegido en Personalizar → Interfaz. Al cambiar de tema o de modo, el
+  // carrusel se vuelve a pintar al instante.
+  const interfaceAccent = useMemo(
+    () => getThemeById(themeId).accent,
+    [themeId],
+  )
+
   const contactAccents = useMemo(() => {
     const accents = new Map()
 
-    for (const store of stores ?? []) {
-      if (store?.id) accents.set(store.id, store.accent)
+    for (const status of otherStatuses) {
+      const authorId = getStatusAuthorId(status)
+      if (authorId) accents.set(authorId, interfaceAccent)
     }
 
     return accents
-  }, [stores])
+  }, [interfaceAccent, otherStatuses])
 
   const quickStatus =
     statuses.find((status) => status.id === quickStatusId) ?? null
