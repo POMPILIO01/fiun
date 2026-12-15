@@ -1,4 +1,5 @@
 export const THEME_STORAGE_KEY = 'fiun-theme'
+export const THEME_PENDING_SYNC_KEY = 'fiun-theme-pending-sync'
 export const DARK_MODE_STORAGE_KEY = 'fiun-dark-mode'
 
 /** Marca local de una cuenta recién creada (se consume al abrir la app). */
@@ -79,6 +80,19 @@ export const DEFAULT_THEME_ID = 'azul'
 export function getThemeById(themeId) {
   return (
     THEME_PRESETS.find((theme) => theme.id === themeId) ?? THEME_PRESETS[0]
+  )
+}
+
+/** Devuelve el id si es un tema conocido; si no, cadena vacía. */
+export function normalizeThemeId(value) {
+  const id = String(value ?? '').trim()
+  return THEME_PRESETS.some((theme) => theme.id === id) ? id : ''
+}
+
+/** Color de acento del tema elegido por una persona. */
+export function getThemeAccent(themeId, fallback = '') {
+  return (
+    THEME_PRESETS.find((theme) => theme.id === themeId)?.accent ?? fallback
   )
 }
 

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import StatusBubbleCarousel from '../components/StatusBubbleCarousel'
 import StatusOwnSpotlight from '../components/StatusOwnSpotlight'
 import StatusPencilIcon from '../components/StatusPencilIcon'
-import { getThemeById } from '../config/themes'
+import { getThemeAccent } from '../config/themes'
 import { useApp } from '../context/AppContext'
 import {
   getStatusAuthorId,
@@ -21,7 +21,7 @@ export default function StatusPage({ active = true }) {
     quickStatusId,
     seenStatusIds,
     statuses,
-    themeId,
+    stores,
   } = useApp()
   const [composerOpen, setComposerOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
@@ -70,24 +70,26 @@ export default function StatusPage({ active = true }) {
     [activeStatuses, currentUser.id],
   )
 
-  // El anillo y la insignia de cada estado usan el color de la interfaz
-  // elegido en Personalizar → Interfaz. Al cambiar de tema o de modo, el
-  // carrusel se vuelve a pintar al instante.
-  const interfaceAccent = useMemo(
-    () => getThemeById(themeId).accent,
-    [themeId],
-  )
-
+  // Cada anillo e insignia usa el color que ese contacto eligió en su propia
+  // interfaz. En las tiendas de ejemplo se conserva su acento propio.
   const contactAccents = useMemo(() => {
     const accents = new Map()
 
     for (const status of otherStatuses) {
       const authorId = getStatusAuthorId(status)
-      if (authorId) accents.set(authorId, interfaceAccent)
+      if (!authorId) continue
+
+      const themeAccent = getThemeAccent(status.authorTheme)
+      if (themeAccent) accents.set(authorId, themeAccent)
+    }
+
+    for (const store of stores ?? []) {
+      if (!store?.id || accents.has(store.id) || !store.accent) continue
+      accents.set(store.id, store.accent)
     }
 
     return accents
-  }, [interfaceAccent, otherStatuses])
+  }, [otherStatuses, stores])
 
   const quickStatus =
     statuses.find((status) => status.id === quickStatusId) ?? null

@@ -23,7 +23,10 @@ import {
   DARK_MODE_STORAGE_KEY,
   DEFAULT_THEME_ID,
   getStoredDarkMode,
+  getThemeAccent,
   getThemeById,
+  normalizeThemeId,
+  THEME_PENDING_SYNC_KEY,
   THEME_PRESETS,
   THEME_STORAGE_KEY,
 } from '../config/themes'
@@ -125,6 +128,11 @@ import {
   unblockUser,
   unsubscribeFromFollows,
 } from '../services/follows'
+import {
+  subscribeToThemeChanges,
+  unsubscribeFromThemeChanges,
+  updateOwnProfile,
+} from '../services/social'
 import {
   createStatus,
   deleteStatusRow,
@@ -450,6 +458,8 @@ function sameStatusList(next, previous) {
       current.userId !== stored.userId ||
       current.bgColor !== stored.bgColor ||
       current.accent !== stored.accent ||
+      current.authorTheme !== stored.authorTheme ||
+      current.authorAccent !== stored.authorAccent ||
       current.location !== stored.location ||
       current.music !== stored.music ||
       current.allowDownload !== stored.allowDownload ||
@@ -525,6 +535,9 @@ function normalizeNavigation(snapshot = {}) {
 
 export function AppProvider({ children, authUser = null }) {
   const auth = useAuth()
+  const patchAuthProfile = auth.patchProfile
+  const accountProfile = auth.profile
+  const accountProfileLoading = auth.profileLoading
   const remoteUserId = !auth.isDev && auth.user?.id ? auth.user.id : null
   const isRemoteChat = Boolean(remoteUserId)
   const [localCurrentUser, setLocalCurrentUser] = useState(() =>
@@ -569,6 +582,8 @@ export function AppProvider({ children, authUser = null }) {
   }, [auth.profile, auth.isDev, authUser, localCurrentUser])
 
   const [themeId, setThemeId] = useState(getInitialThemeId)
+  const themeChannelRef = useRef(null)
+  const themePushRef = useRef('')
   const [darkMode, setDarkMode] = useState(getStoredDarkMode)
   const [signature, setSignature] = useState(getInitialSignature)
   const [activeTab, setActiveTab] = useState('chats')
@@ -657,6 +672,177 @@ export function AppProvider({ children, authUser = null }) {
   const [hiddenMessageIds, setHiddenMessageIds] = useState(() =>
     readHiddenMessageIds(currentUser.id),
   )
+
+  /**
+   * Aplica el tema de interfaz de un contacto a sus estados y a su ficha para
+   * que los círculos cambien al instante, incluso antes del siguiente sondeo.
+   */
+  const applyContactTheme = useCallback((userId, rawThemeId) => {
+    const contactTheme = normalizeThemeId(rawThemeId)
+    if (!userId || !contactTheme) return
+
+    const accent = getThemeAccent(contactTheme, '#0b6fd1')
+
+    setStores((previous) => {
+      let changed = false
+      const next = previous.map((store) => {
+        if (store?.id !== userId || store.accent === accent) return store
+        changed = true
+        return { ...store, accent }
+      })
+      return changed ? next : previous
+    })
+
+    setStatuses((previous) => {
+      let changed = false
+      const next = previous.map((status) => {
+        if (getStatusAuthorId(status) !== userId) return status
+        if (
+          status.authorTheme === contactTheme &&
+          status.authorAccent === accent
+        ) {
+          return status
+        }
+        changed = true
+        return { ...status, authorTheme: contactTheme, authorAccent: accent }
+      })
+      return changed ? next : previous
+    })
+  }, [])
+
+  const broadcastTheme = useCallback((userId, nextThemeId) => {
+    const channel = themeChannelRef.current
+    if (!channel || channel.state !== 'joined' || !userId || !nextThemeId) {
+      return
+    }
+
+    channel
+      .send({
+        type: 'broadcast',
+        event: 'theme',
+        payload: { userId, themeId: nextThemeId },
+      })
+      .catch(() => {})
+  }, [])
+
+  /**
+   * Guarda el color de interfaz propio en Supabase y avisa por Realtime a los
+   * demás dispositivos. Si falla la red queda pendiente para el próximo
+   * arranque o cambio de color.
+   */
+  const pushProfileTheme = useCallback(
+    (userId, nextThemeId) => {
+      const nextTheme = normalizeThemeId(nextThemeId)
+      if (!userId || !nextTheme) return
+
+      const key = `${userId}:${nextTheme}`
+      if (themePushRef.current === key) return
+      themePushRef.current = key
+
+      try {
+        window.localStorage.setItem(THEME_PENDING_SYNC_KEY, nextTheme)
+      } catch {
+        // El almacenamiento puede no estar disponible.
+      }
+
+      updateOwnProfile(userId, { interface_theme: nextTheme })
+        .then(() => {
+          try {
+            if (
+              window.localStorage.getItem(THEME_PENDING_SYNC_KEY) === nextTheme
+            ) {
+              window.localStorage.removeItem(THEME_PENDING_SYNC_KEY)
+            }
+          } catch {
+            // El almacenamiento puede no estar disponible.
+          }
+
+          broadcastTheme(userId, nextTheme)
+        })
+        .catch(() => {
+          themePushRef.current = ''
+        })
+    },
+    [broadcastTheme],
+  )
+
+  // Mantiene sincronizado el color propio con el perfil remoto: al entrar en
+  // una cuenta nueva se publica el color local; si la cuenta ya tiene uno
+  // guardado, se adopta en este dispositivo.
+  useEffect(() => {
+    if (!remoteUserId || !accountProfile || accountProfileLoading) {
+      return undefined
+    }
+
+    let pending = ''
+    try {
+      pending = normalizeThemeId(
+        window.localStorage.getItem(THEME_PENDING_SYNC_KEY),
+      )
+    } catch {
+      // El almacenamiento puede no estar disponible.
+    }
+
+    if (pending) {
+      pushProfileTheme(remoteUserId, pending)
+      if (pending === themeId) return undefined
+
+      const timer = window.setTimeout(() => setThemeId(pending), 0)
+      return () => window.clearTimeout(timer)
+    }
+
+    const remoteTheme = normalizeThemeId(accountProfile.interface_theme)
+    if (remoteTheme) {
+      if (remoteTheme === themeId) return undefined
+
+      const timer = window.setTimeout(() => setThemeId(remoteTheme), 0)
+      return () => window.clearTimeout(timer)
+    }
+
+    patchAuthProfile?.({ interface_theme: themeId })
+    pushProfileTheme(remoteUserId, themeId)
+    return undefined
+  }, [
+    accountProfile,
+    accountProfileLoading,
+    patchAuthProfile,
+    pushProfileTheme,
+    remoteUserId,
+    themeId,
+  ])
+
+  // Escucha en vivo los cambios de color de interfaz de los contactos.
+  useEffect(() => {
+    if (!remoteUserId) return undefined
+
+    let active = true
+    let channel = null
+    const cancel = scheduleIdle(
+      () => {
+        subscribeToThemeChanges((payload) => {
+          if (!active || !payload?.userId || !payload?.themeId) return
+          applyContactTheme(payload.userId, payload.themeId)
+        })
+          .then((next) => {
+            if (!active) {
+              if (next) unsubscribeFromThemeChanges(next)
+              return
+            }
+            channel = next
+            themeChannelRef.current = next
+          })
+          .catch(() => {})
+      },
+      { delay: 280, timeout: 1100 },
+    )
+
+    return () => {
+      active = false
+      cancel()
+      if (channel) unsubscribeFromThemeChanges(channel)
+      themeChannelRef.current = null
+    }
+  }, [applyContactTheme, remoteUserId])
 
   const blockedUserIds = useMemo(
     () => new Set(blockedUsers.map((contact) => contact.id)),
@@ -2964,8 +3150,24 @@ export function AppProvider({ children, authUser = null }) {
 
       setThemeId(theme.id)
       showToast(`Color de la interfaz: ${theme.label}`)
+
+      if (!remoteUserId) return
+
+      // El cambio se ve al instante en este dispositivo y se comparte con los
+      // demás para que el círculo del contacto use siempre su color actual.
+      patchAuthProfile?.({ interface_theme: theme.id })
+      applyContactTheme(remoteUserId, theme.id)
+      pushProfileTheme(remoteUserId, theme.id)
+      broadcastTheme(remoteUserId, theme.id)
     },
-    [showToast],
+    [
+      applyContactTheme,
+      broadcastTheme,
+      patchAuthProfile,
+      pushProfileTheme,
+      remoteUserId,
+      showToast,
+    ],
   )
 
   const toggleDarkMode = useCallback(() => {

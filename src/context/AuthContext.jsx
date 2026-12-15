@@ -300,7 +300,7 @@ export function AuthProvider({ children }) {
         const { data, error } = await client
           .from('profiles')
           .select(
-            'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at',
+            'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at, interface_theme',
           )
           .eq('id', userId)
           .maybeSingle()
@@ -352,6 +352,18 @@ export function AuthProvider({ children }) {
       await loadProfile(sessionRef.current.user.id, { force: true })
     }
   }, [loadProfile])
+
+  /** Actualiza el perfil en memoria y en caché sin esperar a la red. */
+  const patchProfile = useCallback((patch) => {
+    if (!patch || typeof patch !== 'object') return
+
+    setProfile((current) => {
+      if (!current?.id) return current
+      const next = { ...current, ...patch }
+      writeCachedProfile(next)
+      return next
+    })
+  }, [])
 
   useEffect(() => {
     if (!SUPABASE_CONFIGURED) {
@@ -749,6 +761,7 @@ export function AuthProvider({ children }) {
       isAdmin,
       isDev: !session?.user && devMode,
       loading,
+      patchProfile,
       profile: effectiveProfile,
       profileError,
       profileLoading,
@@ -768,6 +781,7 @@ export function AuthProvider({ children }) {
       effectiveProfile,
       isAdmin,
       loading,
+      patchProfile,
       profileError,
       profileLoading,
       profileMissing,

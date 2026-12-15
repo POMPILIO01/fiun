@@ -1,4 +1,5 @@
 import { getSupabase, getSupabaseSync } from '../config/supabase'
+import { getThemeAccent } from '../config/themes'
 import { parseFramingFromUrl } from '../utils/framing'
 import { isNetworkError } from '../utils/network'
 import { presenceLabel } from './social'
@@ -17,7 +18,7 @@ export const CONVERSATION_COLUMNS = `
   updated_at,
   participants:conversation_participants(
     profile:profiles!conversation_participants_profile_id_fkey(
-      id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at
+      id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at, interface_theme
     )
   )
 `
@@ -100,7 +101,8 @@ export function mapProfileToContact(profile) {
       parseFramingFromUrl(profile.banner_original_url) ||
       null,
     emoji: name.charAt(0).toUpperCase(),
-    accent: '#0b6fd1',
+    accent: getThemeAccent(profile.interface_theme, '#0b6fd1'),
+    themeId: profile.interface_theme ?? null,
     online: status === 'online',
     presenceNote: statusLabel,
     phrase: profile.status_message?.trim() || statusLabel,

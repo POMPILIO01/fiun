@@ -1,4 +1,5 @@
-import { getSupabase } from '../config/supabase'
+import { getSupabase, getSupabaseSync } from '../config/supabase'
+import { normalizeThemeId } from '../config/themes'
 import {
   prepareProfileUpload,
   PROFILE_IMAGE_MIME_TYPES,
@@ -6,7 +7,7 @@ import {
 } from '../utils/images'
 
 export const PROFILE_COLUMNS =
-  'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at'
+  'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at, interface_theme'
 
 export const PRESENCE_OPTIONS = [
   { value: 'online', label: 'En línea' },
@@ -142,6 +143,11 @@ function buildProfilePatch(patch) {
     payload.banner_original_url = patch.banner_original_url || null
   }
 
+  if (patch.interface_theme !== undefined) {
+    const themeId = normalizeThemeId(patch.interface_theme)
+    if (themeId) payload.interface_theme = themeId
+  }
+
   return payload
 }
 
@@ -164,6 +170,32 @@ export async function updateOwnProfile(userId, patch) {
   if (error) throw error
 
   return data
+}
+
+const THEME_CHANNEL_NAME = 'fiun-interface-themes'
+
+/**
+ * Avisa al instante a los demás dispositivos conectados de que una persona
+ * cambió su color de interfaz. El cambio también queda guardado en su perfil,
+ * así que el sondeo habitual lo recupera aunque el aviso en vivo se pierda.
+ */
+export async function subscribeToThemeChanges(onChange) {
+  const client = await getSupabase()
+  if (!client) return null
+
+  return client
+    .channel(THEME_CHANNEL_NAME, {
+      config: { broadcast: { self: false } },
+    })
+    .on('broadcast', { event: 'theme' }, (message) => {
+      onChange?.(message?.payload ?? null)
+    })
+    .subscribe()
+}
+
+export function unsubscribeFromThemeChanges(channel) {
+  const client = getSupabaseSync()
+  if (client && channel) client.removeChannel(channel)
 }
 
 const PROFILE_BUCKET = 'avatars'

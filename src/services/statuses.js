@@ -1,4 +1,5 @@
 import { getSupabase, getSupabaseSync } from '../config/supabase'
+import { getThemeAccent } from '../config/themes'
 import {
   DEFAULT_STATUS_BG_COLOR,
   normalizeStatusBackground,
@@ -27,7 +28,7 @@ const STATUS_COLUMNS = `
   created_at,
   expires_at,
   author:profiles!statuses_profile_id_fkey(
-    id, username, full_name, avatar_url
+    id, username, full_name, avatar_url, interface_theme
   )
 `
 
@@ -120,6 +121,8 @@ export function mapStatusRow(row) {
     photoFraming: parseFramingFromUrl(author?.avatar_url) || null,
     emoji: '💬',
     accent: row.background || '#0b6fd1',
+    authorTheme: author?.interface_theme ?? null,
+    authorAccent: getThemeAccent(author?.interface_theme) || '',
     bgColor,
     mediaType,
     framing,
