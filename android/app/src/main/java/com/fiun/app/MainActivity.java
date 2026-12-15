@@ -22,6 +22,10 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         webReady = false;
 
+        // Si Fiun se abrió al pulsar una notificación, guardamos el chat de
+        // destino antes de cargar la WebView para pintarlo desde la caché.
+        FiunNotificationRouter.captureIntent(this, getIntent());
+
         SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
         splashScreen.setKeepOnScreenCondition(() -> !webReady);
 
@@ -30,6 +34,18 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FiunSharePlugin.class);
 
         super.onCreate(savedInstanceState);
+
+        // Permite a React consultar el destino pendiente de forma síncrona en
+        // el primer render, sin esperar al puente asíncrono de Capacitor.
+        if (bridge != null && bridge.getWebView() != null) {
+            bridge
+                .getWebView()
+                .addJavascriptInterface(
+                    new FiunBootBridge(this),
+                    "FiunNativeBoot"
+                );
+        }
+
         EdgeToEdge.enable(this);
 
         // El WebView hereda de fábrica un fondo blanco hasta que el documento
@@ -110,8 +126,13 @@ public class MainActivity extends BridgeActivity {
         setIntent(intent);
 
         // Con Fiun ya abierta (launchMode singleTask), Android entrega aquí el
-        // nuevo contenido compartido. El plugin avisa a JavaScript al momento.
+        // nuevo contenido compartido o la notificación pulsada. Los plugins
+        // avisan a JavaScript al momento.
         FiunSharePlugin.captureIntent(intent);
+
+        if (FiunNotificationRouter.captureIntent(this, intent)) {
+            FiunAlertsPlugin.notifyNotificationOpened();
+        }
     }
 
     @Override

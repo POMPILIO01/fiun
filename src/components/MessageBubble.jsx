@@ -1,10 +1,11 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   BellRing,
   Check,
   Clock3,
   Ellipsis,
+  FileText,
   Forward,
   Image as ImageIcon,
   MapPin,
@@ -22,10 +23,10 @@ import {
   getStatusMessageMeta,
   statusReactionSentence,
 } from '../utils/status'
+import AudioMessagePlayer from './AudioMessagePlayer'
 import MessagePreview from './MessagePreview'
 import MessageReactionPicker from './MessageReactionPicker'
 
-const AudioMessagePlayer = lazy(() => import('./AudioMessagePlayer'))
 const ImageLightbox = lazy(() => import('./ImageLightbox'))
 
 const SWIPE_SLOP = 8
@@ -182,11 +183,12 @@ function renderText(text) {
   })
 }
 
-export default function MessageBubble({
+function MessageBubble({
   message,
   isOwn,
   senderName,
   currentUserId,
+  disableEntryAnimation = false,
   replyTo = null,
   highlighted = false,
   selectionMode = false,
@@ -200,7 +202,7 @@ export default function MessageBubble({
   onReact,
 }) {
   const [lightboxOpen, setLightboxOpen] = useState(false)
-  const [imageFailed, setImageFailed] = useState(false)
+  const [imageFailedSrc, setImageFailedSrc] = useState('')
   const [reactionAnchor, setReactionAnchor] = useState(null)
   const [isPressing, setIsPressing] = useState(false)
   const [isSeekingAudio, setIsSeekingAudio] = useState(false)
@@ -220,9 +222,18 @@ export default function MessageBubble({
   const bubbleRef = useRef(null)
   const status = STATUS_META[message.status] ?? STATUS_META.sent
   const isNudge = message.kind === 'nudge'
+  const imageFailed =
+    Boolean(message.attachmentUrl) &&
+    imageFailedSrc === message.attachmentUrl
   const isAudio = message.kind === 'audio'
-  const isImage = message.kind === 'image' && Boolean(message.attachmentUrl)
+  const isImage =
+    message.kind === 'image' &&
+    Boolean(message.attachmentUrl || message.attachmentId)
   const isVideo = isVideoMessage(message)
+  const isFile = message.kind === 'file' && !isVideo
+  const fileName = String(
+    message.statusMeta?.fileName || message.text || 'Archivo',
+  ).trim()
   const isStatusReaction = message.kind === 'status_reaction'
   const isStatusReply = message.kind === 'status_reply'
   const hasStatusContext = isStatusReaction || isStatusReply
@@ -270,7 +281,7 @@ export default function MessageBubble({
   }
   const isWaiting = message.status === 'pending'
   const locationUrl =
-    isNudge || isAudio || isImage || isVideo || hasStatusContext
+    isNudge || isAudio || isImage || isVideo || isFile || hasStatusContext
       ? null
       : locationUrlFromText(message.text)
   const nudgeText = isOwn
@@ -644,8 +655,10 @@ export default function MessageBubble({
     <div
       id={`message-${message.id}`}
       className={`message-row ${isOwn ? 'is-own' : ''} ${
-        isWaiting ? 'is-waiting' : ''
-      } ${highlighted ? 'is-highlighted' : ''} ${
+        disableEntryAnimation ? 'no-entry-animation' : ''
+      } ${isWaiting ? 'is-waiting' : ''} ${
+        highlighted ? 'is-highlighted' : ''
+      } ${
         selectionMode ? 'is-selection-mode' : ''
       } ${selectionMode && selected ? 'is-selected' : ''} ${
         isPressing ? 'is-pressing' : ''
@@ -809,16 +822,12 @@ export default function MessageBubble({
               <span>{nudgeText}</span>
             </>
           ) : isAudio ? (
-            <Suspense
-              fallback={<div className="audio-player" aria-hidden="true" />}
-            >
-              <AudioMessagePlayer
-                src={message.attachmentUrl}
-                durationMs={message.audioDurationMs}
-                isOwn={isOwn}
-                onSeekingChange={handleAudioSeekingChange}
-              />
-            </Suspense>
+            <AudioMessagePlayer
+              src={message.attachmentUrl}
+              durationMs={message.audioDurationMs}
+              isOwn={isOwn}
+              onSeekingChange={handleAudioSeekingChange}
+            />
           ) : isVideo ? (
             <>
               <ChatVideoCard
@@ -866,9 +875,15 @@ export default function MessageBubble({
                     className="message-bubble__image"
                     src={message.attachmentUrl}
                     alt={isOwn ? 'Foto enviada' : 'Foto recibida'}
-                    loading="lazy"
+                    loading={disableEntryAnimation ? 'lazy' : 'eager'}
+                    fetchPriority={
+                      disableEntryAnimation ? 'auto' : 'high'
+                    }
+                    decoding="async"
                     draggable={false}
-                    onError={() => setImageFailed(true)}
+                    onError={() =>
+                      setImageFailedSrc(message.attachmentUrl || '')
+                    }
                   />
                 )}
               </button>
@@ -885,6 +900,49 @@ export default function MessageBubble({
                     onClose={() => setLightboxOpen(false)}
                   />
                 </Suspense>
+              )}
+            </>
+          ) : isFile ? (
+            <>
+              {message.attachmentUrl ? (
+                <a
+                  className="message-location message-file"
+                  href={message.attachmentUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  download={fileName}
+                  draggable={false}
+                  title="Abrir archivo"
+                >
+                  <span
+                    className="message-location__pin"
+                    aria-hidden="true"
+                  >
+                    <FileText size={17} />
+                  </span>
+                  <span className="message-location__body">
+                    <strong>{fileName}</strong>
+                    <span>{isOwn ? 'Archivo enviado' : 'Abrir archivo'}</span>
+                  </span>
+                </a>
+              ) : (
+                <span className="message-location message-file">
+                  <span
+                    className="message-location__pin"
+                    aria-hidden="true"
+                  >
+                    <FileText size={17} />
+                  </span>
+                  <span className="message-location__body">
+                    <strong>{fileName}</strong>
+                    <span>Preparando archivo…</span>
+                  </span>
+                </span>
+              )}
+              {attachmentCaption(message) && (
+                <p className="message-bubble__caption">
+                  {attachmentCaption(message)}
+                </p>
               )}
             </>
           ) : locationUrl ? (
@@ -996,3 +1054,23 @@ export default function MessageBubble({
     </div>
   )
 }
+
+/**
+ * Las burbujas que no cambiaron no se vuelven a renderizar cuando llega un
+ * mensaje o una reacción: evita recorrer todo el historial en gama baja.
+ */
+function areMessageBubblePropsEqual(previous, next) {
+  return (
+    previous.message === next.message &&
+    previous.isOwn === next.isOwn &&
+    previous.senderName === next.senderName &&
+    previous.currentUserId === next.currentUserId &&
+    previous.disableEntryAnimation === next.disableEntryAnimation &&
+    previous.replyTo === next.replyTo &&
+    previous.highlighted === next.highlighted &&
+    previous.selectionMode === next.selectionMode &&
+    previous.selected === next.selected
+  )
+}
+
+export default memo(MessageBubble, areMessageBubblePropsEqual)

@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { createElement, lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Ban,
   CheckCheck,
@@ -25,10 +25,15 @@ import {
 } from '../utils/chat'
 import { formatLastSeen } from '../utils/format'
 import { scheduleIdle } from '../utils/scheduling'
+import {
+  getLoadedChatThread,
+  loadChatThread,
+  preloadChatThread,
+} from '../utils/chatThreadLoader'
 import { getStatusAuthorId, groupStatusesByAuthor, isStatusActive } from '../utils/status'
 
 const ChatDecorSheet = lazy(() => import('../components/ChatDecorSheet'))
-const ChatThread = lazy(() => import('../components/ChatThread'))
+const LazyChatThread = lazy(loadChatThread)
 const ContactActionsSheet = lazy(() => import('../components/ContactActionsSheet'))
 const ContactPickerPanel = lazy(() => import('../components/ContactPickerPanel'))
 const StatusCarouselRestrictions = lazy(
@@ -163,12 +168,14 @@ export default function ChatsPage({ active = true }) {
     () =>
       scheduleIdle(
         () => {
-          import('../components/ChatThread').catch(() => {})
+          preloadChatThread().catch(() => {})
         },
         { delay: 80, timeout: 1200 },
       ),
     [],
   )
+
+  const loadedChatThread = getLoadedChatThread()
 
   const storesById = useMemo(
     () => new Map(stores.map((store) => [store.id, store])),
@@ -455,12 +462,21 @@ export default function ChatsPage({ active = true }) {
                 />
               }
             >
-              <ChatThread
-                key={activeConversation.id}
-                conversation={activeConversation}
-                store={activeStore}
-                onBack={() => selectConversation(null)}
-              />
+              {loadedChatThread ? (
+                createElement(loadedChatThread, {
+                  key: activeConversation.id,
+                  conversation: activeConversation,
+                  store: activeStore,
+                  onBack: () => selectConversation(null),
+                })
+              ) : (
+                <LazyChatThread
+                  key={activeConversation.id}
+                  conversation={activeConversation}
+                  store={activeStore}
+                  onBack={() => selectConversation(null)}
+                />
+              )}
             </Suspense>
           ) : (
             <>

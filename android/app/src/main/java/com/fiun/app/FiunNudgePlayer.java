@@ -15,6 +15,7 @@ import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.ToneGenerator;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -127,6 +128,27 @@ final class FiunNudgePlayer {
         String senderName,
         String nudgeId
     ) {
+        show(context, senderName, nudgeId, "", "");
+    }
+
+    static synchronized void show(
+        Context context,
+        String senderName,
+        String nudgeId,
+        String conversationId,
+        String senderId
+    ) {
+        show(context, senderName, nudgeId, conversationId, senderId, "");
+    }
+
+    static synchronized void show(
+        Context context,
+        String senderName,
+        String nudgeId,
+        String conversationId,
+        String senderId,
+        String sentAt
+    ) {
         if (context == null || !areNudgesEnabled(context)) return;
         if (isDuplicate(context, nudgeId)) return;
 
@@ -136,9 +158,23 @@ final class FiunNudgePlayer {
         wakeScreen(appContext);
         playAlarmSound(appContext);
         vibrateStrongly(appContext);
-        postNudgeNotification(appContext, senderName, nudgeId);
+        postNudgeNotification(
+            appContext,
+            senderName,
+            nudgeId,
+            conversationId,
+            senderId,
+            sentAt
+        );
         // Nunca abrimos Fiun encima del bloqueo ni de otras apps: solo aviso.
-        storePendingNudge(appContext, senderName, nudgeId);
+        storePendingNudge(
+            appContext,
+            senderName,
+            nudgeId,
+            conversationId,
+            senderId,
+            sentAt
+        );
     }
 
     static synchronized void stop(Context context) {
@@ -180,12 +216,21 @@ final class FiunNudgePlayer {
     private static void storePendingNudge(
         Context context,
         String senderName,
-        String nudgeId
+        String nudgeId,
+        String conversationId,
+        String senderId,
+        String sentAt
     ) {
         prefs(context)
             .edit()
             .putString("pendingNudgeSender", senderName == null ? "" : senderName)
             .putString("pendingNudgeId", nudgeId == null ? "" : nudgeId)
+            .putString(
+                "pendingNudgeConversationId",
+                conversationId == null ? "" : conversationId
+            )
+            .putString("pendingNudgeSenderId", senderId == null ? "" : senderId)
+            .putString("pendingNudgeSentAt", sentAt == null ? "" : sentAt)
             .putLong("pendingNudgeAt", System.currentTimeMillis())
             .apply();
     }
@@ -485,7 +530,10 @@ final class FiunNudgePlayer {
     private static void postNudgeNotification(
         Context context,
         String senderName,
-        String nudgeId
+        String nudgeId,
+        String conversationId,
+        String senderId,
+        String sentAt
     ) {
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -497,6 +545,18 @@ final class FiunNudgePlayer {
             return;
         }
 
+        String name = senderName == null || senderName.trim().isEmpty()
+            ? "Alguien"
+            : senderName;
+        String conversation = conversationId == null
+            ? ""
+            : conversationId.trim();
+        String sender = senderId == null ? "" : senderId.trim();
+        String nudge = nudgeId == null ? "" : nudgeId.trim();
+        String text = "Alguien".equals(name)
+            ? "Abre Fiun para ver quién te busca."
+            : name + " te ha enviado un zumbido.";
+
         Intent open = new Intent(context, MainActivity.class);
         open.setFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK |
@@ -504,21 +564,43 @@ final class FiunNudgePlayer {
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
         );
         open.putExtra("fiun_nudge", true);
-        if (nudgeId != null) open.putExtra("fiun_nudge_id", nudgeId);
+        if (!nudge.isEmpty()) open.putExtra("fiun_nudge_id", nudge);
+        if (!conversation.isEmpty() || !sender.isEmpty()) {
+            open.putExtra(FiunNotificationRouter.EXTRA_OPEN_CHAT, true);
+            open.putExtra(
+                FiunNotificationRouter.EXTRA_CONVERSATION_ID,
+                conversation
+            );
+            open.putExtra(FiunNotificationRouter.EXTRA_SENDER_ID, sender);
+            open.putExtra(FiunNotificationRouter.EXTRA_SENDER_NAME, name);
+            open.putExtra(FiunNotificationRouter.EXTRA_MESSAGE_ID, nudge);
+            open.putExtra(
+                FiunNotificationRouter.EXTRA_BODY,
+                "Te ha enviado un zumbido"
+            );
+            open.putExtra(FiunNotificationRouter.EXTRA_TYPE, "nudge");
+            open.putExtra(FiunNotificationRouter.EXTRA_KIND, "nudge");
+            open.putExtra(
+                FiunNotificationRouter.EXTRA_SENT_AT,
+                sentAt == null ? "" : sentAt
+            );
+        }
 
+        int requestCode = !nudge.isEmpty()
+            ? (nudge.hashCode() & 0x7fffffff)
+            : 7401;
         PendingIntent contentIntent = PendingIntent.getActivity(
             context,
-            7401,
+            requestCode,
             open,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        String name = senderName == null || senderName.trim().isEmpty()
-            ? "Alguien"
-            : senderName;
-        String text = "Alguien".equals(name)
-            ? "Abre Fiun para ver quién te busca."
-            : name + " te ha enviado un zumbido.";
+        Bundle extraData = new Bundle();
+        extraData.putString("fiun_conversation_id", conversation);
+        extraData.putString("fiun_sender_id", sender);
+        extraData.putString("fiun_sender_name", name);
+        extraData.putString("fiun_notification_type", "nudge");
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(
             context,
@@ -540,7 +622,8 @@ final class FiunNudgePlayer {
             .setContentIntent(contentIntent)
             .setDefaults(0)
             .setAutoCancel(true)
-            .setTimeoutAfter(45_000);
+            .setTimeoutAfter(45_000)
+            .addExtras(extraData);
 
         try {
             NotificationManagerCompat.from(context).notify(

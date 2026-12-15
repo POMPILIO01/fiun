@@ -14,9 +14,10 @@ import { isStatusActive, statusAllowsDownload } from '../utils/status'
  */
 
 const DB_NAME = 'fiun-offline-v1'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const SNAPSHOT_STORE = 'snapshots'
 const OUTBOX_STORE = 'outbox'
+const ATTACHMENTS_STORE = 'outbox_attachments'
 
 const LS_SNAPSHOT_PREFIX = 'fiun-offline-snapshot'
 const LS_OUTBOX_PREFIX = 'fiun-offline-outbox'
@@ -36,6 +37,8 @@ let databasePromise = null
 // Mientras una cuenta está cerrada, cualquier escritura tardía de su caché se
 // ignora. Se vuelve a habilitar al iniciar una nueva sesión de esa cuenta.
 const clearedUsers = new Set()
+// Respaldo mínimo si IndexedDB no está disponible (solo dura la sesión).
+const attachmentMemory = new Map()
 
 /** Habilita las escrituras de caché para una cuenta al iniciar sesión. */
 export function beginOfflineSession(userId) {
@@ -109,6 +112,10 @@ function openDatabase() {
 
         if (!database.objectStoreNames.contains(OUTBOX_STORE)) {
           database.createObjectStore(OUTBOX_STORE, { keyPath: 'userId' })
+        }
+
+        if (!database.objectStoreNames.contains(ATTACHMENTS_STORE)) {
+          database.createObjectStore(ATTACHMENTS_STORE, { keyPath: 'id' })
         }
       }
 
@@ -341,19 +348,135 @@ export async function writeCachedSnapshot(
 
   const full = normalized ? snapshot : normalizeSnapshot(snapshot, userId)
 
+  // La copia compacta de localStorage se escribe primero y de forma síncrona:
+  // así un evento recién llegado ya está en la caché local aunque IndexedDB
+  // tarde en abrir o el teléfono tenga poca CPU.
+  for (const limits of LS_LIMITS) {
+    const compact = normalizeSnapshot(full, userId, limits)
+    if (writeLocalJson(snapshotKey(userId), compact)) break
+  }
+
   await runStore(SNAPSHOT_STORE, 'readwrite', (store) => store.put(full))
 
   if (clearedUsers.has(userId)) {
+    removeStoredKeys(LS_SNAPSHOT_PREFIX, userId)
     await runStore(SNAPSHOT_STORE, 'readwrite', (store) =>
       store.delete(userId),
     )
-    return
+  }
+}
+
+/**
+ * Actualiza al instante la copia compacta local con una o varias
+ * conversaciones/contactos recién llegados (tiempo real o notificación).
+ * No espera a IndexedDB ni a un render de React: el siguiente arranque lee
+ * esta copia de forma síncrona. La «foto» completa de IndexedDB se reescribe
+ * después en tiempo libre.
+ */
+export function patchCachedSnapshot(
+  userId,
+  { conversations = [], stores = [] } = {},
+) {
+  if (!userId || clearedUsers.has(userId)) return false
+
+  const safeConversations = Array.isArray(conversations)
+    ? conversations.filter((conversation) => conversation?.id && conversation.storeId)
+    : []
+  const safeStores = Array.isArray(stores)
+    ? stores.filter((store) => store?.id)
+    : []
+
+  if (safeConversations.length === 0 && safeStores.length === 0) return false
+
+  const existing = readCachedSnapshotSync(userId)
+  const base = existing ?? {
+    version: SNAPSHOT_VERSION,
+    userId,
+    savedAt: 0,
+    contacts: [],
+    follow: {
+      states: [],
+      requests: [],
+      contacts: [],
+      blocked: [],
+    },
+    conversations: [],
+    statuses: [],
+  }
+
+  const contactMap = new Map(
+    cleanContacts(base.contacts).map((contact) => [contact.id, contact]),
+  )
+
+  for (const store of safeStores) {
+    const current = contactMap.get(store.id)
+    contactMap.set(store.id, { ...(current ?? {}), ...store })
+  }
+
+  const list = cleanList(base.conversations).map((conversation) => ({
+    ...conversation,
+    messages: cleanList(conversation.messages),
+  }))
+
+  for (const conversation of safeConversations) {
+    let index = list.findIndex((item) => item.id === conversation.id)
+    if (
+      index < 0 &&
+      conversation.storeId &&
+      String(conversation.id).startsWith('notif-')
+    ) {
+      index = list.findIndex(
+        (item) =>
+          item.storeId === conversation.storeId &&
+          String(item.id).startsWith('notif-'),
+      )
+    } else if (index < 0) {
+      index = list.findIndex(
+        (item) =>
+          item.storeId === conversation.storeId &&
+          String(item.id).startsWith('notif-'),
+      )
+    }
+
+    const current = index >= 0 ? list[index] : null
+    const messagesById = new Map(
+      cleanList(current?.messages).map((message) => [message.id, message]),
+    )
+
+    for (const message of cleanList(conversation.messages)) {
+      if (message?.id) messagesById.set(message.id, message)
+    }
+
+    const merged = {
+      ...(current ?? {}),
+      ...conversation,
+      messages: [...messagesById.values()],
+    }
+
+    if (index >= 0) list[index] = merged
+    else list.unshift(merged)
+  }
+
+  const next = {
+    ...base,
+    savedAt: Date.now(),
+    contacts: [...contactMap.values()],
+    conversations: list,
+    follow: base.follow ?? {
+      states: [],
+      requests: [],
+      contacts: [],
+      blocked: [],
+    },
+    statuses: base.statuses ?? [],
   }
 
   for (const limits of LS_LIMITS) {
-    const compact = normalizeSnapshot(full, userId, limits)
-    if (writeLocalJson(snapshotKey(userId), compact)) return
+    const compact = normalizeSnapshot(next, userId, limits)
+    if (writeLocalJson(snapshotKey(userId), compact)) return true
   }
+
+  return false
 }
 
 function normalizePendingMessages(messages) {
@@ -364,13 +487,24 @@ function normalizePendingMessages(messages) {
         message.conversationId &&
         typeof message.text === 'string',
     )
-    .map((message) => ({
-      ...message,
-      kind: message.kind ?? 'text',
-      status: 'pending',
-      pending: true,
-      failed: false,
-    }))
+    .map((message) => {
+      const next = {
+        ...message,
+        kind: message.kind ?? 'text',
+        status: 'pending',
+        pending: true,
+        failed: false,
+      }
+
+      // Los adjuntos pendientes guardan el archivo en IndexedDB; la URL
+      // temporal del objeto no debe persistirse entre sesiones.
+      if (message.attachmentId) {
+        const url = String(next.attachmentUrl ?? '')
+        if (!url || url.startsWith('blob:')) next.attachmentUrl = ''
+      }
+
+      return next
+    })
     .slice(-100)
 }
 
@@ -425,6 +559,103 @@ export function writePendingMessages(userId, messages) {
   ).catch(() => {})
 }
 
+function attachmentKey(userId, attachmentId) {
+  return `${userId}:${attachmentId}`
+}
+
+/**
+ * Guarda el archivo de un mensaje pendiente sin bloquear el hilo principal.
+ * Se usa IndexedDB (Blob/File) y, si no está disponible, memoria de sesión.
+ */
+export async function savePendingAttachment(userId, attachmentId, file) {
+  if (!userId || !attachmentId || !file || clearedUsers.has(userId)) {
+    return false
+  }
+
+  const key = attachmentKey(userId, attachmentId)
+  const record = {
+    id: key,
+    userId,
+    name: file.name || '',
+    type: file.type || '',
+    size: Number(file.size) || 0,
+    blob: file,
+    savedAt: Date.now(),
+  }
+
+  const stored = await runStore(
+    ATTACHMENTS_STORE,
+    'readwrite',
+    (store) => store.put(record),
+  )
+
+  if (stored) return true
+
+  attachmentMemory.set(key, record)
+  return true
+}
+
+/** Recupera el archivo de un mensaje pendiente (o null si ya no existe). */
+export async function readPendingAttachment(userId, attachmentId) {
+  if (!userId || !attachmentId) return null
+
+  const key = attachmentKey(userId, attachmentId)
+  const record = await runStore(
+    ATTACHMENTS_STORE,
+    'readonly',
+    (store) => store.get(key),
+  )
+  const blob = record?.blob ?? attachmentMemory.get(key)?.blob ?? null
+  return blob || null
+}
+
+/** Elimina un adjunto pendiente cuando ya se envió o se descartó. */
+export function deletePendingAttachment(userId, attachmentId) {
+  if (!userId || !attachmentId) return
+
+  const key = attachmentKey(userId, attachmentId)
+  attachmentMemory.delete(key)
+  runStore(ATTACHMENTS_STORE, 'readwrite', (store) => store.delete(key)).catch(
+    () => {},
+  )
+}
+
+async function clearPendingAttachments(userId) {
+  const prefix = `${userId}:`
+
+  for (const key of [...attachmentMemory.keys()]) {
+    if (key.startsWith(prefix)) attachmentMemory.delete(key)
+  }
+
+  const database = await openDatabase()
+  if (!database || !database.objectStoreNames.contains(ATTACHMENTS_STORE)) {
+    return
+  }
+
+  await new Promise((resolve) => {
+    try {
+      const transaction = database.transaction(
+        ATTACHMENTS_STORE,
+        'readwrite',
+      )
+      const request = transaction.objectStore(ATTACHMENTS_STORE).openCursor()
+
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        if (cursor.value?.userId === userId) cursor.delete()
+        cursor.continue()
+      }
+
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => resolve()
+      transaction.onabort = () => resolve()
+    } catch {
+      resolve()
+    }
+  })
+}
+
 function removeStoredKeys(prefix, userId) {
   const storage = getStorage()
   if (!storage) return
@@ -459,5 +690,6 @@ export async function clearOfflineCache(userId) {
   await Promise.all([
     runStore(SNAPSHOT_STORE, 'readwrite', (store) => store.delete(userId)),
     runStore(OUTBOX_STORE, 'readwrite', (store) => store.delete(userId)),
+    clearPendingAttachments(userId),
   ])
 }

@@ -63,7 +63,7 @@ export function locationUrlFromText(text) {
 
 /** Indica si un mensaje adjunta un vídeo (se guarda con kind = 'file'). */
 export function isVideoMessage(message) {
-  if (!message?.attachmentUrl) return false
+  if (!message?.attachmentUrl && !message?.attachmentId) return false
   if (message.kind === 'video') return true
   if (message.kind !== 'file') return false
 
@@ -92,6 +92,98 @@ export function messagePreview(message) {
   if (text.startsWith(LOCATION_PREFIX)) return 'Ubicación compartida'
 
   return text || 'Mensaje'
+}
+
+const INCOMING_PREVIEW_MAX = 68
+
+function collapsePreviewText(value) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim()
+}
+
+function truncatePreviewText(text, max = INCOMING_PREVIEW_MAX) {
+  if (text.length <= max) return text
+  return `${text.slice(0, max - 1).trimEnd()}…`
+}
+
+/**
+ * Texto breve del aviso flotante cuando llega un mensaje.
+ *
+ * Los adjuntos se anuncian por su tipo y los textos largos se recortan para
+ * que el banner quepa siempre en una sola línea, también en móviles pequeños.
+ * Acepta tanto mensajes ya mapeados como filas crudas de Supabase.
+ */
+export function incomingMessagePreview(message) {
+  if (!message) return 'Nuevo mensaje'
+
+  const kind = message.kind ?? 'text'
+  const meta =
+    message.statusMeta && typeof message.statusMeta === 'object'
+      ? message.statusMeta
+      : message.status_meta && typeof message.status_meta === 'object'
+        ? message.status_meta
+        : {}
+  const text = collapsePreviewText(message.text ?? message.body)
+
+  if (kind === 'audio') return 'Nota de voz'
+  if (kind === 'image') return 'Foto'
+  if (kind === 'nudge') return 'Zumbido'
+  if (
+    kind === 'video' ||
+    isVideoMessage({
+      ...message,
+      attachmentUrl: message.attachmentUrl ?? message.attachment_url ?? '',
+      statusMeta: meta,
+    })
+  ) {
+    return 'Vídeo'
+  }
+  if (kind === 'file') return 'Archivo'
+  if (kind === 'status_reaction') {
+    const emoji = collapsePreviewText(meta.emoji)
+    const label = collapsePreviewText(meta.label)
+    if (emoji || label) {
+      return `Reaccionó a tu estado${emoji ? ` con ${emoji}` : ''}${
+        label ? ` ${label}` : ''
+      }`
+    }
+    return truncatePreviewText(text || 'Reaccionó a tu estado')
+  }
+  if (kind === 'status_reply') {
+    return truncatePreviewText(
+      text ? `Respondió a tu estado: ${text}` : 'Respondió a tu estado',
+    )
+  }
+  if (text.startsWith(LOCATION_PREFIX)) return 'Ubicación compartida'
+
+  return truncatePreviewText(text) || 'Nuevo mensaje'
+}
+
+/**
+ * Indica si la persona está viendo ahora mismo el chat del remitente.
+ *
+ * Se compara por conversación y, como respaldo, por contacto para cubrir los
+ * avisos que llegan desde el sondeo sin `conversationId`.
+ */
+export function isViewingChatFromSender(
+  navigation,
+  conversations,
+  { conversationId, senderId } = {},
+) {
+  const openConversationId = navigation?.activeConversationId
+
+  if (!openConversationId) return false
+  if (navigation.activeTab && navigation.activeTab !== 'chats') return false
+  if (navigation.panel || navigation.searchOpen || navigation.quickStatusId) {
+    return false
+  }
+
+  if (conversationId && openConversationId === conversationId) return true
+  if (!senderId || !Array.isArray(conversations)) return false
+
+  const openConversation = conversations.find(
+    (conversation) => conversation.id === openConversationId,
+  )
+  return openConversation?.storeId === senderId
 }
 
 /** Agrupa una lista ordenada de mensajes por día local. */

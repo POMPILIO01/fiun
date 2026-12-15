@@ -3851,18 +3851,22 @@
   z-index: 100;
   display: flex;
   align-items: center;
-  gap: 9px;
-  max-width: calc(100% - 32px);
-  padding: 10px 16px 10px 10px;
+  gap: 8px;
+  width: max-content;
+  max-width: min(440px, calc(100% - 32px));
+  min-width: 0;
+  padding: 8px 14px 8px 8px;
+  overflow: hidden;
   border-radius: 999px;
   background: color-mix(in srgb, var(--text) 92%, transparent);
   color: #ffffff;
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-md);
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.25;
   pointer-events: none;
   transform: translateX(-50%);
-  animation: toast-in 220ms ease;
+  animation: toast-life 2800ms both;
 }
 
 .app-shell.has-dock .toast {
@@ -3873,22 +3877,64 @@
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   background: var(--success);
   color: #ffffff;
 }
 
+.toast__text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Entrada y salida en una sola animación de compositor (opacity + transform),
+   sin estados intermedios de React ni filtros de desenfoque. */
+@keyframes toast-life {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale(0.97);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  7% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+    animation-timing-function: linear;
+  }
+
+  93% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+    animation-timing-function: ease-in;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, 8px, 0) scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none !important;
+    transform: translateX(-50%);
+  }
+}
+
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translate(-50%, 8px) scale(0.96);
+    transform: translate3d(-50%, 8px, 0);
   }
 
   to {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translate3d(-50%, 0, 0);
   }
 }
 

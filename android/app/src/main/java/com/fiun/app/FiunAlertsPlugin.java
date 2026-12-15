@@ -16,6 +16,8 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.firebase.FirebaseApp;
+import java.lang.ref.WeakReference;
+import org.json.JSONObject;
 
 /**
  * Zumbidos nativos, permisos de prioridad y configuración del vigilante que
@@ -26,6 +28,42 @@ public class FiunAlertsPlugin extends Plugin {
 
     private static final String PREFS = "fiun_native";
     private static final int PERMISSION_REQUEST = 7301;
+    private static WeakReference<FiunAlertsPlugin> instanceRef =
+        new WeakReference<>(null);
+
+    @Override
+    public void load() {
+        instanceRef = new WeakReference<>(this);
+    }
+
+    /** Avisa a JavaScript de que se pulsó una notificación (app abierta). */
+    static void notifyNotificationOpened() {
+        FiunAlertsPlugin plugin = instanceRef.get();
+        if (plugin == null) return;
+
+        try {
+            plugin.notifyListeners("notificationOpened", new JSObject());
+        } catch (Exception ignored) {
+            // La WebView aún no está lista; consumePendingNotification la recoge.
+        }
+    }
+
+    /** Entrega al WebView un mensaje/zumbido recibido por FCM al instante. */
+    static boolean notifyChatEvent(JSONObject event) {
+        FiunAlertsPlugin plugin = instanceRef.get();
+        if (plugin == null || event == null) return false;
+
+        try {
+            plugin.notifyListeners(
+                "chatEvent",
+                JSObject.fromJSONObject(event)
+            );
+            return true;
+        } catch (Exception ignored) {
+            // La WebView aún no está lista; se conserva en la cola pendiente.
+            return false;
+        }
+    }
 
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -46,10 +84,81 @@ public class FiunAlertsPlugin extends Plugin {
     public void notifyNudge(PluginCall call) {
         String senderName = call.getString("senderName", "Alguien");
         String nudgeId = call.getString("nudgeId", null);
+        String conversationId = call.getString("conversationId", "");
+        String senderId = call.getString("senderId", "");
 
-        FiunNudgePlayer.show(getContext(), senderName, nudgeId);
+        FiunNudgePlayer.show(
+            getContext(),
+            senderName,
+            nudgeId,
+            conversationId,
+            senderId
+        );
 
         call.resolve();
+    }
+
+    /** Informa a Android del chat que la WebView está mostrando ahora. */
+    @PluginMethod
+    public void setActiveChat(PluginCall call) {
+        String conversationId = call.getString("conversationId", "");
+        String senderId = call.getString("senderId", "");
+
+        FiunAppState.setActiveChat(conversationId, senderId);
+        call.resolve();
+    }
+
+    /**
+     * Quita de la barra de estado las notificaciones pendientes de un chat al
+     * abrirlo o al marcar sus mensajes como leídos.
+     */
+    @PluginMethod
+    public void clearChatNotifications(PluginCall call) {
+        String conversationId = call.getString("conversationId", "");
+        String senderId = call.getString("senderId", "");
+
+        FiunMessageNotifier.clearForConversation(
+            getContext(),
+            conversationId,
+            senderId
+        );
+        call.resolve();
+    }
+
+    /** Devuelve y consume el chat de la última notificación pulsada. */
+    @PluginMethod
+    public void consumePendingNotification(PluginCall call) {
+        JSONObject pending = FiunNotificationRouter.consumePending(
+            getContext()
+        );
+
+        if (pending == null) {
+            call.resolve(new JSObject());
+            return;
+        }
+
+        try {
+            call.resolve(JSObject.fromJSONObject(pending));
+        } catch (Exception ignored) {
+            call.resolve(new JSObject());
+        }
+    }
+
+    /** Devuelve los mensajes/zumbidos recibidos por FCM en segundo plano. */
+    @PluginMethod
+    public void consumePendingChatEvents(PluginCall call) {
+        JSObject result = new JSObject();
+
+        try {
+            result.put(
+                "events",
+                FiunNotificationRouter.consumePendingEvents(getContext())
+            );
+        } catch (Exception ignored) {
+            result.put("events", new org.json.JSONArray());
+        }
+
+        call.resolve(result);
     }
 
     /** Sonido y vibración nativos cuando Fiun ya está en primer plano. */
@@ -115,9 +224,15 @@ public class FiunAlertsPlugin extends Plugin {
                 .remove("seenMessageIds")
                 .remove("pendingNudgeSender")
                 .remove("pendingNudgeId")
+                .remove("pendingNudgeConversationId")
+                .remove("pendingNudgeSenderId")
+                .remove("pendingNudgeSentAt")
                 .remove("pendingNudgeAt")
                 .remove("watcherStaleToken")
                 .apply();
+
+            FiunNotificationRouter.clearPendingEvents(getContext());
+            FiunNotificationRouter.clearPending(getContext());
 
             JSObject result = statusObject();
             result.put("watcher", false);
@@ -185,18 +300,33 @@ public class FiunAlertsPlugin extends Plugin {
         SharedPreferences preferences = prefs();
         String senderName = preferences.getString("pendingNudgeSender", "");
         String nudgeId = preferences.getString("pendingNudgeId", "");
+        String conversationId = preferences.getString(
+            "pendingNudgeConversationId",
+            ""
+        );
+        String senderId = preferences.getString(
+            "pendingNudgeSenderId",
+            ""
+        );
+        String sentAt = preferences.getString("pendingNudgeSentAt", "");
         long at = preferences.getLong("pendingNudgeAt", 0);
 
         preferences
             .edit()
             .remove("pendingNudgeSender")
             .remove("pendingNudgeId")
+            .remove("pendingNudgeConversationId")
+            .remove("pendingNudgeSenderId")
+            .remove("pendingNudgeSentAt")
             .remove("pendingNudgeAt")
             .apply();
 
         JSObject result = new JSObject();
         result.put("senderName", senderName);
         result.put("nudgeId", nudgeId);
+        result.put("conversationId", conversationId);
+        result.put("senderId", senderId);
+        result.put("sentAt", sentAt);
         result.put("at", at);
         call.resolve(result);
     }
@@ -213,6 +343,9 @@ public class FiunAlertsPlugin extends Plugin {
                 .edit()
                 .remove("pendingNudgeSender")
                 .remove("pendingNudgeId")
+                .remove("pendingNudgeConversationId")
+                .remove("pendingNudgeSenderId")
+                .remove("pendingNudgeSentAt")
                 .remove("pendingNudgeAt")
                 .apply();
         }

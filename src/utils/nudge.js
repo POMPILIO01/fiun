@@ -92,7 +92,7 @@ export function showNudgeNotification(senderName) {
  * Notificación del sistema para mensajes nuevos en escritorio. Igual que la
  * del zumbido, solo aparece cuando la ventana no tiene el foco.
  */
-export function showMessageNotification(senderName, body) {
+export function showMessageNotification(senderName, body, options = {}) {
   try {
     if (
       typeof window === 'undefined' ||
@@ -110,7 +110,7 @@ export function showMessageNotification(senderName, body) {
     const icon = new URL('fiun-icon-192.png', document.baseURI).href
     const notification = new window.Notification(name, {
       body: String(body ?? '').trim() || 'Te ha enviado un mensaje.',
-      tag: 'fiun-message',
+      tag: options.tag || 'fiun-message',
       renotify: true,
       icon,
       badge: icon,
@@ -119,6 +119,11 @@ export function showMessageNotification(senderName, body) {
     notification.onclick = () => {
       window.focus()
       notification.close()
+      try {
+        options.onClick?.()
+      } catch {
+        // El aviso se cierra igualmente.
+      }
     }
 
     return true
@@ -154,9 +159,9 @@ export async function wakeScreenForNudge() {
 }
 
 /** Tono de notificación activo cuando llega un mensaje de texto. */
-export function playReceiveBeep() {
+export function playReceiveBeep(volumeScale = 1) {
   try {
-    return playNotificationSound()
+    return playNotificationSound(undefined, volumeScale)
   } catch {
     // El mensaje se recibe igualmente.
     return false

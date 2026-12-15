@@ -22,6 +22,7 @@ const NETWORK_ERROR_PATTERNS = [
   'networkerror',
   'offline',
   'internet connection',
+  'no se pudo conectar con el servidor',
   'err_internet_disconnected',
   'err_network_changed',
   'econnreset',

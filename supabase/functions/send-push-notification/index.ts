@@ -308,6 +308,23 @@ function messagePreview(
     .replace(/\s+/g, ' ')
     .trim()
 
+  if (kind === 'image') {
+    if (!text || text === 'Foto') return '📷 Foto'
+    return text.length > 160 ? `${text.slice(0, 157)}…` : text
+  }
+
+  if (kind === 'file') {
+    const mime = String(statusMeta?.mimeType ?? '').toLowerCase()
+    const video =
+      statusMeta?.mediaType === 'video' || mime.startsWith('video/')
+    if (video) {
+      if (!text || text === 'Vídeo' || text === 'Video') return '🎥 Vídeo'
+      return text.length > 160 ? `${text.slice(0, 157)}…` : text
+    }
+    if (!text || text === 'Archivo') return '📎 Archivo'
+    return text.length > 160 ? `${text.slice(0, 157)}…` : text
+  }
+
   if (kind === 'status_reaction') {
     if (text) return text.length > 160 ? `${text.slice(0, 157)}…` : text
 
@@ -376,7 +393,7 @@ function buildFcmMessage(
         ttl: '600s',
         collapse_key:
           data.type === 'message'
-            ? `fiun_conversation_${data.conversation_id}`
+            ? `fiun_conversation_${data.chat_id || data.conversation_id}`
             : undefined,
       },
     }
@@ -559,25 +576,42 @@ Deno.serve(async (request) => {
       !isActivity && record.kind === 'status_reaction'
         ? String(statusMeta?.reaction ?? '')
         : ''
+    const recordId = String(record.id ?? '')
+    const messageKind = isNudge
+      ? 'nudge'
+      : isActivity
+        ? ''
+        : String(record.kind ?? 'text')
+    const attachmentDuration = Number(record.attachment_duration_ms)
     const data: Record<string, string> = {
       type: notificationType,
       sender_id: senderId,
+      senderId,
       sender_name: senderName,
       conversation_id: conversationId,
-      // En actividad se usa el id del aviso también como message_id para que
-      // las versiones antiguas de Fiun lo traten como un mensaje normal.
-      // En reacciones a estados se incluye el emoji para que un cambio de
-      // reacción genere un aviso nuevo y no se descarte como duplicado.
-      message_id: reactionKey
-        ? `${String(record.id ?? '')}:${reactionKey}`
-        : String(record.id ?? ''),
-      nudge_id: isNudge ? String(record.id ?? '') : '',
+      chat_id: conversationId,
+      chatId: conversationId,
+      // El id real permite pintar/actualizar el mensaje al instante en el
+      // chat (también en reacciones a estados). dedupe_id conserva el emoji
+      // para que un cambio de reacción genere un aviso nuevo.
+      message_id: recordId,
+      dedupe_id: reactionKey ? `${recordId}:${reactionKey}` : recordId,
+      record_id: recordId,
+      message_kind: messageKind,
+      kind: messageKind,
+      attachment_url: String(record.attachment_url ?? ''),
+      audio_duration_ms: Number.isFinite(attachmentDuration)
+        ? String(Math.max(0, Math.round(attachmentDuration)))
+        : '',
+      reply_to_id: String(record.reply_to_id ?? ''),
+      status_meta: statusMeta ? JSON.stringify(statusMeta) : '',
+      nudge_id: isNudge || messageKind === 'nudge' ? recordId : '',
       status_id: isActivity
         ? String(record.status_id ?? '')
         : String(statusMeta?.statusId ?? ''),
-      activity_id: isActivity ? String(record.id ?? '') : '',
+      activity_id: isActivity ? recordId : '',
       activity_kind: isActivity ? String(record.kind ?? '') : '',
-      follow_request_id: isFollowRequest ? String(record.id ?? '') : '',
+      follow_request_id: isFollowRequest ? recordId : '',
       body,
       sent_at: String(record.created_at ?? new Date().toISOString()),
     }

@@ -1,4 +1,15 @@
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Fragment,
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Capacitor } from '@capacitor/core'
 import {
   Camera as CameraPlugin,
@@ -9,6 +20,7 @@ import {
 } from '@capacitor/camera'
 import {
   AlertCircle,
+  ArrowDown,
   ArrowLeft,
   Ban,
   Bell,
@@ -51,6 +63,12 @@ import {
 } from '../utils/chat'
 import { framingStyle, resolveFraming } from '../utils/framing'
 import { formatTime, normalizeText } from '../utils/format'
+import {
+  MAX_GALLERY_SELECTION,
+  yieldToMainThread,
+} from '../utils/mediaGallery'
+import { isBrowserOnline } from '../utils/network'
+import AudioMessagePlayer from './AudioMessagePlayer'
 import ChatBackgroundArt from './ChatBackgroundArt'
 import ChatMediaPreview from './ChatMediaPreview'
 import ChatMediaTile from './ChatMediaTile'
@@ -59,7 +77,6 @@ import MessageBubble from './MessageBubble'
 import MessagePreview from './MessagePreview'
 import Sheet from './Sheet'
 
-const AudioMessagePlayer = lazy(() => import('./AudioMessagePlayer'))
 const ChatBackgroundSheet = lazy(() => import('./ChatBackgroundSheet'))
 const ForwardSheet = lazy(() => import('./ForwardSheet'))
 const ImageLightbox = lazy(() => import('./ImageLightbox'))
@@ -123,6 +140,126 @@ const QUICK_EMOJIS = [
   '🍀',
   '🌙',
 ]
+
+/**
+ * Panel de guiños aislado en su propio componente memorizado: insertar emojis
+ * solo actualiza el borrador y no vuelve a reconciliar la cuadrícula.
+ */
+const QuickEmojiPanel = memo(function QuickEmojiPanel({
+  panelRef,
+  onPick,
+  onClose,
+}) {
+  return (
+    <div
+      ref={panelRef}
+      id="chat-emojis"
+      className="composer__emoji-pop"
+      role="dialog"
+      aria-label="Guiños y emojis"
+    >
+      <div className="composer__emoji-head">
+        <span>Guiños rápidos</span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Cerrar guiños y emojis"
+        >
+          <X size={14} aria-hidden="true" />
+        </button>
+      </div>
+      <div className="composer__emoji-grid">
+        {QUICK_EMOJIS.map((emoji) => (
+          <button
+            key={emoji}
+            type="button"
+            onClick={() => onPick(emoji)}
+            aria-label={`Insertar ${emoji}`}
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+})
+
+/**
+ * Lista de burbujas memorizada: escribir o insertar emojis en el compositor no
+ * recorre ni reconcilia el historial de mensajes en teléfonos de gama baja.
+ */
+function ThreadMessageGroups({
+  messageGroups,
+  initialMessageIds,
+  currentUserId,
+  senderName,
+  messagesById,
+  highlightedMessageId,
+  selectionMode,
+  selectedMessageIds,
+  onToggleSelect,
+  onOpenActions,
+  onOpenMedia,
+  onJumpToMessage,
+  onReply,
+  onForward,
+  onReact,
+}) {
+  return messageGroups.map((group) => (
+    <Fragment key={group.key}>
+      <div
+        className="thread-day"
+        role="separator"
+        aria-label={`Mensajes del ${group.label}`}
+      >
+        <span>{group.label}</span>
+      </div>
+      {group.messages.map((message) => (
+        <MessageBubble
+          key={message.id}
+          message={message}
+          disableEntryAnimation={initialMessageIds.has(message.id)}
+          isOwn={message.senderId === currentUserId}
+          senderName={senderName}
+          currentUserId={currentUserId}
+          replyTo={
+            message.replyToId
+              ? (messagesById.get(message.replyToId) ?? null)
+              : null
+          }
+          highlighted={highlightedMessageId === message.id}
+          selectionMode={selectionMode}
+          selected={selectedMessageIds.has(message.id)}
+          onToggleSelect={onToggleSelect}
+          onOpenActions={onOpenActions}
+          onOpenMedia={onOpenMedia}
+          onJumpToMessage={onJumpToMessage}
+          onReply={onReply}
+          onForward={onForward}
+          onReact={onReact}
+        />
+      ))}
+    </Fragment>
+  ))
+}
+
+function areMessageGroupsEqual(previous, next) {
+  return (
+    previous.messageGroups === next.messageGroups &&
+    previous.initialMessageIds === next.initialMessageIds &&
+    previous.currentUserId === next.currentUserId &&
+    previous.senderName === next.senderName &&
+    previous.messagesById === next.messagesById &&
+    previous.highlightedMessageId === next.highlightedMessageId &&
+    previous.selectionMode === next.selectionMode &&
+    previous.selectedMessageIds === next.selectedMessageIds
+  )
+}
+
+const MemoizedThreadMessageGroups = memo(
+  ThreadMessageGroups,
+  areMessageGroupsEqual,
+)
 
 const MEDIA_FORMAT_TYPES = {
   jpg: 'image/jpeg',
@@ -226,12 +363,110 @@ function mediaFileFromResult(result, fallbackKind = 'image') {
   })()
 }
 
+let mediaItemSequence = 0
+
+function nextMediaItemId() {
+  mediaItemSequence += 1
+  return `media-item-${Date.now()}-${mediaItemSequence}`
+}
+
+/** Valida una foto o vídeo local y corrige el tipo si viene vacío. */
+function normalizeLocalMediaFile(file) {
+  if (!file) return null
+
+  let type = String(file.type ?? '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim()
+  let mediaFile = file
+  let kind = type.startsWith('video/')
+    ? 'video'
+    : type.startsWith('image/')
+      ? 'image'
+      : ''
+
+  if (!kind) {
+    const name = String(file.name ?? '').toLowerCase()
+    const extension = name.includes('.') ? name.split('.').pop() : ''
+    const guessed = MEDIA_FORMAT_TYPES[extension] ?? ''
+    if (guessed) {
+      type = guessed
+      kind = type.startsWith('video/') ? 'video' : 'image'
+      mediaFile = new File([file], file.name || `fiun-${kind}`, {
+        type,
+        lastModified: file.lastModified || Date.now(),
+      })
+    }
+  }
+
+  if (!kind) return null
+  return { mediaFile, kind }
+}
+
+function createLocalMediaItem(file, { resolution = '' } = {}) {
+  const normalized = normalizeLocalMediaFile(file)
+  if (!normalized) return null
+
+  return {
+    id: nextMediaItemId(),
+    file: normalized.mediaFile,
+    kind: normalized.kind,
+    resolution,
+    name:
+      normalized.mediaFile.name ||
+      (normalized.kind === 'video' ? 'Vídeo' : 'Foto'),
+  }
+}
+
+/**
+ * Convierte un resultado de la galería nativa en un elemento ligero: no lee
+ * el archivo todavía. Solo guarda la ruta y la miniatura nativa (si existe);
+ * el archivo pesado se materializa de uno en uno al enviar o encolar.
+ */
+function createNativeGalleryItem(result) {
+  if (!result) return null
+
+  const source = String(
+    result.webPath ||
+      (result.uri ? Capacitor.convertFileSrc(result.uri) : '') ||
+      '',
+  ).trim()
+  if (!source) return null
+
+  const format = String(result?.metadata?.format ?? '')
+    .toLowerCase()
+    .replace(/^\./, '')
+  const guessed = MEDIA_FORMAT_TYPES[format] ?? ''
+  const kind =
+    result.type === MediaType.Video || guessed.startsWith('video/')
+      ? 'video'
+      : 'image'
+  const rawThumbnail = String(result?.thumbnail ?? '').trim()
+  const thumbnailUrl = rawThumbnail
+    ? rawThumbnail.startsWith('data:')
+      ? rawThumbnail
+      : `data:image/jpeg;base64,${rawThumbnail}`
+    : ''
+
+  return {
+    id: nextMediaItemId(),
+    nativeItem: result,
+    sourceUrl: source,
+    kind,
+    resolution: result?.metadata?.resolution ?? '',
+    thumbnailUrl,
+    name: kind === 'video' ? 'Vídeo' : 'Foto',
+  }
+}
+
 export default function ChatThread({ conversation, store, onBack }) {
   const {
+    ackChatFocus,
     acceptFollowFromStore,
     acceptFollowRequest,
     blockContact,
     chatDecorations,
+    chatFocus,
     clearConversationMessages,
     currentUser,
     deleteMessages,
@@ -261,6 +496,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [capturingMedia, setCapturingMedia] = useState(false)
   const [mediaPreview, setMediaPreview] = useState(null)
   const [sendingPreview, setSendingPreview] = useState(false)
+  const [sendProgress, setSendProgress] = useState(null)
   const [uploadingImage, setUploadingImage] = useState(false)
   const [locating, setLocating] = useState(false)
   const [replyTarget, setReplyTarget] = useState(null)
@@ -278,9 +514,14 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [mediaOpen, setMediaOpen] = useState(false)
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [confirmAction, setConfirmAction] = useState(null)
+  const [newIncomingCount, setNewIncomingCount] = useState(0)
   const [messageWindow, setMessageWindow] = useState(MESSAGE_PAGE_SIZE)
   const bodyRef = useRef(null)
   const inputRef = useRef(null)
+  const draftRef = useRef('')
+  const cursorRef = useRef(null)
+  const pendingCursorRef = useRef(null)
+  const emojiButtonRef = useRef(null)
   const imageInputRef = useRef(null)
   const photoCaptureInputRef = useRef(null)
   const videoCaptureInputRef = useRef(null)
@@ -295,6 +536,13 @@ export default function ChatThread({ conversation, store, onBack }) {
   const menuButtonRef = useRef(null)
   const searchInputRef = useRef(null)
   const highlightTimerRef = useRef(0)
+  const pinnedToBottomRef = useRef(true)
+  const olderScrollAdjustRef = useRef(null)
+  const lastRenderedSignatureRef = useRef('')
+  const resizeObserverRef = useRef(null)
+  const [initialMessageIds] = useState(
+    () => new Set(conversation.messages.map((message) => message.id)),
+  )
   const hasDraft = Boolean(draft.trim())
   const isMuted = mutedConversationIds.has(conversation.id)
   const chatBackground = getChatBackground(
@@ -309,10 +557,17 @@ export default function ChatThread({ conversation, store, onBack }) {
     connection === 'pending_in' ||
     (connection === 'rejected' && followState?.direction !== 'out')
 
-  const peerMessages = conversation.messages.filter(
-    (message) => message.senderId !== currentUser.id,
+  const peerMessages = useMemo(
+    () =>
+      conversation.messages.filter(
+        (message) => message.senderId !== currentUser.id,
+      ),
+    [conversation.messages, currentUser.id],
   )
-  const vetoed = connected ? [] : peerMessages
+  const vetoed = useMemo(
+    () => (connected ? [] : peerMessages),
+    [connected, peerMessages],
+  )
   const visibleMessages = useMemo(
     () =>
       connected
@@ -470,6 +725,7 @@ export default function ChatThread({ conversation, store, onBack }) {
 
     function handlePointerDown(event) {
       if (emojiPanelRef.current?.contains(event.target)) return
+      if (emojiButtonRef.current?.contains(event.target)) return
       if (toolsButtonRef.current?.contains(event.target)) return
       setEmojiOpen(false)
     }
@@ -533,14 +789,6 @@ export default function ChatThread({ conversation, store, onBack }) {
   useEffect(() => {
     mediaPreviewRef.current = mediaPreview
   }, [mediaPreview])
-
-  useEffect(
-    () => () => {
-      const current = mediaPreviewRef.current
-      if (current?.url) URL.revokeObjectURL(current.url)
-    },
-    [],
-  )
 
   useEffect(() => {
     if (!menuOpen) return undefined
@@ -616,21 +864,175 @@ export default function ChatThread({ conversation, store, onBack }) {
     markChatRead,
   ])
 
+  // Nuevos mensajes/zumbidos recibidos con este chat abierto: incrementan el
+  // contador inferior sin notificación del sistema ni banner flotante.
   useEffect(() => {
+    function handleIncoming(event) {
+      const detail = event?.detail
+      if (!detail || detail.conversationId !== conversation.id) return
+      if (!detail.senderId || detail.senderId === currentUser.id) return
+      const amount = Math.max(1, Number(detail.count) || 1)
+      setNewIncomingCount((count) => Math.min(999, count + amount))
+    }
+
+    window.addEventListener('fiun:incoming-chat', handleIncoming)
+    return () =>
+      window.removeEventListener('fiun:incoming-chat', handleIncoming)
+  }, [conversation.id, currentUser.id])
+
+  // Coloca el hilo en el último mensaje antes de que el navegador pinte el
+  // primer frame. Así no se ve la conversación arriba ni salta después.
+  useLayoutEffect(() => {
     const body = bodyRef.current
-    if (!body) return undefined
+    if (!body) return
 
-    const frame = window.requestAnimationFrame(() => {
-      body.scrollTop = body.scrollHeight
-    })
+    const lastMessage = visibleMessages[visibleMessages.length - 1] ?? null
+    const signature = `${conversation.id}:${visibleMessages.length}:${
+      lastMessage?.id ?? ''
+    }`
+    const isInitial =
+      !lastRenderedSignatureRef.current ||
+      !lastRenderedSignatureRef.current.startsWith(`${conversation.id}:`)
 
-    return () => window.cancelAnimationFrame(frame)
-  }, [conversation.id, visibleMessages.length])
+    if (olderScrollAdjustRef.current) {
+      const adjust = olderScrollAdjustRef.current
+      olderScrollAdjustRef.current = null
+      body.scrollTop =
+        adjust.previousTop + (body.scrollHeight - adjust.previousHeight)
+      lastRenderedSignatureRef.current = signature
+      return
+    }
+
+    if (isInitial) {
+      pinnedToBottomRef.current = true
+      scrollBodyToBottom(body)
+      lastRenderedSignatureRef.current = signature
+      return
+    }
+
+    if (signature !== lastRenderedSignatureRef.current) {
+      const lastIsOwn = lastMessage?.senderId === currentUser.id
+      if (pinnedToBottomRef.current || lastIsOwn) {
+        pinnedToBottomRef.current = true
+        scrollBodyToBottom(body)
+      }
+      lastRenderedSignatureRef.current = signature
+    }
+  }, [conversation.id, currentUser.id, messageWindow, visibleMessages])
+
+  // Si el chat se abrió desde una notificación, reacción o zumbido, lleva el
+  // scroll directo al mensaje/evento reciente y lo resalta sin animación lenta.
+  useLayoutEffect(() => {
+    if (!chatFocus || chatFocus.conversationId !== conversation.id) return
+
+    const body = bodyRef.current
+    if (!body) return
+
+    const focusMessageId = chatFocus.messageId
+    if (!focusMessageId) {
+      pinnedToBottomRef.current = true
+      scrollBodyToBottom(body)
+      ackChatFocus?.(chatFocus.id)
+      return
+    }
+
+    const index = visibleMessages.findIndex(
+      (message) => message.id === focusMessageId,
+    )
+
+    if (index >= 0) {
+      const positionFromEnd = visibleMessages.length - index
+      if (positionFromEnd > messageWindow) {
+        window.requestAnimationFrame(() => setMessageWindow(positionFromEnd))
+        return
+      }
+    }
+
+    const target = document.getElementById(`message-${focusMessageId}`)
+    if (target) {
+      scrollBodyToMessage(body, target, { smooth: false })
+      highlightMessage(focusMessageId)
+      const distance = body.scrollHeight - body.scrollTop - body.clientHeight
+      pinnedToBottomRef.current = distance <= 90
+      ackChatFocus?.(chatFocus.id)
+    } else {
+      pinnedToBottomRef.current = true
+      scrollBodyToBottom(body)
+      ackChatFocus?.(chatFocus.id)
+    }
+  }, [
+    ackChatFocus,
+    chatFocus,
+    conversation.id,
+    messageWindow,
+    visibleMessages,
+  ])
 
   useEffect(
     () => () => window.clearTimeout(highlightTimerRef.current),
     [],
   )
+
+  // Mantiene el fondo fijo mientras cambian alturas (fotos, notas de voz,
+  // composer) solo si la persona ya estaba al final del chat.
+  useEffect(() => {
+    const body = bodyRef.current
+    if (!body) return undefined
+
+    let frame = 0
+
+    function pin() {
+      if (!pinnedToBottomRef.current) return
+      if (body.scrollHeight - body.scrollTop - body.clientHeight > 0) {
+        body.scrollTop = body.scrollHeight
+      }
+    }
+
+    function schedulePin() {
+      if (!pinnedToBottomRef.current || frame) return
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        pin()
+      })
+    }
+
+    function handleScroll() {
+      const distance = body.scrollHeight - body.scrollTop - body.clientHeight
+      pinnedToBottomRef.current = distance <= 90
+    }
+
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => pin())
+        : null
+
+    resizeObserverRef.current = observer
+    observer?.observe(body)
+    for (const child of body.children) observer?.observe(child)
+
+    body.addEventListener('scroll', handleScroll, { passive: true })
+    body.addEventListener('load', schedulePin, true)
+    body.addEventListener('loadedmetadata', schedulePin, true)
+
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame)
+      observer?.disconnect()
+      resizeObserverRef.current = null
+      body.removeEventListener('scroll', handleScroll)
+      body.removeEventListener('load', schedulePin, true)
+      body.removeEventListener('loadedmetadata', schedulePin, true)
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    const observer = resizeObserverRef.current
+    if (!body || !observer) return
+
+    observer.disconnect()
+    observer.observe(body)
+    for (const child of body.children) observer.observe(child)
+  }, [renderedMessages])
 
   // Al abrir el teclado la vista se encoge: mantenemos el último mensaje visible.
   useEffect(() => {
@@ -641,12 +1043,17 @@ export default function ChatThread({ conversation, store, onBack }) {
     let timer = 0
 
     function pinToBottom() {
+      const inputFocused = document.activeElement === inputRef.current
+      if (!pinnedToBottomRef.current && !inputFocused) return
+
       window.cancelAnimationFrame(frame)
       window.clearTimeout(timer)
       frame = window.requestAnimationFrame(() => {
+        pinnedToBottomRef.current = true
         body.scrollTop = body.scrollHeight
       })
       timer = window.setTimeout(() => {
+        pinnedToBottomRef.current = true
         body.scrollTop = body.scrollHeight
       }, 180)
     }
@@ -663,33 +1070,82 @@ export default function ChatThread({ conversation, store, onBack }) {
     }
   }, [])
 
+  // Coloca el cursor tras el último emoji insertado sin enfocar el campo:
+  // así el teclado táctil no se abre mientras se eligen varios seguidos.
+  useLayoutEffect(() => {
+    const pending = pendingCursorRef.current
+    if (pending === null) return
+    pendingCursorRef.current = null
+    inputRef.current?.setSelectionRange(pending, pending)
+  }, [draft])
+
   function handleSubmit(event) {
     event.preventDefault()
 
-    if (!draft.trim()) return
+    if (!draftRef.current.trim()) return
 
-    sendMessage(conversation.id, draft, {
+    sendMessage(conversation.id, draftRef.current, {
       replyToId: replyTarget?.id ?? null,
     })
+    draftRef.current = ''
+    cursorRef.current = null
+    pendingCursorRef.current = null
     setDraft('')
     setReplyTarget(null)
     setToolsOpen(false)
     setEmojiOpen(false)
   }
 
-  function insertEmoji(emoji) {
-    const input = inputRef.current
-    const start = input?.selectionStart ?? draft.length
-    const end = input?.selectionEnd ?? draft.length
-    const nextDraft = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`
+  function handleDraftChange(event) {
+    const { value, selectionStart, selectionEnd } = event.target
+    draftRef.current = value
+    cursorRef.current = { start: selectionStart, end: selectionEnd }
+    setDraft(value)
+  }
 
+  function handleDraftSelect(event) {
+    const input = event.currentTarget
+    cursorRef.current = {
+      start: input.selectionStart,
+      end: input.selectionEnd,
+    }
+  }
+
+  const closeEmojiPanel = useCallback(() => setEmojiOpen(false), [])
+
+  // Estable para que el panel memorizado no se vuelva a renderizar al elegir
+  // emojis: lee el borrador y el cursor de refs y conserva el panel abierto.
+  const insertEmoji = useCallback((emoji) => {
+    const input = inputRef.current
+    const currentDraft = draftRef.current
+    const saved = cursorRef.current
+    let start = currentDraft.length
+    let end = currentDraft.length
+
+    if (input && document.activeElement === input) {
+      start = input.selectionStart ?? currentDraft.length
+      end = input.selectionEnd ?? start
+    } else if (saved) {
+      start = saved.start
+      end = saved.end
+    }
+
+    start = Math.min(Math.max(start, 0), currentDraft.length)
+    end = Math.min(Math.max(end, start), currentDraft.length)
+
+    const nextDraft = `${currentDraft.slice(0, start)}${emoji}${currentDraft.slice(end)}`
+    const nextPosition = start + emoji.length
+
+    draftRef.current = nextDraft
+    cursorRef.current = { start: nextPosition, end: nextPosition }
+    pendingCursorRef.current = nextPosition
     setDraft(nextDraft)
-    setEmojiOpen(false)
-    window.requestAnimationFrame(() => {
-      input?.focus()
-      const position = start + emoji.length
-      input?.setSelectionRange(position, position)
-    })
+  }, [])
+
+  function toggleEmojiPanel() {
+    setCameraMenuOpen(false)
+    setToolsOpen(false)
+    setEmojiOpen((open) => !open)
   }
 
   function handlePickImage() {
@@ -700,83 +1156,193 @@ export default function ChatThread({ conversation, store, onBack }) {
     imageInputRef.current?.click()
   }
 
-  function openMediaPreview(file, { resolution = '' } = {}) {
-    if (!file) return
+  function openMediaSelection(items) {
+    if (!Array.isArray(items) || items.length === 0) return
 
-    let type = String(file.type ?? '')
-      .toLowerCase()
-      .split(';')[0]
-      .trim()
-    let mediaFile = file
-    let kind = type.startsWith('video/')
-      ? 'video'
-      : type.startsWith('image/')
-        ? 'image'
-        : ''
-
-    if (!kind) {
-      const name = String(file.name ?? '').toLowerCase()
-      const extension = name.includes('.') ? name.split('.').pop() : ''
-      const guessed = MEDIA_FORMAT_TYPES[extension] ?? ''
-      if (guessed) {
-        type = guessed
-        kind = type.startsWith('video/') ? 'video' : 'image'
-        mediaFile = new File([file], file.name || `fiun-${kind}`, {
-          type,
-          lastModified: file.lastModified || Date.now(),
-        })
-      }
-    }
-
-    if (!kind) {
-      showToast('Elige una foto o un vídeo compatible.')
-      return
-    }
-
-    const previous = mediaPreviewRef.current
-    if (previous?.url) URL.revokeObjectURL(previous.url)
-
-    const next = {
-      file: mediaFile,
-      kind,
-      resolution,
-      url: URL.createObjectURL(mediaFile),
-    }
+    const next = { items, index: 0 }
     mediaPreviewRef.current = next
     setMediaPreview(next)
+    setSendProgress(null)
     setEmojiOpen(false)
     setToolsOpen(false)
     setCameraMenuOpen(false)
   }
 
-  function closeMediaPreview() {
+  function openMediaPreview(file, { resolution = '' } = {}) {
+    if (!file) return
+    const item = createLocalMediaItem(file, { resolution })
+    if (!item) {
+      showToast('Elige una foto o un vídeo compatible.')
+      return
+    }
+    openMediaSelection([item])
+  }
+
+  function handleGalleryInputChange(event) {
+    const files = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (files.length === 0) return
+
+    let selected = files
+    if (files.length > MAX_GALLERY_SELECTION) {
+      selected = files.slice(0, MAX_GALLERY_SELECTION)
+      showToast(
+        `Puedes seleccionar hasta ${MAX_GALLERY_SELECTION} archivos a la vez. Se añadieron los primeros ${MAX_GALLERY_SELECTION}.`,
+      )
+    }
+
+    const items = []
+    let skipped = 0
+    for (const file of selected) {
+      const item = createLocalMediaItem(file)
+      if (item) items.push(item)
+      else skipped += 1
+    }
+
+    if (items.length === 0) {
+      showToast('Elige fotos o vídeos compatibles.')
+      return
+    }
+
+    if (skipped > 0 && files.length <= MAX_GALLERY_SELECTION) {
+      showToast(
+        skipped === 1
+          ? 'Se omitió un archivo que no es una foto o un vídeo compatible.'
+          : `Se omitieron ${skipped} archivos que no son fotos o vídeos compatibles.`,
+      )
+    }
+
+    openMediaSelection(items)
+  }
+
+  function handleSelectPreviewItem(index) {
     if (sendingPreview) return
     const current = mediaPreviewRef.current
-    if (current?.url) URL.revokeObjectURL(current.url)
+    if (!current?.items?.length) return
+
+    const clamped = Math.min(Math.max(index, 0), current.items.length - 1)
+    if (clamped === current.index) return
+
+    const next = { ...current, index: clamped }
+    mediaPreviewRef.current = next
+    setMediaPreview(next)
+  }
+
+  function handleRemovePreviewItem(id) {
+    if (sendingPreview) return
+    const current = mediaPreviewRef.current
+    if (!current?.items?.length) return
+
+    const removedIndex = current.items.findIndex((item) => item.id === id)
+    if (removedIndex < 0) return
+
+    const items = current.items.filter((item) => item.id !== id)
+    if (items.length === 0) {
+      mediaPreviewRef.current = null
+      setMediaPreview(null)
+      setSendProgress(null)
+      return
+    }
+
+    let index = current.index
+    if (removedIndex < current.index) index -= 1
+    index = Math.min(Math.max(index, 0), items.length - 1)
+
+    const next = { items, index }
+    mediaPreviewRef.current = next
+    setMediaPreview(next)
+  }
+
+  function closeMediaPreview() {
+    if (sendingPreview) return
     mediaPreviewRef.current = null
     setMediaPreview(null)
+    setSendProgress(null)
   }
 
   async function handleSendPreview(caption) {
     const current = mediaPreviewRef.current
-    if (!current || sendingPreview) return
+    if (!current?.items?.length || sendingPreview) return
 
+    const items = [...current.items]
     const replyToId = replyTarget?.id ?? null
-    const options = { replyToId, caption }
+    const batch = items.length > 1
+    const offline = !isBrowserOnline()
+    const failedItems = []
+    let sentCount = 0
 
     setSendingPreview(true)
-    try {
-      const sent =
-        current.kind === 'video'
-          ? await sendVideoMessage(conversation.id, current.file, options)
-          : await sendImageMessage(conversation.id, current.file, options)
+    setSendProgress({ current: 1, total: items.length })
 
-      if (sent) {
-        const url = current.url
+    try {
+      for (let index = 0; index < items.length; index += 1) {
+        const item = items[index]
+        setSendProgress({ current: index + 1, total: items.length })
+
+        try {
+          // Los elementos nativos se leen de uno en uno, nunca todos de golpe.
+          const file =
+            item.file ?? (await mediaFileFromResult(item.nativeItem, item.kind))
+          if (!file) throw new Error('No se pudo leer el archivo seleccionado.')
+
+          const options = { replyToId, caption, silent: batch }
+          const sent =
+            item.kind === 'video'
+              ? await sendVideoMessage(conversation.id, file, options)
+              : await sendImageMessage(conversation.id, file, options)
+
+          if (sent) sentCount += 1
+          else failedItems.push(item)
+        } catch (error) {
+          failedItems.push(item)
+          if (!batch) {
+            showToast(
+              error?.message || 'No se pudo preparar el archivo seleccionado.',
+            )
+          }
+        }
+
+        // En gama baja se deja respirar a la interfaz entre archivo y archivo.
+        if (index < items.length - 1) await yieldToMainThread()
+      }
+
+      if (batch) {
+        if (failedItems.length === 0) {
+          showToast(
+            offline
+              ? `Sin conexión. ${sentCount} ${
+                  sentCount === 1 ? 'archivo quedó' : 'archivos quedaron'
+                } pendientes y se enviarán al reconectar.`
+              : `${sentCount} ${
+                  sentCount === 1 ? 'archivo enviado' : 'archivos enviados'
+                } en orden.`,
+          )
+        } else if (sentCount > 0) {
+          showToast(
+            `${sentCount} de ${items.length} archivos ${
+              offline ? 'quedaron pendientes' : 'se enviaron'
+            }. Revisa el resto e inténtalo de nuevo.`,
+          )
+        } else {
+          showToast(
+            offline
+              ? 'Sin conexión. No se pudieron preparar los archivos seleccionados.'
+              : 'No se pudieron enviar los archivos seleccionados. Inténtalo de nuevo.',
+          )
+        }
+      }
+
+      if (failedItems.length === 0) {
         mediaPreviewRef.current = null
         setMediaPreview(null)
-        URL.revokeObjectURL(url)
+        setSendProgress(null)
         setReplyTarget(null)
+      } else {
+        const next = { items: failedItems, index: 0 }
+        mediaPreviewRef.current = next
+        setMediaPreview(next)
+        setSendProgress(null)
+        if (sentCount > 0) setReplyTarget(null)
       }
     } finally {
       setSendingPreview(false)
@@ -904,18 +1470,32 @@ export default function ChatThread({ conversation, store, onBack }) {
 
       const result = await CameraPlugin.chooseFromGallery({
         mediaType: MediaTypeSelection.All,
-        allowMultipleSelection: false,
+        allowMultipleSelection: true,
+        limit: MAX_GALLERY_SELECTION,
         editable: 'no',
         quality: 100,
         includeMetadata: true,
       })
-      const item = result?.results?.[0]
-      if (!item) return
-      const fallbackKind = item.type === MediaType.Video ? 'video' : 'image'
-      const file = await mediaFileFromResult(item, fallbackKind)
-      openMediaPreview(file, {
-        resolution: item?.metadata?.resolution ?? '',
-      })
+      const rawItems = Array.isArray(result?.results)
+        ? result.results
+        : result
+          ? [result]
+          : []
+      if (rawItems.length === 0) return
+
+      let selected = rawItems
+      if (rawItems.length > MAX_GALLERY_SELECTION) {
+        selected = rawItems.slice(0, MAX_GALLERY_SELECTION)
+        showToast(
+          `Puedes seleccionar hasta ${MAX_GALLERY_SELECTION} archivos a la vez. Se añadieron los primeros ${MAX_GALLERY_SELECTION}.`,
+        )
+      }
+
+      // No se leen los archivos pesados aquí: la vista previa usa la miniatura
+      // nativa y cada archivo se materializa después, de uno en uno.
+      const items = selected.map(createNativeGalleryItem).filter(Boolean)
+      if (items.length === 0) return
+      openMediaSelection(items)
     } catch (error) {
       if (isCaptureCancel(error)) return
       const message = String(error?.message ?? error?.code ?? '').toLowerCase()
@@ -1100,22 +1680,50 @@ export default function ChatThread({ conversation, store, onBack }) {
     return reactToMessage(conversation.id, message.id, emoji)
   }
 
-  function loadOlderMessages() {
-    const body = bodyRef.current
-    const previousHeight = body?.scrollHeight ?? 0
-    const previousTop = body?.scrollTop ?? 0
-
-    setMessageWindow((count) => count + MESSAGE_PAGE_SIZE)
-
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        if (!body) return
-        body.scrollTop = previousTop + (body.scrollHeight - previousHeight)
-      })
-    })
+  function scrollBodyToBottom(body) {
+    if (!body) return
+    body.scrollTop = body.scrollHeight
   }
 
-  function jumpToMessage(messageId) {
+  function scrollBodyToMessage(body, target, { smooth = false } = {}) {
+    if (!body || !target) return
+
+    const bodyRect = body.getBoundingClientRect()
+    const targetRect = target.getBoundingClientRect()
+    const desired =
+      body.scrollTop +
+      (targetRect.top - bodyRect.top) -
+      (body.clientHeight - targetRect.height) / 2
+    const max = Math.max(0, body.scrollHeight - body.clientHeight)
+    const top = Math.min(max, Math.max(0, desired))
+
+    if (smooth && typeof body.scrollTo === 'function') {
+      body.scrollTo({ top, behavior: 'smooth' })
+    } else {
+      body.scrollTop = top
+    }
+  }
+
+  function highlightMessage(messageId) {
+    setHighlightedMessageId(messageId)
+    window.clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMessageId(null)
+    }, 1600)
+  }
+
+  function loadOlderMessages() {
+    const body = bodyRef.current
+    if (!body) return
+
+    olderScrollAdjustRef.current = {
+      previousHeight: body.scrollHeight,
+      previousTop: body.scrollTop,
+    }
+    setMessageWindow((count) => count + MESSAGE_PAGE_SIZE)
+  }
+
+  function jumpToMessage(messageId, { smooth = true } = {}) {
     if (!messageId) return
 
     const index = visibleMessages.findIndex(
@@ -1126,15 +1734,12 @@ export default function ChatThread({ conversation, store, onBack }) {
       positionFromEnd > 0 && positionFromEnd > messageWindow
 
     function scrollAndHighlight() {
+      const body = bodyRef.current
       const target = document.getElementById(`message-${messageId}`)
-      if (!target) return
+      if (!body || !target) return
 
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      setHighlightedMessageId(messageId)
-      window.clearTimeout(highlightTimerRef.current)
-      highlightTimerRef.current = window.setTimeout(() => {
-        setHighlightedMessageId(null)
-      }, 1600)
+      scrollBodyToMessage(body, target, { smooth })
+      highlightMessage(messageId)
     }
 
     if (needsMore) {
@@ -1146,6 +1751,15 @@ export default function ChatThread({ conversation, store, onBack }) {
     }
 
     scrollAndHighlight()
+  }
+
+  function handleJumpToNewMessages() {
+    const body = bodyRef.current
+    if (body) {
+      pinnedToBottomRef.current = true
+      scrollBodyToBottom(body)
+    }
+    setNewIncomingCount(0)
   }
 
   function handleNudge() {
@@ -1590,7 +2204,7 @@ export default function ChatThread({ conversation, store, onBack }) {
       <div
         className={`thread-body-shell ${
           chatBackground ? 'has-custom-bg' : ''
-        }`.trim()}
+        } ${newIncomingCount > 0 ? 'has-new-messages' : ''}`.trim()}
       >
         {chatBackground && (
           <ChatBackgroundArt
@@ -1754,42 +2368,44 @@ export default function ChatThread({ conversation, store, onBack }) {
             </button>
           )}
 
-          {messageGroups.map((group) => (
-            <Fragment key={group.key}>
-              <div
-                className="thread-day"
-                role="separator"
-                aria-label={`Mensajes del ${group.label}`}
-              >
-                <span>{group.label}</span>
-              </div>
-              {group.messages.map((message) => (
-                <MessageBubble
-                  key={message.id}
-                  message={message}
-                  isOwn={message.senderId === currentUser.id}
-                  senderName={store.name}
-                  currentUserId={currentUser.id}
-                  replyTo={
-                    message.replyToId
-                      ? (messagesById.get(message.replyToId) ?? null)
-                      : null
-                  }
-                  highlighted={highlightedMessageId === message.id}
-                  selectionMode={selectionMode}
-                  selected={selectedMessageIds.has(message.id)}
-                  onToggleSelect={toggleMessageSelection}
-                  onOpenActions={openMessageActions}
-                  onOpenMedia={openMedia}
-                  onJumpToMessage={jumpToMessage}
-                  onReply={startReply}
-                  onForward={startForward}
-                  onReact={handleMessageReact}
-                />
-              ))}
-            </Fragment>
-          ))}
+          <MemoizedThreadMessageGroups
+            messageGroups={messageGroups}
+            initialMessageIds={initialMessageIds}
+            currentUserId={currentUser.id}
+            senderName={store.name}
+            messagesById={messagesById}
+            highlightedMessageId={highlightedMessageId}
+            selectionMode={selectionMode}
+            selectedMessageIds={selectedMessageIds}
+            onToggleSelect={toggleMessageSelection}
+            onOpenActions={openMessageActions}
+            onOpenMedia={openMedia}
+            onJumpToMessage={jumpToMessage}
+            onReply={startReply}
+            onForward={startForward}
+            onReact={handleMessageReact}
+          />
         </div>
+
+        {newIncomingCount > 0 && (
+          <button
+            type="button"
+            className="thread-new-messages"
+            onClick={handleJumpToNewMessages}
+            aria-label={`Ir a ${
+              newIncomingCount === 1
+                ? '1 mensaje nuevo'
+                : `${newIncomingCount} mensajes nuevos`
+            }`}
+            title="Ir a los mensajes nuevos"
+          >
+            <span>
+              {newIncomingCount > 99 ? '99+' : newIncomingCount}{' '}
+              {newIncomingCount === 1 ? 'mensaje nuevo' : 'mensajes nuevos'}
+            </span>
+            <ArrowDown size={15} strokeWidth={2.6} aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {!connected && (
@@ -1891,8 +2507,9 @@ export default function ChatThread({ conversation, store, onBack }) {
           ref={galleryInputRef}
           type="file"
           accept="image/*,video/*"
+          multiple
           className="composer__file-input"
-          onChange={handleCapturedInputChange}
+          onChange={handleGalleryInputChange}
           aria-hidden="true"
           tabIndex={-1}
         />
@@ -1931,11 +2548,33 @@ export default function ChatThread({ conversation, store, onBack }) {
                   id="chat-message"
                   type="text"
                   value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
-                  placeholder={`Escribe a ${store.name}…`}
+                  onChange={handleDraftChange}
+                  onSelect={handleDraftSelect}
+                  onBlur={handleDraftSelect}
+                  onFocus={() => setEmojiOpen(false)}
+                  placeholder="Escribe…"
                   autoComplete="off"
                   enterKeyHint="send"
                 />
+                <button
+                  ref={emojiButtonRef}
+                  type="button"
+                  className={`composer__emoji-toggle ${
+                    emojiOpen ? 'is-active' : ''
+                  }`.trim()}
+                  onClick={toggleEmojiPanel}
+                  aria-label={
+                    emojiOpen
+                      ? 'Cerrar selector de emojis'
+                      : 'Abrir selector de emojis'
+                  }
+                  aria-haspopup="dialog"
+                  aria-expanded={emojiOpen}
+                  aria-controls="chat-emojis"
+                  title={emojiOpen ? 'Cerrar emojis' : 'Emojis'}
+                >
+                  <Smile size={19} aria-hidden="true" />
+                </button>
               </div>
               <button
                 type="button"
@@ -2034,7 +2673,9 @@ export default function ChatThread({ conversation, store, onBack }) {
                       </span>
                       <span className="camera-menu__copy">
                         <strong>Elegir de la galería</strong>
-                        <small>Fotos y videos originales</small>
+                        <small>
+                          Hasta {MAX_GALLERY_SELECTION} fotos o videos
+                        </small>
                       </span>
                     </button>
                   </div>
@@ -2253,36 +2894,11 @@ export default function ChatThread({ conversation, store, onBack }) {
         )}
 
         {emojiOpen && (
-          <div
-            ref={emojiPanelRef}
-            id="chat-emojis"
-            className="composer__emoji-pop"
-            role="dialog"
-            aria-label="Guiños y emojis"
-          >
-            <div className="composer__emoji-head">
-              <span>Guiños rápidos</span>
-              <button
-                type="button"
-                onClick={() => setEmojiOpen(false)}
-                aria-label="Cerrar guiños y emojis"
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="composer__emoji-grid">
-              {QUICK_EMOJIS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => insertEmoji(emoji)}
-                  aria-label={`Insertar ${emoji}`}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-          </div>
+          <QuickEmojiPanel
+            panelRef={emojiPanelRef}
+            onPick={insertEmoji}
+            onClose={closeEmojiPanel}
+          />
         )}
         </div>
       )}
@@ -2700,10 +3316,14 @@ export default function ChatThread({ conversation, store, onBack }) {
 
       {mediaPreview && (
         <ChatMediaPreview
-          media={mediaPreview}
+          items={mediaPreview.items}
+          activeIndex={mediaPreview.index}
           sending={sendingPreview}
+          progress={sendProgress}
           onClose={closeMediaPreview}
           onSend={handleSendPreview}
+          onSelect={handleSelectPreviewItem}
+          onRemove={handleRemovePreviewItem}
         />
       )}
 

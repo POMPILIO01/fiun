@@ -632,6 +632,91 @@ export async function uploadChatVideo(userId, conversationId, file) {
   throw lastError ?? new Error('No se pudo subir el vídeo.')
 }
 
+const CHAT_FILE_MAX_BYTES = 50 * 1024 * 1024
+
+function chatFileExtension(mimeType, fileName) {
+  const fromName = String(fileName ?? '').includes('.')
+    ? String(fileName).split('.').pop().toLowerCase()
+    : ''
+  if (/^[a-z0-9]{1,8}$/.test(fromName)) return fromName
+
+  const base = String(mimeType ?? '').toLowerCase().split(';')[0].trim()
+  if (base.includes('pdf')) return 'pdf'
+  if (base.includes('zip')) return 'zip'
+  if (base.includes('word')) return 'docx'
+  if (base.includes('sheet') || base.includes('excel')) return 'xlsx'
+  if (base.includes('text/plain')) return 'txt'
+  if (base.includes('json')) return 'json'
+
+  return 'bin'
+}
+
+/** Sube un archivo genérico del chat al bucket público `chat_media`. */
+export async function uploadChatFile(userId, conversationId, file) {
+  const client = await getSupabase()
+  if (!client || !userId) throw new Error('Necesitas iniciar sesión.')
+  if (!file) throw new Error('No hay archivo para enviar.')
+  if (!Number(file.size)) throw new Error('El archivo está vacío.')
+
+  if (file.size > CHAT_FILE_MAX_BYTES) {
+    throw new Error('El archivo supera los 50 MB. Elige uno más ligero.')
+  }
+
+  const mimeType =
+    String(file.type ?? '')
+      .toLowerCase()
+      .split(';')[0]
+      .trim() || 'application/octet-stream'
+  const extension = chatFileExtension(mimeType, file.name)
+  let lastError = null
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await wait(600 * attempt)
+
+    const path = `${userId}/${conversationId}/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}.${extension}`
+
+    const { error } = await client.storage
+      .from('chat_media')
+      .upload(path, file, {
+        contentType: mimeType,
+        cacheControl: '3600',
+        upsert: false,
+      })
+
+    if (!error) {
+      const { data } = client.storage.from('chat_media').getPublicUrl(path)
+      return data.publicUrl
+    }
+
+    lastError = error
+    if (!isNetworkError(error)) break
+  }
+
+  if (isNetworkError(lastError)) {
+    throw new Error(
+      'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.',
+    )
+  }
+
+  const storageMessage = String(lastError?.message ?? '')
+  const storageCode = String(lastError?.errorCode ?? '')
+
+  if (
+    storageCode === 'InvalidMimeType' ||
+    /mime type|invalid_mime_type/i.test(storageMessage)
+  ) {
+    throw new Error('El servidor no aceptó el formato de ese archivo.')
+  }
+
+  if (/exceeded the maximum allowed size|payload too large/i.test(storageMessage)) {
+    throw new Error('El archivo es demasiado grande. Elige uno más ligero.')
+  }
+
+  throw lastError ?? new Error('No se pudo subir el archivo.')
+}
+
 /** Guarda un archivo (por ejemplo un vídeo) ya subido y devuelve la fila real. */
 export async function createFileMessage(
   conversationId,

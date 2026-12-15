@@ -7,6 +7,8 @@ import './styles/dark.css'
 import Root from './Root'
 import { AuthProvider } from './context/AuthContext'
 import { applyColorMode, getStoredDarkMode } from './config/themes'
+import { peekBootNotificationTargetSync } from './services/notificationRouting'
+import { preloadChatThread } from './utils/chatThreadLoader'
 
 // El modo se aplica antes del primer render para que el login, el bloqueo y
 // la app respeten la preferencia guardada desde el primer frame.
@@ -31,9 +33,22 @@ if (
 // ya dispone de la interfaz, los estilos y la caché local sin esperar a otro
 // chunk dinámico ni mostrar un contenedor vacío.
 const root = createRoot(document.getElementById('root'))
+const bootNotification = peekBootNotificationTargetSync()
 
-root.render(
-  <AuthProvider>
-    <Root />
-  </AuthProvider>,
-)
+function renderApp() {
+  root.render(
+    <AuthProvider>
+      <Root />
+    </AuthProvider>,
+  )
+}
+
+// Si la app se abrió desde una notificación, el chunk del hilo de chat se
+// carga ya (es local) para que el primer frame pinte directamente el chat.
+if (bootNotification) {
+  preloadChatThread()
+    .catch(() => {})
+    .then(renderApp)
+} else {
+  renderApp()
+}

@@ -214,10 +214,11 @@ export function setNotificationSoundPresetId(id) {
 }
 
 /** Bip doble sintetizado: respaldo y preset "Bip clásico". */
-function playSynthNotificationSound() {
+function playSynthNotificationSound(volumeScale = 1) {
   try {
     const context = getAudioContext()
     if (!context) return false
+    const scale = Math.min(1, Math.max(0.05, Number(volumeScale) || 1))
 
     if (context.state !== 'running') {
       context.resume().catch(() => {})
@@ -236,7 +237,10 @@ function playSynthNotificationSound() {
       oscillator.frequency.setValueAtTime(frequency, start + offset)
 
       gain.gain.setValueAtTime(0.0001, start + offset)
-      gain.gain.exponentialRampToValueAtTime(0.34, start + offset + 0.01)
+      gain.gain.exponentialRampToValueAtTime(
+        0.34 * scale,
+        start + offset + 0.01,
+      )
       gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.085)
 
       oscillator.connect(gain)
@@ -283,10 +287,11 @@ export function releaseNotificationSound() {
   disposeSoundEntry(entry)
 }
 
-function startEntryPlayback(entry) {
+function startEntryPlayback(entry, volumeScale = 1) {
   if (!entry || entry.disposed || activeSound !== entry) return false
+  const scale = Math.min(1, Math.max(0.05, Number(volumeScale) || 1))
 
-  if (entry.mode === 'synth') return playSynthNotificationSound()
+  if (entry.mode === 'synth') return playSynthNotificationSound(scale)
 
   const audio = entry.audio
   if (!audio || entry.mode !== 'audio') return false
@@ -294,6 +299,7 @@ function startEntryPlayback(entry) {
   try {
     audio.pause()
     audio.currentTime = 0
+    audio.volume = scale
     entry.fallbackTried = false
     const playback = audio.play()
 
@@ -303,13 +309,13 @@ function startEntryPlayback(entry) {
         if (entry.fallbackTried) return
         entry.fallbackTried = true
         // Si el navegador bloquea el elemento de audio, usamos el bip sintetizado.
-        playSynthNotificationSound()
+        playSynthNotificationSound(scale)
       })
     }
 
     return true
   } catch {
-    return playSynthNotificationSound()
+    return playSynthNotificationSound(scale)
   }
 }
 
@@ -332,6 +338,7 @@ export function preloadNotificationSound(id = getNotificationSoundPresetId()) {
     audio: null,
     mode: 'loading',
     pendingPlay: false,
+    pendingVolume: 1,
     fallbackTried: false,
     disposed: false,
     readyPromise: null,
@@ -346,7 +353,7 @@ export function preloadNotificationSound(id = getNotificationSoundPresetId()) {
 
     if (entry.pendingPlay) {
       entry.pendingPlay = false
-      playSynthNotificationSound()
+      playSynthNotificationSound(entry.pendingVolume)
     }
 
     return entry.readyPromise
@@ -384,7 +391,7 @@ export function preloadNotificationSound(id = getNotificationSoundPresetId()) {
 
       if (entry.pendingPlay) {
         entry.pendingPlay = false
-        playSynthNotificationSound()
+        playSynthNotificationSound(entry.pendingVolume)
       }
     }
 
@@ -399,7 +406,7 @@ export function preloadNotificationSound(id = getNotificationSoundPresetId()) {
 
     if (entry.pendingPlay) {
       entry.pendingPlay = false
-      startEntryPlayback(entry)
+      startEntryPlayback(entry, entry.pendingVolume)
     }
   })
 
@@ -408,30 +415,45 @@ export function preloadNotificationSound(id = getNotificationSoundPresetId()) {
 
 /**
  * Reproduce el tono de notificación activo usando el audio ya precargado.
+ * `volumeScale` permite un aviso más suave cuando ya se está dentro del chat.
  * Devuelve true si pudo iniciar la reproducción en este mismo instante.
  */
-export function playNotificationSound(id = getNotificationSoundPresetId()) {
+export function playNotificationSound(
+  id = getNotificationSoundPresetId(),
+  volumeScale = 1,
+) {
   try {
     const preset = getNotificationSoundPreset(id)
+    const volume = Math.min(1, Math.max(0.05, Number(volumeScale) || 1))
 
     if (activeSound && activeSound.id === preset.id) {
-      if (activeSound.mode === 'audio') return startEntryPlayback(activeSound)
-      if (activeSound.mode === 'synth') return playSynthNotificationSound()
+      if (activeSound.mode === 'audio') {
+        return startEntryPlayback(activeSound, volume)
+      }
+      if (activeSound.mode === 'synth') {
+        return playSynthNotificationSound(volume)
+      }
       activeSound.pendingPlay = true
+      activeSound.pendingVolume = volume
       return false
     }
 
     preloadNotificationSound(preset.id)
 
     if (activeSound && activeSound.id === preset.id) {
-      if (activeSound.mode === 'audio') return startEntryPlayback(activeSound)
-      if (activeSound.mode === 'synth') return playSynthNotificationSound()
+      if (activeSound.mode === 'audio') {
+        return startEntryPlayback(activeSound, volume)
+      }
+      if (activeSound.mode === 'synth') {
+        return playSynthNotificationSound(volume)
+      }
       activeSound.pendingPlay = true
+      activeSound.pendingVolume = volume
       return false
     }
 
-    return playSynthNotificationSound()
+    return playSynthNotificationSound(volume)
   } catch {
-    return playSynthNotificationSound()
+    return playSynthNotificationSound(volumeScale)
   }
 }

@@ -23,11 +23,80 @@ export function notifyNativeBootReady() {
 }
 
 /** Muestra la notificación del zumbido y reproduce sonido/vibración nativos. */
-export function notifyNativeNudge(senderName, nudgeId) {
+export function notifyNativeNudge(
+  senderName,
+  nudgeId,
+  conversationId,
+  senderId,
+) {
   return callNative(NativeFiunAlerts, 'notifyNudge', {
     senderName: senderName || 'Alguien',
     nudgeId: nudgeId || null,
+    conversationId: conversationId || '',
+    senderId: senderId || '',
   })
+}
+
+/** Informa a Android del chat abierto para no molestar con su notificación. */
+export function setNativeActiveChat(conversationId, senderId) {
+  return callNative(NativeFiunAlerts, 'setActiveChat', {
+    conversationId: conversationId || '',
+    senderId: senderId || '',
+  })
+}
+
+/** Retira de la barra de estado los avisos pendientes de un chat leído. */
+export function clearNativeChatNotifications(conversationId, senderId) {
+  return callNative(NativeFiunAlerts, 'clearChatNotifications', {
+    conversationId: conversationId || '',
+    senderId: senderId || '',
+  })
+}
+
+/** Devuelve y consume el chat de la última notificación pulsada. */
+export function consumePendingNotification() {
+  return callNative(NativeFiunAlerts, 'consumePendingNotification')
+}
+
+/** Escucha cuando se pulsa una notificación con la app ya abierta. */
+export function subscribeToNativeNotificationOpens(listener) {
+  if (!isNativeApp) return Promise.resolve({ remove() {} })
+
+  try {
+    return NativeFiunAlerts.addListener('notificationOpened', () => {
+      try {
+        listener?.()
+      } catch {
+        // Un listener con error no bloquea el resto.
+      }
+    })
+  } catch {
+    return Promise.resolve({ remove() {} })
+  }
+}
+
+/** Recibe al instante los mensajes/zumbidos que entran por FCM con Fiun abierta. */
+export function subscribeToNativeChatEvents(listener) {
+  if (!isNativeApp || typeof listener !== 'function') {
+    return Promise.resolve({ remove() {} })
+  }
+
+  try {
+    return NativeFiunAlerts.addListener('chatEvent', (event) => {
+      try {
+        listener(event)
+      } catch {
+        // Un listener con error no bloquea el resto.
+      }
+    })
+  } catch {
+    return Promise.resolve({ remove() {} })
+  }
+}
+
+/** Recoge los mensajes/zumbidos recibidos con Fiun en segundo plano. */
+export function consumePendingChatEvents() {
+  return callNative(NativeFiunAlerts, 'consumePendingChatEvents')
 }
 
 /**
