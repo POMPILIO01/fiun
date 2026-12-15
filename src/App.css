@@ -2,7 +2,7 @@
   position: relative;
   display: flex;
   justify-content: center;
-  height: 100dvh;
+  height: 100%;
   overflow: hidden;
   background:
     radial-gradient(900px 520px at 10% -12%, rgba(255, 255, 255, 0.9), transparent 62%),
@@ -15,7 +15,7 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
   overflow: hidden;
   background: var(--surface);
 }
@@ -2274,21 +2274,8 @@
   transform: translateY(0) scale(0.995);
 }
 
-.status-own__media-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-  filter: blur(22px) saturate(1.12) brightness(0.58);
-  transform: scale(1.15);
-  transform-origin: center;
-  pointer-events: none;
-}
-
+/* Banner lleno sin franjas: la imagen o miniatura del vídeo cubre toda la
+   tarjeta con foco inteligente en el tercio superior (rostros y sujetos). */
 .status-own__media,
 .status-own__media-poster {
   position: absolute;
@@ -2298,8 +2285,8 @@
   width: 100%;
   height: 100%;
   background: transparent;
-  object-fit: contain;
-  object-position: center;
+  object-fit: cover;
+  object-position: 50% 20%;
   pointer-events: none;
   user-select: none;
 }
@@ -2323,6 +2310,8 @@
   -webkit-user-drag: none;
 }
 
+/* Degradado ligero solo detrás de la cabecera y del pie (textos y botones);
+   el centro queda limpio para que la imagen se vea completa. */
 .status-own__veil {
   position: absolute;
   inset: 0;
@@ -2330,28 +2319,15 @@
   background:
     linear-gradient(
       180deg,
-      rgba(3, 20, 45, 0.32) 0%,
-      rgba(3, 20, 45, 0.08) 38%,
-      rgba(3, 20, 45, 0.68) 100%
-    );
-  pointer-events: none;
-}
-
-.status-own__gloss {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background:
-    radial-gradient(
-      120% 90% at 12% -24%,
-      rgba(255, 255, 255, 0.34),
-      transparent 56%
+      rgba(3, 20, 45, 0.48) 0%,
+      rgba(3, 20, 45, 0.18) 16%,
+      transparent 32%
     ),
     linear-gradient(
-      148deg,
-      rgba(255, 255, 255, 0.18) 0%,
-      rgba(255, 255, 255, 0.04) 32%,
-      transparent 54%
+      0deg,
+      rgba(3, 20, 45, 0.72) 0%,
+      rgba(3, 20, 45, 0.34) 22%,
+      transparent 48%
     );
   pointer-events: none;
 }
@@ -2411,10 +2387,9 @@
   padding: 4px 11px 4px 9px;
   border: 1px solid rgba(255, 255, 255, 0.42);
   border-radius: 999px;
-  background: rgba(8, 35, 70, 0.36);
+  background: rgba(8, 35, 70, 0.56);
   color: #ffffff;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
-  backdrop-filter: blur(9px);
 }
 
 .status-own__views strong {
@@ -2456,11 +2431,10 @@
   padding: 7px 12px;
   border: 1px solid rgba(255, 255, 255, 0.36);
   border-radius: 999px;
-  background: rgba(6, 30, 62, 0.38);
+  background: rgba(6, 30, 62, 0.58);
   color: #ffffff;
   font-size: 11px;
   font-weight: 750;
-  backdrop-filter: blur(8px);
 }
 
 .status-own__bottom {
@@ -2550,8 +2524,8 @@
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  object-position: center;
+  object-fit: cover;
+  object-position: 50% 20%;
   pointer-events: none;
 }
 
@@ -3028,8 +3002,20 @@
   opacity: calc(0.88 + var(--bubble-light, 0) * 0.12);
   transform: scale(var(--bubble-scale, 0.64));
   transform-origin: center;
+  transition: none;
+}
+
+.status-bubble.is-active .status-bubble__orb {
+  opacity: calc(0.88 + var(--bubble-light, 1) * 0.12);
+  transform: scale(var(--bubble-scale, 1));
+}
+
+.status-bubbles.is-ready .status-bubble__orb {
   transition: transform 90ms linear, opacity 180ms ease;
-  will-change: transform, opacity;
+}
+
+.status-bubbles:not(.is-ready) * {
+  animation: none !important;
 }
 
 .status-bubble__aura {
@@ -3207,6 +3193,10 @@
   transform: translateY(
     calc(var(--bubble-orb) * (var(--bubble-scale, 1) - 1) / 2)
   );
+  transition: none;
+}
+
+.status-bubbles.is-ready .status-bubble__info {
   transition: transform 90ms linear;
 }
 
@@ -4020,7 +4010,7 @@
   .app-shell {
     width: 100%;
     max-width: 1180px;
-    height: min(900px, calc(100dvh - 40px));
+    height: min(900px, calc(100% - 40px));
     border: 1px solid hsl(calc(var(--ui-h, 210) - 3.5), 65.8%, 77.1%);
     border-radius: 26px;
     box-shadow:

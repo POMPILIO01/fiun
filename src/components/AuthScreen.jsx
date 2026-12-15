@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Browser } from '@capacitor/browser'
 import { Capacitor } from '@capacitor/core'
 import {
   ArrowRight,
@@ -23,6 +22,7 @@ import {
 import { getAuthRedirectUrl, supabase } from '../config/supabase'
 import { normalizeUsername, USERNAME_PATTERN } from '../config/username'
 import { useAuth } from '../context/auth'
+import { notifyAppReady } from '../utils/appReady'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
@@ -140,18 +140,32 @@ export default function AuthScreen() {
   const isSignup = mode === 'signup'
 
   useEffect(() => {
+    notifyAppReady()
+  }, [])
+
+  useEffect(() => {
     if (!Capacitor.isNativePlatform()) return undefined
 
+    let active = true
     let listenerHandle = null
 
-    Browser.addListener('browserFinished', () => {
-      setSubmitting(false)
-    }).then((handle) => {
-      listenerHandle = handle
-    })
+    import('@capacitor/browser')
+      .then(({ Browser }) => {
+        if (!active) return null
+
+        return Browser.addListener('browserFinished', () => {
+          setSubmitting(false)
+        })
+      })
+      .then((handle) => {
+        if (active) listenerHandle = handle
+        else handle?.remove?.()
+      })
+      .catch(() => {})
 
     return () => {
-      listenerHandle?.remove()
+      active = false
+      listenerHandle?.remove?.()
     }
   }, [])
 
@@ -295,6 +309,7 @@ export default function AuthScreen() {
 
     try {
       if (Capacitor.isNativePlatform()) {
+        const { Browser } = await import('@capacitor/browser')
         const { data, error: oauthError } =
           await supabase.auth.signInWithOAuth({
             provider: 'google',

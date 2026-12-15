@@ -12,7 +12,12 @@ import {
   X,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
-import { connectionForStore, isVetoedConnection, messagePreview } from '../utils/chat'
+import { useVideoMedia } from '../hooks/useVideoPoster'
+import {
+  connectionForStore,
+  isVetoedConnection,
+  messagePreview,
+} from '../utils/chat'
 import { normalizeText } from '../utils/format'
 import ContactAvatar from './ContactAvatar'
 import Sheet from './Sheet'
@@ -49,6 +54,31 @@ function ShareKindIcon({ share }) {
   return <Type size={14} aria-hidden="true" />
 }
 
+/** Miniatura de vídeo adjunto con fotograma real (nunca el póster gris nativo). */
+function ShareVideoThumb({ item }) {
+  const media = useVideoMedia(`local:share:${item.key}`, item.url)
+
+  return (
+    <>
+      {media.poster ? (
+        <img
+          className="share-target__media-poster"
+          src={media.poster}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          decoding="async"
+        />
+      ) : (
+        <span className="share-target__media-skeleton" aria-hidden="true" />
+      )}
+      <span className="share-target__media-play" aria-hidden="true">
+        <Play size={11} fill="currentColor" />
+      </span>
+    </>
+  )
+}
+
 function ShareContactRow({
   store,
   meta,
@@ -79,20 +109,19 @@ function ShareContactRow({
           title={selected ? 'Quitar de la selección' : 'Seleccionar'}
         >
           <span
-            className={`share-contact__check ${selected ? 'is-checked' : ''}`.trim()}
+            className={`share-contact__check ${
+              selected ? 'is-checked' : ''
+            }`.trim()}
             aria-hidden="true"
           >
             {selected && <Check size={14} strokeWidth={3.2} />}
           </span>
-
           <ContactAvatar contact={store} size="md" />
-
           <span className="share-contact__body">
             <span className="share-contact__name">{store.name}</span>
             <span className="share-contact__meta">{meta}</span>
           </span>
         </button>
-
         <button
           type="button"
           className="share-contact__quick"
@@ -125,16 +154,13 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
     shareWithContacts,
     stores,
   } = useApp()
-
   const [query, setQuery] = useState('')
-  const [selectedIds, setSelectedIds] = useState(() => new Set())
-  const [busy, setBusy] = useState(null)
+  const [selected, setSelected] = useState(() => new Set())
+  const [busyId, setBusyId] = useState(null)
   const sendingRef = useRef(false)
-
   const body = String(share?.body ?? '').trim()
   const kindLabel = shareKindLabel(share)
-  const busyNow = Boolean(busy)
-
+  const busy = Boolean(busyId)
   const previews = useMemo(
     () =>
       (Array.isArray(share?.files) ? share.files : []).map((file, index) => ({
@@ -153,7 +179,7 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
     [previews],
   )
 
-  const conversationByStore = useMemo(() => {
+  const recentByStore = useMemo(() => {
     const map = new Map()
 
     for (const conversation of conversations ?? []) {
@@ -161,12 +187,11 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
         ? conversation.messages
         : []
       const lastMessage = messages[messages.length - 1] ?? null
-      const timestamp = lastMessage?.sentAt
-        ? new Date(lastMessage.sentAt).getTime() || 0
-        : 0
-      const previous = map.get(conversation.storeId)
+      const timestamp =
+        (lastMessage?.sentAt && new Date(lastMessage.sentAt).getTime()) || 0
+      const existing = map.get(conversation.storeId)
 
-      if (!previous || timestamp > previous.timestamp) {
+      if (!existing || timestamp > existing.timestamp) {
         map.set(conversation.storeId, {
           conversation,
           lastMessage,
@@ -187,29 +212,28 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
             !isVetoedConnection(connectionForStore(store, followStates)),
         )
         .sort((first, second) => {
-          const firstInfo = conversationByStore.get(first.id)
-          const secondInfo = conversationByStore.get(second.id)
-          const firstRecent = Boolean(firstInfo)
-          const secondRecent = Boolean(secondInfo)
+          const firstRecent = recentByStore.get(first.id)
+          const secondRecent = recentByStore.get(second.id)
+          const firstHas = Boolean(firstRecent)
+          const secondHas = Boolean(secondRecent)
 
-          if (firstRecent !== secondRecent) return secondRecent ? 1 : -1
+          if (firstHas !== secondHas) return secondHas ? 1 : -1
 
-          if (firstRecent && secondRecent) {
+          if (firstHas && secondHas) {
             const diff =
-              (secondInfo?.timestamp ?? 0) - (firstInfo?.timestamp ?? 0)
+              (secondRecent?.timestamp ?? 0) - (firstRecent?.timestamp ?? 0)
             if (diff !== 0) return diff
           } else {
-            const onlineDiff = Number(second.online) - Number(first.online)
-            if (onlineDiff !== 0) return onlineDiff
+            const diff = Number(second.online) - Number(first.online)
+            if (diff !== 0) return diff
           }
 
           return first.name.localeCompare(second.name, 'es')
         }),
-    [blockedUserIds, conversationByStore, followStates, stores],
+    [blockedUserIds, recentByStore, followStates, stores],
   )
 
   const normalizedQuery = normalizeText(query)
-
   const filteredContacts = useMemo(
     () =>
       contacts.filter((store) =>
@@ -219,23 +243,21 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
       ),
     [contacts, normalizedQuery],
   )
-
   const recentContacts = filteredContacts.filter((store) =>
-    conversationByStore.has(store.id),
+    recentByStore.has(store.id),
   )
   const otherContacts = filteredContacts.filter(
-    (store) => !conversationByStore.has(store.id),
+    (store) => !recentByStore.has(store.id),
   )
-
   const selectedContacts = useMemo(
-    () => contacts.filter((store) => selectedIds.has(store.id)),
-    [contacts, selectedIds],
+    () => contacts.filter((store) => selected.has(store.id)),
+    [contacts, selected],
   )
 
   function toggleContact(storeId) {
-    if (busyNow) return
+    if (busy) return
 
-    setSelectedIds((previous) => {
+    setSelected((previous) => {
       const next = new Set(previous)
       if (next.has(storeId)) next.delete(storeId)
       else next.add(storeId)
@@ -243,9 +265,9 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
     })
   }
 
-  async function handleSend(storeIds, mode) {
+  async function sendTo(storeIds, busyKey) {
     if (
-      busyNow ||
+      busy ||
       sendingRef.current ||
       !Array.isArray(storeIds) ||
       storeIds.length === 0
@@ -254,32 +276,28 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
     }
 
     sendingRef.current = true
-    setBusy(mode)
-
+    setBusyId(busyKey)
     try {
       const result = await shareWithContacts(storeIds, share)
-
       if (result?.ok) {
-        setSelectedIds(new Set())
+        setSelected(new Set())
         if (typeof onSent === 'function') onSent(result)
         else onClose()
       }
     } finally {
       sendingRef.current = false
-      setBusy(null)
+      setBusyId(null)
     }
   }
 
   function contactMeta(store) {
-    const info = conversationByStore.get(store.id)
+    const recent = recentByStore.get(store.id)
 
-    if (info?.lastMessage) {
-      const own = info.lastMessage.senderId === currentUser.id
-      return `${own ? 'Tú: ' : ''}${messagePreview(info.lastMessage)}`
+    if (recent?.lastMessage) {
+      return `${recent.lastMessage.senderId === currentUser.id ? 'Tú: ' : ''}${messagePreview(recent.lastMessage)}`
     }
 
     const parts = []
-
     if (store.online) parts.push('En línea')
     if (store.username) parts.push(`@${store.username}`)
     else if (store.city) parts.push(store.city)
@@ -320,21 +338,7 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
               {previews.map((item) => (
                 <div className="share-target__media-item" key={item.key}>
                   {item.video ? (
-                    <>
-                      <video
-                        src={item.url}
-                        muted
-                        playsInline
-                        preload="metadata"
-                        aria-label={`Vídeo adjunto: ${item.name}`}
-                      />
-                      <span
-                        className="share-target__media-play"
-                        aria-hidden="true"
-                      >
-                        <Play size={15} fill="currentColor" />
-                      </span>
-                    </>
+                    <ShareVideoThumb item={item} />
                   ) : (
                     <img
                       src={item.url}
@@ -384,7 +388,7 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
                 type="button"
                 className="share-target__chip"
                 onClick={() => toggleContact(store.id)}
-                disabled={busyNow}
+                disabled={busy}
                 aria-label={`Quitar a ${store.name} de la selección`}
               >
                 <span>{store.name}</span>
@@ -415,11 +419,11 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
                   key={store.id}
                   store={store}
                   meta={contactMeta(store)}
-                  selected={selectedIds.has(store.id)}
-                  busy={busy === store.id || busy === 'bulk'}
-                  disabled={busyNow}
+                  selected={selected.has(store.id)}
+                  busy={busyId === store.id || busyId === 'bulk'}
+                  disabled={busy}
                   onToggle={toggleContact}
-                  onQuickSend={(storeId) => handleSend([storeId], storeId)}
+                  onQuickSend={(storeId) => sendTo([storeId], storeId)}
                 />
               ))}
             </ul>
@@ -434,13 +438,11 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
                         key={store.id}
                         store={store}
                         meta={contactMeta(store)}
-                        selected={selectedIds.has(store.id)}
-                        busy={busy === store.id || busy === 'bulk'}
-                        disabled={busyNow}
+                        selected={selected.has(store.id)}
+                        busy={busyId === store.id || busyId === 'bulk'}
+                        disabled={busy}
                         onToggle={toggleContact}
-                        onQuickSend={(storeId) =>
-                          handleSend([storeId], storeId)
-                        }
+                        onQuickSend={(storeId) => sendTo([storeId], storeId)}
                       />
                     ))}
                   </ul>
@@ -450,9 +452,7 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
               {otherContacts.length > 0 && (
                 <section className="share-target__group">
                   <p className="share-target__label">
-                    {recentContacts.length > 0
-                      ? 'Más contactos'
-                      : 'Contactos'}
+                    {recentContacts.length > 0 ? 'Más contactos' : 'Contactos'}
                   </p>
                   <ul className="share-target__list" aria-label="Contactos">
                     {otherContacts.map((store) => (
@@ -460,13 +460,11 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
                         key={store.id}
                         store={store}
                         meta={contactMeta(store)}
-                        selected={selectedIds.has(store.id)}
-                        busy={busy === store.id || busy === 'bulk'}
-                        disabled={busyNow}
+                        selected={selected.has(store.id)}
+                        busy={busyId === store.id || busyId === 'bulk'}
+                        disabled={busy}
                         onToggle={toggleContact}
-                        onQuickSend={(storeId) =>
-                          handleSend([storeId], storeId)
-                        }
+                        onQuickSend={(storeId) => sendTo([storeId], storeId)}
                       />
                     ))}
                   </ul>
@@ -486,14 +484,13 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
                 }`
               : 'Toca uno o varios contactos'}
           </span>
-
           <button
             type="button"
             className="share-target__send"
-            onClick={() => handleSend([...selectedIds], 'bulk')}
-            disabled={selectedIds.size === 0 || busyNow}
+            onClick={() => sendTo([...selected], 'bulk')}
+            disabled={selected.size === 0 || busy}
           >
-            {busy === 'bulk' ? (
+            {busyId === 'bulk' ? (
               <Loader2
                 size={17}
                 className="share-target__spin"
@@ -503,10 +500,10 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
               <Send size={16} aria-hidden="true" />
             )}
             <span>
-              {busy === 'bulk'
+              {busyId === 'bulk'
                 ? 'Enviando…'
-                : selectedIds.size > 1
-                  ? `Enviar a ${selectedIds.size}`
+                : selected.size > 1
+                  ? `Enviar a ${selected.size}`
                   : 'Enviar'}
             </span>
           </button>

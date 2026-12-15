@@ -1,67 +1,152 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { LogOut, RefreshCw } from 'lucide-react'
+import fiunLogo from './assets/fiun-logo.png'
 import AppLockGate from './components/AppLockGate'
 import AuthScreen from './components/AuthScreen'
-import AuthSplash from './components/AuthSplash'
 import UsernameScreen from './components/UsernameScreen'
 import { useAuth } from './context/auth'
+import { notifyAppReady } from './utils/appReady'
+import { getLoadedAppEntry, preloadAppEntry } from './utils/appEntryLoader'
 import { scheduleIdle } from './utils/scheduling'
 
-// El proveedor de datos y la interfaz principal se cargan aparte: el login y
-// el desbloqueo aparecen al instante sin evaluar chats, estados ni modales.
-const AppEntry = lazy(() => import('./AppEntry'))
+/** Fondo neutro mientras se evalúa el chunk local de la app (sin splash). */
+function AppShellFallback() {
+  return (
+    <div
+      aria-hidden="true"
+      style={{ height: '100%', background: 'var(--bg)' }}
+    />
+  )
+}
+
+/** Recuperación para una cuenta sin fila de perfil confirmada en Supabase. */
+function ProfileRecovery({ message, onRetry, onSignOut }) {
+  useEffect(() => {
+    notifyAppReady()
+  }, [])
+
+  return (
+    <div className="auth-backdrop">
+      <div className="auth-window auth-window--compact">
+        <div className="auth-titlebar">
+          <span className="auth-titlebar__brand">
+            <img src={fiunLogo} alt="" className="auth-titlebar__logo" />
+            Fiun
+          </span>
+          <span className="auth-titlebar__caption">Tu cuenta</span>
+        </div>
+
+        <div className="auth-body">
+          <section className="auth-panel">
+            <h2 className="auth-heading">No pudimos cargar tu perfil</h2>
+            <p className="auth-lead">
+              {message || 'Inténtalo de nuevo en unos segundos.'}
+            </p>
+
+            <div className="auth-form">
+              <button
+                type="button"
+                className="auth-submit"
+                onClick={onRetry}
+              >
+                <RefreshCw size={18} aria-hidden="true" />
+                Reintentar
+              </button>
+
+              <button
+                type="button"
+                className="auth-link auth-link--danger"
+                onClick={onSignOut}
+              >
+                <LogOut size={15} aria-hidden="true" />
+                Cerrar sesión
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export default function Root() {
   const auth = useAuth()
+  const [AppEntryComponent, setAppEntryComponent] = useState(() =>
+    getLoadedAppEntry(),
+  )
 
-  // Mientras se muestra el login o el bloqueo, adelantamos el chunk principal
-  // en tiempo libre para que entrar o desbloquear sea casi instantáneo.
+  // Con sesión activa, la app se monta en cuanto su chunk local está listo.
+  // Si ya se precargó antes de montar React (arranque normal), el estado
+  // inicial ya lo contiene y el primer render es directamente la app.
   useEffect(() => {
-    if (auth.loading) return undefined
+    if (!auth.user || AppEntryComponent) return undefined
+
+    let active = true
+
+    preloadAppEntry()
+      .then((component) => {
+        if (active) setAppEntryComponent(() => component)
+      })
+      .catch(() => {})
+
+    return () => {
+      active = false
+    }
+  }, [AppEntryComponent, auth.user])
+
+  // Mientras se muestra el login adelantamos los chunks de la app y de chats
+  // en tiempo libre para que entrar sea casi instantáneo, sin tocar el primer
+  // render ni la interacción del formulario.
+  useEffect(() => {
+    if (auth.user) {
+      preloadAppEntry().catch(() => {})
+      return undefined
+    }
 
     return scheduleIdle(
       () => {
-        import('./AppEntry').catch(() => {})
+        preloadAppEntry().catch(() => {})
+        import('./pages/ChatsPage').catch(() => {})
       },
-      { delay: auth.user && !auth.isDev ? 700 : 1800, timeout: 3500 },
+      { delay: 1800, timeout: 3500 },
     )
-  }, [auth.isDev, auth.loading, auth.user])
+  }, [auth.user])
 
-  if (auth.loading) {
-    return <AuthSplash />
-  }
-
+  // Sin sesión local el formulario está listo en el primer frame: no se espera
+  // a getSession ni se muestra ninguna splash intermedia. Si Supabase recupera
+  // una sesión (deep link o copia nativa), el cambio entra solo.
   if (!auth.user) {
     return <AuthScreen />
   }
 
   if (!auth.isDev) {
-    // El bloqueo se aplica en cuanto hay usuario, aunque el perfil todavía se
-    // esté cargando: así al reabrir la app nunca se ve la interfaz antes de
-    // pedir el PIN o la huella.
-    if (!auth.profile) {
-      return (
-        <AppLockGate key={auth.user.id} userId={auth.user.id}>
-          {auth.profileError && !auth.profileLoading ? (
-            <AuthSplash
-              message="No pudimos cargar tu perfil."
-              error={auth.profileError}
-              onRetry={auth.refreshProfile}
-              onSignOut={auth.signOut}
-            />
-          ) : (
-            <AuthSplash message="Cargando tu perfil…" />
-          )}
-        </AppLockGate>
-      )
-    }
+    const confirmedProfile = auth.profile && !auth.profile._provisional
 
-    if (!auth.profile.username) {
+    if (confirmedProfile && !auth.profile.username) {
       return (
         <AppLockGate key={auth.user.id} userId={auth.user.id}>
           <UsernameScreen />
         </AppLockGate>
       )
     }
+
+    // Solo cuando Supabase confirma que la cuenta no tiene perfil. Un fallo de
+    // red no bloquea: se sigue con el perfil cacheado o provisional.
+    if (auth.profileMissing) {
+      return (
+        <AppLockGate key={auth.user.id} userId={auth.user.id}>
+          <ProfileRecovery
+            message={auth.profileError}
+            onRetry={auth.refreshProfile}
+            onSignOut={auth.signOut}
+          />
+        </AppLockGate>
+      )
+    }
+  }
+
+  if (!AppEntryComponent) {
+    return <AppShellFallback />
   }
 
   return (
@@ -70,9 +155,7 @@ export default function Root() {
       userId={auth.user.id}
       deferChildren={!auth.isDev}
     >
-      <Suspense fallback={<AuthSplash message="Abriendo Fiun…" />}>
-        <AppEntry authUser={auth.user} />
-      </Suspense>
+      <AppEntryComponent authUser={auth.user} />
     </AppLockGate>
   )
 }

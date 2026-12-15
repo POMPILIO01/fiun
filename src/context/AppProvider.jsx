@@ -673,6 +673,12 @@ export function AppProvider({ children, authUser = null }) {
   const networkFetchedRef = useRef(false)
   const flushingPendingRef = useRef(false)
   const flushCacheNowRef = useRef(false)
+  // Peticiones iniciales compartidas: si dos efectos piden lo mismo a la vez
+  // (arranque + foco + Realtime), todos esperan la misma promesa.
+  const followGraphPromiseRef = useRef(null)
+  const remoteChatsPromiseRef = useRef(null)
+  const statusesPromiseRef = useRef(null)
+  const initialSyncDoneRef = useRef(false)
   const [realtimeKey, setRealtimeKey] = useState(0)
 
   useEffect(() => {
@@ -1168,17 +1174,56 @@ export function AppProvider({ children, authUser = null }) {
     [remoteUserId],
   )
 
+  const fetchSharedFollowGraph = useCallback((userId) => {
+    if (!userId) return Promise.resolve(null)
+
+    if (!followGraphPromiseRef.current) {
+      const task = fetchFollowGraph(userId).finally(() => {
+        if (followGraphPromiseRef.current === task) {
+          followGraphPromiseRef.current = null
+        }
+      })
+      followGraphPromiseRef.current = task
+    }
+
+    return followGraphPromiseRef.current
+  }, [])
+
+  const loadRemoteSnapshot = useCallback(
+    (userId) => {
+      if (!userId) return Promise.reject(new Error('Sin sesión activa.'))
+
+      if (!remoteChatsPromiseRef.current) {
+        const task = Promise.all([
+          fetchDirectConversations(userId),
+          fetchSharedFollowGraph(userId).catch(() => null),
+        ])
+          .then(([chatData, graph]) => ({ chatData, graph }))
+          .finally(() => {
+            if (remoteChatsPromiseRef.current === task) {
+              remoteChatsPromiseRef.current = null
+            }
+          })
+
+        remoteChatsPromiseRef.current = task
+      }
+
+      return remoteChatsPromiseRef.current
+    },
+    [fetchSharedFollowGraph],
+  )
+
   const refreshFollows = useCallback(async () => {
     if (!remoteUserId) return null
 
     try {
-      const graph = await fetchFollowGraph(remoteUserId)
+      const graph = await fetchSharedFollowGraph(remoteUserId)
       applyFollowGraph(graph)
       return graph
     } catch {
       return null
     }
-  }, [applyFollowGraph, remoteUserId])
+  }, [applyFollowGraph, fetchSharedFollowGraph, remoteUserId])
 
   const dismissFollowNotice = useCallback(() => {
     setFollowNotice(null)
@@ -1230,10 +1275,7 @@ export function AppProvider({ children, authUser = null }) {
     if (!remoteUserId) return
 
     try {
-      const [chatData, graph] = await Promise.all([
-        fetchDirectConversations(remoteUserId),
-        fetchFollowGraph(remoteUserId).catch(() => null),
-      ])
+      const { chatData, graph } = await loadRemoteSnapshot(remoteUserId)
 
       if (graph) applyFollowGraph(graph)
 
@@ -1256,6 +1298,7 @@ export function AppProvider({ children, authUser = null }) {
     }
   }, [
     applyFollowGraph,
+    loadRemoteSnapshot,
     markDeliveredForConversations,
     mergeRemoteStores,
     remoteUserId,
@@ -1532,10 +1575,7 @@ export function AppProvider({ children, authUser = null }) {
       if (!remoteUserId) return
 
       try {
-        const [chatData, graph] = await Promise.all([
-          fetchDirectConversations(remoteUserId),
-          fetchFollowGraph(remoteUserId).catch(() => null),
-        ])
+        const { chatData, graph } = await loadRemoteSnapshot(remoteUserId)
 
         if (graph) applyFollowGraph(graph)
 
@@ -1669,6 +1709,7 @@ export function AppProvider({ children, authUser = null }) {
     },
     [
       applyFollowGraph,
+      loadRemoteSnapshot,
       mergeRemoteStores,
       playIncomingMessageSound,
       remoteUserId,
@@ -1680,43 +1721,67 @@ export function AppProvider({ children, authUser = null }) {
   const refreshStatuses = useCallback(async () => {
     if (!remoteUserId) return
 
-    try {
-      const rows = await fetchStatuses()
-      setStatuses(rows)
+    if (!statusesPromiseRef.current) {
+      const task = (async () => {
+        try {
+          const rows = await fetchStatuses()
+          setStatuses(rows)
 
-      // La UI ya está pintada: descargar los archivos en segundo plano y
-      // limpiar lo que ya no está publicado (o ha caducado).
-      prefetchStatusMedia(rows)
-      prefetchStatusVideoPosters(rows)
-      pruneStatusMedia(new Set(rows.map((row) => row.id))).catch(() => {})
-    } catch {
-      // Se reintenta al recuperar el foco o en el siguiente sondeo.
+          // La UI ya está pintada: descargar los archivos en segundo plano y
+          // limpiar lo que ya no está publicado (o ha caducado).
+          prefetchStatusMedia(rows)
+          prefetchStatusVideoPosters(rows)
+          pruneStatusMedia(new Set(rows.map((row) => row.id))).catch(() => {})
+        } catch {
+          // Se reintenta al recuperar el foco o en el siguiente sondeo.
+        }
+      })().finally(() => {
+        if (statusesPromiseRef.current === task) {
+          statusesPromiseRef.current = null
+        }
+      })
+
+      statusesPromiseRef.current = task
     }
+
+    return statusesPromiseRef.current
   }, [remoteUserId])
 
+  // Arranque único de datos remotos: una consulta de chats/seguimientos, una
+  // de estados y un solo canal de Realtime para estados. Los ciclos de sondeo
+  // y foco esperan a que termine para no duplicar peticiones.
   useEffect(() => {
     if (!remoteUserId) return undefined
 
     let active = true
     let channel = null
+    initialSyncDoneRef.current = false
+
     const cancel = scheduleIdle(
       () => {
         if (!active) return
 
-        refreshStatuses()
+        Promise.allSettled([
+          reloadRemoteChats(),
+          refreshStatuses(),
+        ]).finally(() => {
+          if (active) initialSyncDoneRef.current = true
+        })
+
         channel = subscribeToStatuses(() => {
           if (active) refreshStatuses()
         })
       },
-      { delay: 450, timeout: 1400 },
+      { delay: 450, timeout: 1600 },
     )
 
     return () => {
       active = false
+      initialSyncDoneRef.current = false
       cancel()
       unsubscribeFromStatuses(channel)
     }
-  }, [refreshStatuses, remoteUserId])
+  }, [refreshStatuses, reloadRemoteChats, remoteUserId])
 
   useEffect(() => {
     if (!remoteUserId) return undefined
@@ -1730,6 +1795,10 @@ export function AppProvider({ children, authUser = null }) {
       if (!active || ticking || document.visibilityState !== 'visible') {
         return
       }
+
+      // El primer arranque ya está en marcha: no lanzamos otra ronda en
+      // paralelo si el foco o appStateChange llegan durante la carga inicial.
+      if (!initialSyncDoneRef.current) return
 
       ticking = true
       Promise.allSettled([
@@ -1838,57 +1907,6 @@ export function AppProvider({ children, authUser = null }) {
       unsubscribeFromFollows(channel)
     }
   }, [refreshFollows, refreshStatuses, reloadRemoteChats, remoteUserId])
-
-  useEffect(() => {
-    if (!remoteUserId) return undefined
-
-    let active = true
-
-    const cancel = scheduleIdle(
-      () => {
-        if (!active) return
-
-        Promise.all([
-          fetchDirectConversations(remoteUserId),
-          fetchFollowGraph(remoteUserId).catch(() => null),
-        ])
-          .then(([chatData, graph]) => {
-            if (!active) return
-
-            if (graph) applyFollowGraph(graph)
-
-            networkFetchedRef.current = true
-
-            const nextConversations = attachPendingToConversations(
-              chatData.conversations,
-              pendingMessagesRef.current,
-            )
-
-            setStores(mergeRemoteStores(chatData.profiles, graph))
-            setConversations(nextConversations)
-            markDeliveredForConversations(nextConversations)
-          })
-          .catch((error) => {
-            if (!active || isNetworkError(error)) return
-            showToast(
-              error?.message || 'No se pudieron cargar tus conversaciones.',
-            )
-          })
-      },
-      { delay: 300, timeout: 1600 },
-    )
-
-    return () => {
-      active = false
-      cancel()
-    }
-  }, [
-    applyFollowGraph,
-    markDeliveredForConversations,
-    mergeRemoteStores,
-    remoteUserId,
-    showToast,
-  ])
 
   useEffect(() => {
     if (!remoteUserId) return undefined
@@ -3499,8 +3517,11 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   const sendImageMessage = useCallback(
-    async (conversationId, file, { replyToId = null } = {}) => {
+    async (conversationId, file, { replyToId = null, caption = '' } = {}) => {
       if (!conversationId || !file) return false
+
+      const captionText = String(caption ?? '').trim().slice(0, 1000)
+      const body = captionText || 'Foto'
 
       if (remoteUserId) {
         if (!isBrowserOnline()) {
@@ -3509,10 +3530,46 @@ export function AppProvider({ children, authUser = null }) {
         }
 
         try {
-          const prepared = await prepareStatusImage(file, {
-            maxSide: 1920,
-            quality: 0.86,
-          })
+          // Las fotos de cámara y galería se envían originales (sin recortes
+          // ni reducción de megapíxeles). Solo se convierten formatos no
+          // compatibles o se ajusta el peso cuando supera el límite de subida.
+          const maxBytes = 15 * 1024 * 1024
+          const rawType = String(file.type ?? '')
+            .toLowerCase()
+            .split(';')[0]
+            .trim()
+          const supportedType = [
+            'image/jpeg',
+            'image/jpg',
+            'image/png',
+            'image/webp',
+            'image/gif',
+          ].includes(rawType)
+          let prepared = file
+
+          if (!supportedType) {
+            prepared = await prepareStatusImage(file, {
+              maxSide: 8192,
+              quality: 0.96,
+            })
+          }
+
+          if (prepared.size > maxBytes) {
+            const attempts = [
+              { maxSide: 8192, quality: 0.94 },
+              { maxSide: 4096, quality: 0.92 },
+              { maxSide: 2048, quality: 0.86 },
+            ]
+
+            for (const attempt of attempts) {
+              const candidate = await prepareStatusImage(file, attempt)
+              if (candidate?.size && candidate.size < prepared.size) {
+                prepared = candidate
+              }
+              if (prepared.size <= maxBytes) break
+            }
+          }
+
           const imageUrl = await uploadChatImage(
             remoteUserId,
             conversationId,
@@ -3520,6 +3577,7 @@ export function AppProvider({ children, authUser = null }) {
           )
           const row = await createImageMessage(conversationId, remoteUserId, {
             imageUrl,
+            body,
             replyToId,
           })
           const message = mapMessage(row)
@@ -3555,7 +3613,7 @@ export function AppProvider({ children, authUser = null }) {
       const message = {
         id: createId('msg'),
         senderId: currentUser.id,
-        text: 'Foto',
+        text: body,
         kind: 'image',
         attachmentUrl: URL.createObjectURL(file),
         replyToId,
@@ -3577,11 +3635,13 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   const sendVideoMessage = useCallback(
-    async (conversationId, file, { replyToId = null } = {}) => {
+    async (conversationId, file, { replyToId = null, caption = '' } = {}) => {
       if (!conversationId || !file) return false
 
       const fileName = file.name || 'video.mp4'
       const mimeType = file.type || 'video/mp4'
+      const captionText = String(caption ?? '').trim().slice(0, 1000)
+      const body = captionText || 'Vídeo'
 
       if (remoteUserId) {
         if (!isBrowserOnline()) {
@@ -3597,7 +3657,7 @@ export function AppProvider({ children, authUser = null }) {
           )
           const row = await createFileMessage(conversationId, remoteUserId, {
             attachmentUrl: videoUrl,
-            body: 'Vídeo',
+            body,
             fileName,
             mimeType,
             mediaType: 'video',
@@ -3636,7 +3696,7 @@ export function AppProvider({ children, authUser = null }) {
       const message = {
         id: createId('msg'),
         senderId: currentUser.id,
-        text: 'Vídeo',
+        text: body,
         kind: 'file',
         attachmentUrl: URL.createObjectURL(file),
         statusMeta: {

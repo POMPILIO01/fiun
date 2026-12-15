@@ -12,6 +12,7 @@ import fiunLogo from '../assets/fiun-logo.png'
 import { supabase } from '../config/supabase'
 import { normalizeUsername, USERNAME_PATTERN } from '../config/username'
 import { useAuth } from '../context/auth'
+import { notifyAppReady } from '../utils/appReady'
 
 export default function UsernameScreen() {
   const { profile, profileError, refreshProfile, signOut, user } = useAuth()
@@ -23,6 +24,10 @@ export default function UsernameScreen() {
   const normalized = normalizeUsername(value)
   const displayName =
     profile?.full_name || user?.user_metadata?.full_name || user?.email || ''
+
+  useEffect(() => {
+    notifyAppReady()
+  }, [])
 
   const state = useMemo(() => {
     if (!normalized) return 'idle'

@@ -11,19 +11,21 @@ import {
   Play,
   Reply,
   Type,
+  Video,
 } from 'lucide-react'
 import { normalizeStatusBackground } from '../config/statusPalettes'
-import useVideoPoster from '../hooks/useVideoPoster'
+import useVideoPoster, { useVideoMedia } from '../hooks/useVideoPoster'
+import { formatAudioTime } from '../utils/audio'
 import { isVideoMessage, locationUrlFromText } from '../utils/chat'
 import { formatTime } from '../utils/format'
 import {
   getStatusMessageMeta,
   statusReactionSentence,
 } from '../utils/status'
-import AudioMessagePlayer from './AudioMessagePlayer'
 import MessagePreview from './MessagePreview'
 import MessageReactionPicker from './MessageReactionPicker'
 
+const AudioMessagePlayer = lazy(() => import('./AudioMessagePlayer'))
 const ImageLightbox = lazy(() => import('./ImageLightbox'))
 
 const SWIPE_SLOP = 8
@@ -59,6 +61,14 @@ const STATUS_META = {
 
 const URL_PATTERN = /(https?:\/\/[^\s]+)/g
 
+function attachmentCaption(message) {
+  const text = String(message?.text ?? '').trim()
+  if (!text || text === 'Foto' || text === 'Vídeo' || text === 'Video') {
+    return ''
+  }
+  return text
+}
+
 function StatusIcon({ status }) {
   if (status === 'pending') return <Clock3 size={12} aria-hidden="true" />
   if (status === 'failed') return <AlertCircle size={12} aria-hidden="true" />
@@ -84,6 +94,69 @@ function StatusReactionVideoThumb({ statusId, src }) {
     <span className="status-reaction__thumb-fallback status-reaction__thumb-fallback--video">
       <Play size={17} fill="currentColor" />
     </span>
+  )
+}
+
+/**
+ * Tarjeta compacta de vídeo en el chat: usa un fotograma real como miniatura,
+ * un botón de reproducción cristalino pequeño y la duración como metadato.
+ */
+function ChatVideoCard({ message, isOwn, onOpen }) {
+  const src = message.attachmentUrl
+  const cacheKey = `chat:${message.id || src}`
+  const media = useVideoMedia(cacheKey, src)
+  const poster = media.poster
+  const messageDuration = Number(message.videoDurationMs) / 1000
+  const durationSeconds =
+    Number.isFinite(messageDuration) && messageDuration > 0
+      ? messageDuration
+      : Number(media.duration) || 0
+  const durationLabel =
+    durationSeconds > 0 ? formatAudioTime(durationSeconds) : ''
+  const label = isOwn ? 'Reproducir vídeo enviado' : 'Reproducir vídeo recibido'
+
+  return (
+    <button
+      type="button"
+      className="message-bubble__video-btn"
+      onClick={() => onOpen?.(message)}
+      aria-label={
+        durationLabel ? `${label} (${durationLabel})` : label
+      }
+      title="Reproducir vídeo"
+    >
+      <span
+        className={`message-bubble__video-frame ${
+          poster ? 'has-poster' : 'is-loading'
+        }`.trim()}
+      >
+        {poster ? (
+          <img
+            className="message-bubble__video-poster"
+            src={poster}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            decoding="async"
+          />
+        ) : (
+          <span className="message-bubble__video-skeleton" aria-hidden="true" />
+        )}
+        <span className="message-bubble__video-shade" aria-hidden="true" />
+        <span className="message-bubble__video-play" aria-hidden="true">
+          <Play size={15} fill="currentColor" />
+        </span>
+        <span className="message-bubble__video-tag" aria-hidden="true">
+          <Video size={11} aria-hidden="true" />
+          Vídeo
+        </span>
+        {durationLabel && (
+          <span className="message-bubble__video-duration" aria-hidden="true">
+            {durationLabel}
+          </span>
+        )}
+      </span>
+    </button>
   )
 }
 
@@ -736,23 +809,42 @@ export default function MessageBubble({
               <span>{nudgeText}</span>
             </>
           ) : isAudio ? (
-            <AudioMessagePlayer
-              src={message.attachmentUrl}
-              durationMs={message.audioDurationMs}
-              isOwn={isOwn}
-              onSeekingChange={handleAudioSeekingChange}
-            />
-          ) : isVideo ? (
-            <div className="message-bubble__video-wrap">
-              <video
-                className="message-bubble__video"
+            <Suspense
+              fallback={<div className="audio-player" aria-hidden="true" />}
+            >
+              <AudioMessagePlayer
                 src={message.attachmentUrl}
-                controls
-                playsInline
-                preload="metadata"
-                aria-label={isOwn ? 'Vídeo enviado' : 'Vídeo recibido'}
+                durationMs={message.audioDurationMs}
+                isOwn={isOwn}
+                onSeekingChange={handleAudioSeekingChange}
               />
-            </div>
+            </Suspense>
+          ) : isVideo ? (
+            <>
+              <ChatVideoCard
+                message={message}
+                isOwn={isOwn}
+                onOpen={(item) =>
+                  onOpenMedia ? onOpenMedia(item) : setLightboxOpen(true)
+                }
+              />
+              {attachmentCaption(message) && (
+                <p className="message-bubble__caption">
+                  {attachmentCaption(message)}
+                </p>
+              )}
+              {lightboxOpen && !onOpenMedia && (
+                <Suspense fallback={null}>
+                  <ImageLightbox
+                    image={message.attachmentUrl}
+                    kind="video"
+                    alt={isOwn ? 'Vídeo enviado' : 'Vídeo recibido'}
+                    title={isOwn ? 'Tú' : senderName?.trim() || 'Contacto'}
+                    onClose={() => setLightboxOpen(false)}
+                  />
+                </Suspense>
+              )}
+            </>
           ) : isImage ? (
             <>
               <button
@@ -780,6 +872,11 @@ export default function MessageBubble({
                   />
                 )}
               </button>
+              {attachmentCaption(message) && (
+                <p className="message-bubble__caption">
+                  {attachmentCaption(message)}
+                </p>
+              )}
               {lightboxOpen && (
                 <Suspense fallback={null}>
                   <ImageLightbox

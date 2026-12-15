@@ -29,15 +29,167 @@ export const AUTH_STORAGE_KEY = (() => {
   }
 })()
 
+const AUTH_SESSION_BACKUP_KEY = 'fiun-auth-session-backup'
+
+// Solo el botón «Cerrar sesión» activa este permiso temporalmente. Cualquier
+// intento interno de Supabase de borrar la sesión (refresh fallido, error de
+// red, token rechazado…) se ignora para no expulsar al usuario.
+let authSessionRemovalAllowed = false
+
+export function setAuthSessionRemovalAllowed(allowed) {
+  authSessionRemovalAllowed = Boolean(allowed)
+}
+
+function isValidSessionValue(raw) {
+  if (!raw) return false
+
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
+    return Boolean(
+      parsed?.user?.id && parsed?.access_token && parsed?.refresh_token,
+    )
+  } catch {
+    return false
+  }
+}
+
+function readBackupSessionRaw() {
+  if (typeof window === 'undefined') return null
+
+  try {
+    const backup = window.localStorage.getItem(AUTH_SESSION_BACKUP_KEY)
+    return isValidSessionValue(backup) ? backup : null
+  } catch {
+    return null
+  }
+}
+
+const sessionStorageAdapter = {
+  getItem(key) {
+    if (typeof window === 'undefined') return null
+
+    try {
+      const primary = window.localStorage.getItem(key)
+
+      if (key === AUTH_STORAGE_KEY) {
+        if (isValidSessionValue(primary)) return primary
+
+        const backup = readBackupSessionRaw()
+        if (backup) {
+          try {
+            window.localStorage.setItem(key, backup)
+          } catch {
+            // La copia de respaldo sigue disponible aunque no se repare.
+          }
+          return backup
+        }
+      }
+
+      return primary
+    } catch {
+      return null
+    }
+  },
+  setItem(key, value) {
+    if (typeof window === 'undefined') return
+
+    const raw = typeof value === 'string' ? value : JSON.stringify(value)
+
+    try {
+      window.localStorage.setItem(key, raw)
+
+      if (key === AUTH_STORAGE_KEY && isValidSessionValue(raw)) {
+        window.localStorage.setItem(AUTH_SESSION_BACKUP_KEY, raw)
+      }
+    } catch {
+      // Sin almacenamiento disponible.
+    }
+  },
+  removeItem(key) {
+    if (typeof window === 'undefined') return
+
+    const protectedKey =
+      key === AUTH_STORAGE_KEY || key === `${AUTH_STORAGE_KEY}-user`
+
+    if (protectedKey && !authSessionRemovalAllowed) return
+
+    try {
+      window.localStorage.removeItem(key)
+    } catch {
+      // Sin almacenamiento disponible.
+    }
+  },
+}
+
+/** Lee la sesión persistida (principal o copia de respaldo) sin tocar la red. */
+export function readPersistedSession() {
+  if (!SUPABASE_CONFIGURED || !AUTH_STORAGE_KEY) return null
+
+  const raw = sessionStorageAdapter.getItem(AUTH_STORAGE_KEY)
+  if (!raw) return null
+
+  try {
+    const parsed = JSON.parse(raw)
+    if (
+      !parsed?.user?.id ||
+      !parsed?.access_token ||
+      !parsed?.refresh_token
+    ) {
+      return null
+    }
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+/** Guarda la sesión en localStorage y en su copia de respaldo. */
+export function persistSession(session) {
+  if (!session || !isValidSessionValue(session)) return
+
+  sessionStorageAdapter.setItem(AUTH_STORAGE_KEY, JSON.stringify(session))
+}
+
+/** Borra credenciales locales. Solo debe llamarse tras un cierre manual. */
+export function clearPersistedSession() {
+  if (typeof window === 'undefined' || !AUTH_STORAGE_KEY) return
+
+  try {
+    const storage = window.localStorage
+    const keys = []
+
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index)
+      if (
+        key &&
+        (key === AUTH_SESSION_BACKUP_KEY ||
+          key.startsWith(`${AUTH_STORAGE_KEY}`))
+      ) {
+        keys.push(key)
+      }
+    }
+
+    keys.forEach((key) => storage.removeItem(key))
+  } catch {
+    // Sin almacenamiento disponible.
+  }
+}
+
+/** True si el dispositivo ya tiene una sesión de Supabase guardada. */
+export function hasStoredLocalSession() {
+  return Boolean(readPersistedSession())
+}
+
 export const supabase = SUPABASE_CONFIGURED
   ? createClient(rawUrl, rawKey, {
       auth: {
-        // La sesión vive en localStorage y solo la borra el cierre de sesión
-        // manual. Importante: la WebView es la ÚNICA que renueva el token; si
-        // otro cliente (servicio nativo) rota el refresh token, Supabase lo
-        // marca como reutilizado y cierra la sesión.
+        // La sesión vive en localStorage + copia de respaldo y solo la borra
+        // el cierre de sesión manual. La WebView es la ÚNICA que renueva el
+        // token; si otro cliente (servicio nativo) rota el refresh token,
+        // Supabase lo marca como reutilizado y podría intentar cerrar sesión.
+        // El adaptador bloquea ese borrado automático.
         storage:
-          typeof window !== 'undefined' ? window.localStorage : undefined,
+          typeof window !== 'undefined' ? sessionStorageAdapter : undefined,
         ...(AUTH_STORAGE_KEY ? { storageKey: AUTH_STORAGE_KEY } : {}),
         persistSession: true,
         autoRefreshToken: true,

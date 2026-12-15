@@ -250,3 +250,41 @@ svg {
     scroll-behavior: auto !important;
   }
 }
+
+/*
+ * Gama baja / táctil: evita capas de backdrop-filter (muy costosas en GPU
+ * móvil) y animaciones ambientales continuas. Los degradados, colores y
+ * transiciones de opacidad/transform del estilo Neo-Aero se conservan.
+ */
+@media (max-width: 900px), (hover: none), (pointer: coarse) {
+  *,
+  *::before,
+  *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  /*
+   * El fondo desenfocado del visor es una imagen completa con blur de 28 px:
+   * en gama baja cuesta mucho y se sustituye por el degradado Neo-Aero que ya
+   * tiene su contenedor. Las tarjetas y el carrusel usan la propia imagen con
+   * object-cover, así que no necesitan ninguna capa desenfocada.
+   */
+  .status-viewer__backdrop {
+    display: none !important;
+  }
+
+  .status-bubbles__bubble,
+  .status-bubble.is-active .status-bubble__aura,
+  .chat-bg-art__waves,
+  .status-slide.is-active .status-slide__aero::before,
+  .status-slide.is-active .status-slide__aero::after,
+  .vetoed-fab__badge,
+  .offline-banner__dot {
+    animation: none !important;
+  }
+
+  .status-bubble__aura {
+    filter: none !important;
+  }
+}

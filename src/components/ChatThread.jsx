@@ -1,4 +1,12 @@
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
+import {
+  Camera as CameraPlugin,
+  CameraDirection,
+  EncodingType,
+  MediaType,
+  MediaTypeSelection,
+} from '@capacitor/camera'
 import {
   AlertCircle,
   ArrowLeft,
@@ -6,6 +14,7 @@ import {
   Bell,
   BellOff,
   BellRing,
+  Camera,
   EllipsisVertical,
   FileAudio,
   Forward,
@@ -16,6 +25,7 @@ import {
   Mic,
   Palette,
   Paperclip,
+  Plus,
   Reply,
   Search,
   Send,
@@ -24,6 +34,7 @@ import {
   Square,
   Trash2,
   Users,
+  Video,
   X,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
@@ -34,17 +45,20 @@ import { formatAudioTime } from '../utils/audio'
 import {
   PRESENCE_LABELS,
   groupMessagesByDay,
+  isVideoMessage,
   messagePreview,
   resolvePresence,
 } from '../utils/chat'
 import { formatTime, normalizeText } from '../utils/format'
-import AudioMessagePlayer from './AudioMessagePlayer'
 import ChatBackgroundArt from './ChatBackgroundArt'
+import ChatMediaPreview from './ChatMediaPreview'
+import ChatMediaTile from './ChatMediaTile'
 import ContactAvatar from './ContactAvatar'
 import MessageBubble from './MessageBubble'
 import MessagePreview from './MessagePreview'
 import Sheet from './Sheet'
 
+const AudioMessagePlayer = lazy(() => import('./AudioMessagePlayer'))
 const ChatBackgroundSheet = lazy(() => import('./ChatBackgroundSheet'))
 const ForwardSheet = lazy(() => import('./ForwardSheet'))
 const ImageLightbox = lazy(() => import('./ImageLightbox'))
@@ -109,6 +123,92 @@ const QUICK_EMOJIS = [
   '🌙',
 ]
 
+const MEDIA_FORMAT_TYPES = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  '3gp': 'video/3gpp',
+  mkv: 'video/x-matroska',
+  ogv: 'video/ogg',
+}
+
+function isCaptureCancel(error) {
+  const name = String(error?.name ?? '')
+  const message = String(error?.message ?? error?.code ?? '').toLowerCase()
+  return (
+    name === 'AbortError' ||
+    message.includes('cancel') ||
+    message.includes('cancelad') ||
+    message.includes('no picture') ||
+    message.includes('no image')
+  )
+}
+
+function captureErrorMessage(error, fallback) {
+  const message = String(error?.message ?? error?.code ?? '')
+  return message && message !== 'User cancelled photos app' ? message : fallback
+}
+
+function mediaFileFromResult(result, fallbackKind = 'image') {
+  return (async () => {
+    const source =
+      result?.webPath ||
+      (result?.uri ? Capacitor.convertFileSrc(result.uri) : '')
+    if (!source) throw new Error('No se pudo leer el archivo capturado.')
+
+    let blob
+    try {
+      const response = await fetch(source)
+      if (!response.ok) throw new Error('fetch failed')
+      blob = await response.blob()
+    } catch {
+      if (!result?.uri || result.uri === source) throw new Error('No se pudo leer el archivo capturado.')
+      const response = await fetch(Capacitor.convertFileSrc(result.uri))
+      if (!response.ok) throw new Error('No se pudo leer el archivo capturado.')
+      blob = await response.blob()
+    }
+
+    const format = String(result?.metadata?.format ?? '')
+      .toLowerCase()
+      .replace(/^\./, '')
+    const blobType = String(blob.type ?? '').toLowerCase().split(';')[0].trim()
+    const isVideo =
+      result?.type === MediaType.Video ||
+      blobType.startsWith('video/') ||
+      fallbackKind === 'video'
+    const mimeType =
+      (blobType && (blobType.startsWith('video/') || blobType.startsWith('image/'))) ||
+      MEDIA_FORMAT_TYPES[format] ||
+      (isVideo ? 'video/mp4' : 'image/jpeg')
+    const extension =
+      format && /^(jpg|jpeg|png|webp|gif|heic|heif|mp4|m4v|webm|mov|3gp|mkv|ogv)$/.test(format)
+        ? format === 'jpeg'
+          ? 'jpg'
+          : format
+        : isVideo
+          ? 'mp4'
+          : 'jpg'
+    const stamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, '-')
+      .slice(0, 19)
+
+    return new File(
+      [blob],
+      `fiun-${isVideo ? 'video' : 'foto'}-${stamp}.${extension}`,
+      { type: mimeType, lastModified: Date.now() },
+    )
+  })()
+}
+
 export default function ChatThread({ conversation, store, onBack }) {
   const {
     acceptFollowFromStore,
@@ -130,6 +230,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     sendImageMessage,
     sendMessage,
     sendNudge,
+    sendVideoMessage,
     showToast,
     toggleConversationMute,
   } = useApp()
@@ -138,6 +239,11 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [viewerMessageId, setViewerMessageId] = useState(null)
   const [vetoedOpen, setVetoedOpen] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const [cameraMenuOpen, setCameraMenuOpen] = useState(false)
+  const [capturingMedia, setCapturingMedia] = useState(false)
+  const [mediaPreview, setMediaPreview] = useState(null)
+  const [sendingPreview, setSendingPreview] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const [locating, setLocating] = useState(false)
   const [replyTarget, setReplyTarget] = useState(null)
@@ -159,9 +265,15 @@ export default function ChatThread({ conversation, store, onBack }) {
   const bodyRef = useRef(null)
   const inputRef = useRef(null)
   const imageInputRef = useRef(null)
+  const photoCaptureInputRef = useRef(null)
+  const videoCaptureInputRef = useRef(null)
+  const galleryInputRef = useRef(null)
+  const cameraWrapRef = useRef(null)
+  const cameraBusyRef = useRef(false)
+  const mediaPreviewRef = useRef(null)
   const emojiPanelRef = useRef(null)
-  const emojiButtonRef = useRef(null)
-  const emojiFieldButtonRef = useRef(null)
+  const toolsPanelRef = useRef(null)
+  const toolsButtonRef = useRef(null)
   const menuRef = useRef(null)
   const menuButtonRef = useRef(null)
   const searchInputRef = useRef(null)
@@ -244,7 +356,9 @@ export default function ChatThread({ conversation, store, onBack }) {
   const mediaMessages = useMemo(
     () =>
       visibleMessages.filter(
-        (message) => message.kind === 'image' && message.attachmentUrl,
+        (message) =>
+          Boolean(message.attachmentUrl) &&
+          (message.kind === 'image' || isVideoMessage(message)),
       ),
     [visibleMessages],
   )
@@ -252,11 +366,19 @@ export default function ChatThread({ conversation, store, onBack }) {
     () =>
       mediaMessages.map((message) => {
         const own = message.senderId === currentUser.id
+        const video = isVideoMessage(message)
 
         return {
           id: message.id,
+          kind: video ? 'video' : 'image',
           src: message.attachmentUrl,
-          alt: own ? 'Foto enviada' : `Foto enviada por ${store.name}`,
+          alt: video
+            ? own
+              ? 'Vídeo enviado'
+              : `Vídeo enviado por ${store.name}`
+            : own
+              ? 'Foto enviada'
+              : `Foto enviada por ${store.name}`,
           title: own ? 'Tú' : store.name,
           subtitle: formatTime(message.sentAt),
           message,
@@ -331,8 +453,7 @@ export default function ChatThread({ conversation, store, onBack }) {
 
     function handlePointerDown(event) {
       if (emojiPanelRef.current?.contains(event.target)) return
-      if (emojiButtonRef.current?.contains(event.target)) return
-      if (emojiFieldButtonRef.current?.contains(event.target)) return
+      if (toolsButtonRef.current?.contains(event.target)) return
       setEmojiOpen(false)
     }
 
@@ -348,6 +469,61 @@ export default function ChatThread({ conversation, store, onBack }) {
       document.removeEventListener('keydown', handleKeyDown)
     }
   }, [emojiOpen])
+
+  useEffect(() => {
+    if (!toolsOpen) return undefined
+
+    function handlePointerDown(event) {
+      if (toolsPanelRef.current?.contains(event.target)) return
+      if (toolsButtonRef.current?.contains(event.target)) return
+      setToolsOpen(false)
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') setToolsOpen(false)
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [toolsOpen])
+
+  useEffect(() => {
+    if (!cameraMenuOpen) return undefined
+
+    function handlePointerDown(event) {
+      if (cameraWrapRef.current?.contains(event.target)) return
+      setCameraMenuOpen(false)
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') setCameraMenuOpen(false)
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [cameraMenuOpen])
+
+  useEffect(() => {
+    mediaPreviewRef.current = mediaPreview
+  }, [mediaPreview])
+
+  useEffect(
+    () => () => {
+      const current = mediaPreviewRef.current
+      if (current?.url) URL.revokeObjectURL(current.url)
+    },
+    [],
+  )
 
   useEffect(() => {
     if (!menuOpen) return undefined
@@ -480,6 +656,8 @@ export default function ChatThread({ conversation, store, onBack }) {
     })
     setDraft('')
     setReplyTarget(null)
+    setToolsOpen(false)
+    setEmojiOpen(false)
   }
 
   function insertEmoji(emoji) {
@@ -499,11 +677,237 @@ export default function ChatThread({ conversation, store, onBack }) {
 
   function handlePickImage() {
     if (uploadingImage) return
+    setCameraMenuOpen(false)
+    setToolsOpen(false)
+    setEmojiOpen(false)
     imageInputRef.current?.click()
+  }
+
+  function openMediaPreview(file, { resolution = '' } = {}) {
+    if (!file) return
+
+    const type = String(file.type ?? '').toLowerCase()
+    const kind = type.startsWith('video/')
+      ? 'video'
+      : type.startsWith('image/')
+        ? 'image'
+        : ''
+
+    if (!kind) {
+      showToast('Elige una foto o un vídeo compatible.')
+      return
+    }
+
+    const previous = mediaPreviewRef.current
+    if (previous?.url) URL.revokeObjectURL(previous.url)
+
+    const next = {
+      file,
+      kind,
+      resolution,
+      url: URL.createObjectURL(file),
+    }
+    mediaPreviewRef.current = next
+    setMediaPreview(next)
+    setEmojiOpen(false)
+    setToolsOpen(false)
+    setCameraMenuOpen(false)
+  }
+
+  function closeMediaPreview() {
+    if (sendingPreview) return
+    const current = mediaPreviewRef.current
+    if (current?.url) URL.revokeObjectURL(current.url)
+    mediaPreviewRef.current = null
+    setMediaPreview(null)
+  }
+
+  async function handleSendPreview(caption) {
+    const current = mediaPreviewRef.current
+    if (!current || sendingPreview) return
+
+    const replyToId = replyTarget?.id ?? null
+    const options = { replyToId, caption }
+
+    setSendingPreview(true)
+    try {
+      const sent =
+        current.kind === 'video'
+          ? await sendVideoMessage(conversation.id, current.file, options)
+          : await sendImageMessage(conversation.id, current.file, options)
+
+      if (sent) {
+        const url = current.url
+        mediaPreviewRef.current = null
+        setMediaPreview(null)
+        URL.revokeObjectURL(url)
+        setReplyTarget(null)
+      }
+    } finally {
+      setSendingPreview(false)
+    }
+  }
+
+  function handleCapturedInputChange(event) {
+    const file = event.target.files?.[0] ?? null
+    event.target.value = ''
+    if (!file) return
+    openMediaPreview(file)
+  }
+
+  async function handleTakePhoto() {
+    if (cameraBusyRef.current) return
+    setCameraMenuOpen(false)
+    setEmojiOpen(false)
+    setToolsOpen(false)
+
+    if (!Capacitor.isNativePlatform()) {
+      photoCaptureInputRef.current?.click()
+      return
+    }
+
+    cameraBusyRef.current = true
+    setCapturingMedia(true)
+    try {
+      const result = await CameraPlugin.takePhoto({
+        quality: 100,
+        editable: 'no',
+        correctOrientation: true,
+        encodingType: EncodingType.JPEG,
+        saveToGallery: false,
+        cameraDirection: CameraDirection.Rear,
+        includeMetadata: true,
+      })
+      const file = await mediaFileFromResult(result, 'image')
+      openMediaPreview(file, {
+        resolution: result?.metadata?.resolution ?? '',
+      })
+    } catch (error) {
+      if (!isCaptureCancel(error)) {
+        showToast(
+          captureErrorMessage(
+            error,
+            'No se pudo tomar la foto. Inténtalo de nuevo.',
+          ),
+        )
+      }
+    } finally {
+      cameraBusyRef.current = false
+      setCapturingMedia(false)
+    }
+  }
+
+  async function handleRecordVideo() {
+    if (cameraBusyRef.current) return
+    setCameraMenuOpen(false)
+    setEmojiOpen(false)
+    setToolsOpen(false)
+
+    if (!Capacitor.isNativePlatform()) {
+      videoCaptureInputRef.current?.click()
+      return
+    }
+
+    cameraBusyRef.current = true
+    setCapturingMedia(true)
+    try {
+      if (typeof CameraPlugin.recordVideo !== 'function') {
+        videoCaptureInputRef.current?.click()
+        return
+      }
+
+      const result = await CameraPlugin.recordVideo({
+        saveToGallery: false,
+        includeMetadata: true,
+        isPersistent: false,
+      })
+      const file = await mediaFileFromResult(result, 'video')
+      openMediaPreview(file, {
+        resolution: result?.metadata?.resolution ?? '',
+      })
+    } catch (error) {
+      if (isCaptureCancel(error)) return
+      const message = String(error?.message ?? error?.code ?? '').toLowerCase()
+      if (
+        message.includes('not implemented') ||
+        message.includes('unimplemented') ||
+        message.includes('not available')
+      ) {
+        videoCaptureInputRef.current?.click()
+        return
+      }
+      showToast(
+        captureErrorMessage(
+          error,
+          'No se pudo grabar el vídeo. Inténtalo de nuevo.',
+        ),
+      )
+    } finally {
+      cameraBusyRef.current = false
+      setCapturingMedia(false)
+    }
+  }
+
+  async function handleChooseFromGallery() {
+    if (cameraBusyRef.current) return
+    setCameraMenuOpen(false)
+    setEmojiOpen(false)
+    setToolsOpen(false)
+
+    if (!Capacitor.isNativePlatform()) {
+      galleryInputRef.current?.click()
+      return
+    }
+
+    cameraBusyRef.current = true
+    setCapturingMedia(true)
+    try {
+      if (typeof CameraPlugin.chooseFromGallery !== 'function') {
+        galleryInputRef.current?.click()
+        return
+      }
+
+      const result = await CameraPlugin.chooseFromGallery({
+        mediaType: MediaTypeSelection.All,
+        allowMultipleSelection: false,
+        editable: 'no',
+        quality: 100,
+        includeMetadata: true,
+      })
+      const item = result?.results?.[0]
+      if (!item) return
+      const fallbackKind = item.type === MediaType.Video ? 'video' : 'image'
+      const file = await mediaFileFromResult(item, fallbackKind)
+      openMediaPreview(file, {
+        resolution: item?.metadata?.resolution ?? '',
+      })
+    } catch (error) {
+      if (isCaptureCancel(error)) return
+      const message = String(error?.message ?? error?.code ?? '').toLowerCase()
+      if (
+        message.includes('not implemented') ||
+        message.includes('unimplemented') ||
+        message.includes('not available')
+      ) {
+        galleryInputRef.current?.click()
+        return
+      }
+      showToast(
+        captureErrorMessage(
+          error,
+          'No se pudo abrir la galería. Inténtalo de nuevo.',
+        ),
+      )
+    } finally {
+      cameraBusyRef.current = false
+      setCapturingMedia(false)
+    }
   }
 
   function startVoice() {
     setEmojiOpen(false)
+    setToolsOpen(false)
+    setCameraMenuOpen(false)
     voice.start()
   }
 
@@ -528,6 +932,9 @@ export default function ChatThread({ conversation, store, onBack }) {
 
   function handleLocation() {
     if (locating) return
+    setToolsOpen(false)
+    setEmojiOpen(false)
+    setCameraMenuOpen(false)
 
     if (!navigator.geolocation) {
       showToast('Este dispositivo no permite compartir la ubicación.')
@@ -563,6 +970,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   function openMessageActions(message) {
     if (!message) return
     setEmojiOpen(false)
+    setToolsOpen(false)
     setActionsMessage(message)
   }
 
@@ -576,6 +984,7 @@ export default function ChatThread({ conversation, store, onBack }) {
 
     setActionsMessage(null)
     setEmojiOpen(false)
+    setToolsOpen(false)
     setReplyTarget(message)
     window.requestAnimationFrame(() => inputRef.current?.focus())
   }
@@ -598,6 +1007,7 @@ export default function ChatThread({ conversation, store, onBack }) {
 
     setActionsMessage(null)
     setEmojiOpen(false)
+    setToolsOpen(false)
     setForwardTarget({
       ...message,
       forwardQuote: quoted
@@ -617,6 +1027,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   function openMedia(message) {
     if (!message?.attachmentUrl) return
     setEmojiOpen(false)
+    setToolsOpen(false)
     setViewerMessageId(message.id)
   }
 
@@ -703,6 +1114,9 @@ export default function ChatThread({ conversation, store, onBack }) {
   }
 
   function handleNudge() {
+    setToolsOpen(false)
+    setEmojiOpen(false)
+    setCameraMenuOpen(false)
     if (!connected) {
       showToast(
         connection === 'pending_in'
@@ -732,6 +1146,8 @@ export default function ChatThread({ conversation, store, onBack }) {
 
   function openMenu() {
     setEmojiOpen(false)
+    setToolsOpen(false)
+    setCameraMenuOpen(false)
     setMenuOpen((open) => !open)
   }
 
@@ -784,6 +1200,8 @@ export default function ChatThread({ conversation, store, onBack }) {
   function enterSelectionMode() {
     setMenuOpen(false)
     setEmojiOpen(false)
+    setToolsOpen(false)
+    setCameraMenuOpen(false)
     setSearchOpen(false)
     setSearchQuery('')
     setPreview(null)
@@ -1373,87 +1791,6 @@ export default function ChatThread({ conversation, store, onBack }) {
           </div>
         )}
 
-        <div
-          className="composer-tools"
-          role="toolbar"
-          aria-label="Acciones del chat"
-        >
-          <button
-            ref={emojiButtonRef}
-            type="button"
-            className={`composer-tool composer-tool--emoji ${
-              emojiOpen ? 'is-active' : ''
-            }`.trim()}
-            onClick={() => setEmojiOpen((open) => !open)}
-            aria-expanded={emojiOpen}
-            aria-controls="chat-emojis"
-            title="Guiños y emojis"
-          >
-            <Smile size={15} aria-hidden="true" />
-            <span>Guiños</span>
-          </button>
-
-          <button
-            type="button"
-            className={`composer-tool ${uploadingImage ? 'is-busy' : ''}`.trim()}
-            onClick={handlePickImage}
-            aria-disabled={uploadingImage}
-            title="Adjuntar una foto"
-          >
-            {uploadingImage ? (
-              <Loader2
-                size={15}
-                className="composer__voice-spin"
-                aria-hidden="true"
-              />
-            ) : (
-              <Paperclip size={15} aria-hidden="true" />
-            )}
-            <span>{uploadingImage ? 'Subiendo…' : 'Adjuntar'}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`composer-tool composer-tool--nudge ${
-              connected ? '' : 'is-locked'
-            }`.trim()}
-            onClick={handleNudge}
-            aria-label={
-              connected
-                ? `Enviar un zumbido a ${store.name}`
-                : `Zumbidos bloqueados hasta que ${store.name} acepte tu solicitud`
-            }
-            aria-disabled={!connected}
-            title={
-              connected
-                ? 'Enviar zumbido'
-                : 'Los zumbidos se activan cuando acepten tu solicitud'
-            }
-          >
-            <BellRing size={15} aria-hidden="true" />
-            <span>Zumbido</span>
-          </button>
-
-          <button
-            type="button"
-            className={`composer-tool ${locating ? 'is-busy' : ''}`.trim()}
-            onClick={handleLocation}
-            aria-disabled={locating}
-            title="Compartir mi ubicación"
-          >
-            {locating ? (
-              <Loader2
-                size={15}
-                className="composer__voice-spin"
-                aria-hidden="true"
-              />
-            ) : (
-              <MapPin size={15} aria-hidden="true" />
-            )}
-            <span>{locating ? 'Buscando…' : 'Ubicación'}</span>
-          </button>
-        </div>
-
         {replyTarget && (
           <div className="composer-reply" role="status">
             <span className="composer-reply__icon" aria-hidden="true">
@@ -1488,6 +1825,35 @@ export default function ChatThread({ conversation, store, onBack }) {
           aria-hidden="true"
           tabIndex={-1}
         />
+        <input
+          ref={photoCaptureInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="composer__file-input"
+          onChange={handleCapturedInputChange}
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+        <input
+          ref={videoCaptureInputRef}
+          type="file"
+          accept="video/*"
+          capture="environment"
+          className="composer__file-input"
+          onChange={handleCapturedInputChange}
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="image/*,video/*"
+          className="composer__file-input"
+          onChange={handleCapturedInputChange}
+          aria-hidden="true"
+          tabIndex={-1}
+        />
 
         <form
           className={`composer ${voiceActive ? 'composer--voice' : ''}`.trim()}
@@ -1500,15 +1866,23 @@ export default function ChatThread({ conversation, store, onBack }) {
               </label>
               <div className="composer__field">
                 <button
-                  ref={emojiFieldButtonRef}
+                  ref={toolsButtonRef}
                   type="button"
-                  className="composer__emoji"
-                  onClick={() => setEmojiOpen((open) => !open)}
-                  aria-label="Abrir guiños y emojis"
-                  aria-expanded={emojiOpen}
-                  title="Guiños y emojis"
+                  className={`composer__menu-toggle ${
+                    toolsOpen ? 'is-active' : ''
+                  }`.trim()}
+                  onClick={() => {
+                    setCameraMenuOpen(false)
+                    setEmojiOpen(false)
+                    setToolsOpen((open) => !open)
+                  }}
+                  aria-label="Abrir opciones del chat"
+                  aria-haspopup="dialog"
+                  aria-expanded={toolsOpen}
+                  aria-controls="chat-tools-menu"
+                  title="Opciones del chat"
                 >
-                  <Smile size={19} aria-hidden="true" />
+                  <Plus size={19} aria-hidden="true" />
                 </button>
                 <input
                   ref={inputRef}
@@ -1520,6 +1894,109 @@ export default function ChatThread({ conversation, store, onBack }) {
                   autoComplete="off"
                   enterKeyHint="send"
                 />
+              </div>
+              <button
+                type="button"
+                className={`composer__nudge ${
+                  connected ? '' : 'is-locked'
+                }`.trim()}
+                onClick={handleNudge}
+                aria-label={
+                  connected
+                    ? `Enviar un zumbido a ${store.name}`
+                    : `Zumbidos bloqueados hasta que ${store.name} acepte tu solicitud`
+                }
+                aria-disabled={!connected}
+                title={
+                  connected
+                    ? 'Enviar zumbido'
+                    : 'Los zumbidos se activan cuando acepten tu solicitud'
+                }
+              >
+                <BellRing size={20} aria-hidden="true" />
+                <span className="sr-only">Zumbido</span>
+              </button>
+              <div ref={cameraWrapRef} className="composer__camera-wrap">
+                <button
+                  type="button"
+                  className={`composer__camera ${
+                    cameraMenuOpen ? 'is-open' : ''
+                  }`.trim()}
+                  onClick={() => {
+                    setEmojiOpen(false)
+                    setToolsOpen(false)
+                    setCameraMenuOpen((open) => !open)
+                  }}
+                  aria-label="Abrir cámara y medios"
+                  aria-haspopup="menu"
+                  aria-expanded={cameraMenuOpen}
+                  aria-controls="chat-camera-menu"
+                  title="Cámara y medios"
+                  disabled={capturingMedia}
+                >
+                  {capturingMedia ? (
+                    <Loader2
+                      size={19}
+                      className="composer__voice-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Camera size={20} aria-hidden="true" />
+                  )}
+                </button>
+
+                {cameraMenuOpen && (
+                  <div
+                    id="chat-camera-menu"
+                    className="camera-menu"
+                    role="menu"
+                    aria-label="Cámara y medios"
+                  >
+                    <span className="camera-menu__title">Cámara y medios</span>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="camera-menu__item"
+                      onClick={handleTakePhoto}
+                    >
+                      <span className="camera-menu__icon camera-menu__icon--photo">
+                        <Camera size={16} aria-hidden="true" />
+                      </span>
+                      <span className="camera-menu__copy">
+                        <strong>Tomar foto</strong>
+                        <small>Cámara nativa · máxima resolución</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="camera-menu__item"
+                      onClick={handleRecordVideo}
+                    >
+                      <span className="camera-menu__icon camera-menu__icon--video">
+                        <Video size={16} aria-hidden="true" />
+                      </span>
+                      <span className="camera-menu__copy">
+                        <strong>Grabar video</strong>
+                        <small>Video original con sonido</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="camera-menu__item"
+                      onClick={handleChooseFromGallery}
+                    >
+                      <span className="camera-menu__icon camera-menu__icon--gallery">
+                        <Images size={16} aria-hidden="true" />
+                      </span>
+                      <span className="camera-menu__copy">
+                        <strong>Elegir de la galería</strong>
+                        <small>Fotos y videos originales</small>
+                      </span>
+                    </button>
+                  </div>
+                )}
               </div>
               <button
                 type={hasDraft ? 'submit' : 'button'}
@@ -1539,12 +2016,14 @@ export default function ChatThread({ conversation, store, onBack }) {
             </>
           ) : voice.status === 'preview' && voice.draft ? (
             <div className="composer__voice-preview">
-              <AudioMessagePlayer
-                key={voice.draft.url}
-                src={voice.draft.url}
-                durationMs={voice.draft.durationMs}
-                label="Vista previa"
-              />
+              <Suspense fallback={<div className="audio-player" aria-hidden="true" />}>
+                <AudioMessagePlayer
+                  key={voice.draft.url}
+                  src={voice.draft.url}
+                  durationMs={voice.draft.durationMs}
+                  label="Vista previa"
+                />
+              </Suspense>
               <div className="composer__voice-actions">
                 <button
                   type="button"
@@ -1639,6 +2118,97 @@ export default function ChatThread({ conversation, store, onBack }) {
             </div>
           )}
         </form>
+
+        {toolsOpen && (
+          <div
+            ref={toolsPanelRef}
+            id="chat-tools-menu"
+            className="composer__tools-sheet"
+            role="dialog"
+            aria-label="Opciones del chat"
+          >
+            <div className="composer__tools-head">
+              <span>Opciones del chat</span>
+              <button
+                type="button"
+                onClick={() => setToolsOpen(false)}
+                aria-label="Cerrar opciones del chat"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="composer__tools-grid">
+              <button
+                type="button"
+                className="composer__tools-item"
+                onClick={() => {
+                  setToolsOpen(false)
+                  setCameraMenuOpen(false)
+                  setEmojiOpen(true)
+                }}
+                title="Guiños y emojis"
+              >
+                <span className="composer__tools-icon composer__tools-icon--emoji">
+                  <Smile size={19} aria-hidden="true" />
+                </span>
+                <span className="composer__tools-copy">
+                  <strong>Guiños</strong>
+                  <small>Emojis rápidos</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`composer__tools-item ${
+                  uploadingImage ? 'is-busy' : ''
+                }`.trim()}
+                onClick={handlePickImage}
+                aria-disabled={uploadingImage}
+                title="Adjuntar una foto"
+              >
+                <span className="composer__tools-icon composer__tools-icon--attach">
+                  {uploadingImage ? (
+                    <Loader2
+                      size={19}
+                      className="composer__voice-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Paperclip size={19} aria-hidden="true" />
+                  )}
+                </span>
+                <span className="composer__tools-copy">
+                  <strong>{uploadingImage ? 'Subiendo…' : 'Adjuntar'}</strong>
+                  <small>Foto o video</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`composer__tools-item ${
+                  locating ? 'is-busy' : ''
+                }`.trim()}
+                onClick={handleLocation}
+                aria-disabled={locating}
+                title="Compartir mi ubicación"
+              >
+                <span className="composer__tools-icon composer__tools-icon--location">
+                  {locating ? (
+                    <Loader2
+                      size={19}
+                      className="composer__voice-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <MapPin size={19} aria-hidden="true" />
+                  )}
+                </span>
+                <span className="composer__tools-copy">
+                  <strong>{locating ? 'Buscando…' : 'Ubicación'}</strong>
+                  <small>Tu ubicación</small>
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {emojiOpen && (
           <div
@@ -1799,10 +2369,12 @@ export default function ChatThread({ conversation, store, onBack }) {
                       aria-label={`Abrir ${item.alt}`}
                       title={`${item.alt} · ${item.subtitle}`}
                     >
-                      <img src={item.src} alt={item.alt} loading="lazy" />
-                      <span className="chat-media__stamp">
-                        {item.subtitle}
-                      </span>
+                      <ChatMediaTile item={item} />
+                      {item.kind !== 'video' && (
+                        <span className="chat-media__stamp">
+                          {item.subtitle}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -1835,11 +2407,17 @@ export default function ChatThread({ conversation, store, onBack }) {
                           {formatTime(message.sentAt)}
                         </time>
                       </div>
-                      <AudioMessagePlayer
-                        src={message.attachmentUrl}
-                        durationMs={message.audioDurationMs}
-                        isOwn={message.senderId === currentUser.id}
-                      />
+                      <Suspense
+                        fallback={
+                          <div className="audio-player" aria-hidden="true" />
+                        }
+                      >
+                        <AudioMessagePlayer
+                          src={message.attachmentUrl}
+                          durationMs={message.audioDurationMs}
+                          isOwn={message.senderId === currentUser.id}
+                        />
+                      </Suspense>
                     </li>
                   ))}
                 </ul>
@@ -2076,6 +2654,15 @@ export default function ChatThread({ conversation, store, onBack }) {
             onForward={forwardMessage}
           />
         </Suspense>
+      )}
+
+      {mediaPreview && (
+        <ChatMediaPreview
+          media={mediaPreview}
+          sending={sendingPreview}
+          onClose={closeMediaPreview}
+          onSend={handleSendPreview}
+        />
       )}
 
       {preview && (

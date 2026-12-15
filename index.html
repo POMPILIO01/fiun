@@ -1,449 +1,161 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" class="fiun-booting">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="./favicon.png" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="preload" as="image" href="./fiun-boot-logo.png" />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href="/src/assets/fonts/playball-latin.woff2"
+      crossorigin
+    />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <meta name="theme-color" content="#0b6fd1" />
+    <script>
+      // Aplica el modo y el color guardados antes del primer pintado para que
+      // el fondo de arranque y la interfaz tengan exactamente el mismo tono.
+      (function () {
+        try {
+          var root = document.documentElement
+          var dark = false
+          var theme = 'azul'
+
+          try {
+            dark = window.localStorage.getItem('fiun-dark-mode') === '1'
+            theme = window.localStorage.getItem('fiun-theme') || 'azul'
+          } catch (error) {
+            // Sin almacenamiento: se usan los valores nativos.
+          }
+
+          root.dataset.mode = dark ? 'dark' : 'light'
+          root.style.colorScheme = dark ? 'dark' : 'light'
+
+          var hues = {
+            azul: 210,
+            indigo: 236,
+            cian: 192,
+            verde: 150,
+            violeta: 268,
+            fucsia: 315,
+            naranja: 26,
+            rojo: 358,
+          }
+          var scrims = {
+            cian: [0.28, 0.3, 0.24],
+            verde: [0.34, 0.4, 0.32],
+            naranja: [0.14, 0.18, 0.08],
+          }
+          var hue = hues[theme] || 210
+          var scrim = scrims[theme]
+
+          root.style.setProperty('--ui-h', String(hue))
+          if (scrim) {
+            root.style.setProperty('--ui-header-scrim', String(scrim[0]))
+            root.style.setProperty('--ui-strong-scrim', String(scrim[1]))
+            root.style.setProperty('--ui-panel-scrim', String(scrim[2]))
+          }
+
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta) {
+            meta.setAttribute(
+              'content',
+              dark
+                ? 'hsl(' + hue + ', 30%, 12%)'
+                : 'hsl(' + hue + ', 90%, 38%)',
+            )
+          }
+        } catch (error) {
+          // El arranque sigue con el aspecto nativo.
+        }
+      })()
+    </script>
     <style>
-      /* Fondo inmediato: mismo degradado que la splash, sin destellos blancos. */
+      /*
+       * Arranque estable: durante los primeros frames no se crean capas de
+       * backdrop-filter (muy costosas en GPU de gama baja) ni se animan los
+       * contenedores principales. No hay ventana ni tarjeta flotante: solo un
+       * fondo estático idéntico al de la app para evitar destellos y saltos.
+       */
+      html.fiun-booting *,
+      html.fiun-booting *::before,
+      html.fiun-booting *::after {
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+      }
+
+      html.fiun-booting .app-backdrop,
+      html.fiun-booting .app-shell,
+      html.fiun-booting .app-header,
+      html.fiun-booting .app-main,
+      html.fiun-booting .chats-page,
+      html.fiun-booting .chats-layout,
+      html.fiun-booting .chat-pane,
+      html.fiun-booting .actives-pane,
+      html.fiun-booting .main-dock {
+        animation: none !important;
+        transition: none !important;
+      }
+
+      html.fiun-booting .status-slider__track {
+        will-change: auto !important;
+      }
+
       html,
       body {
         margin: 0;
         height: 100%;
-        background: #0a4495
-          linear-gradient(158deg, #0e61be 0%, #0a4495 42%, #062a63 100%)
-          fixed;
+        background: var(--bg, hsl(207.4, 100%, 93.1%));
       }
 
-      /*
-       * Splash estática de Fiun: HTML y CSS puros para que el WebView y la PWA
-       * pinten la ventana estilo MSN en el primer frame, antes de descargar o
-       * ejecutar el bundle de React. React la retira con un fundido corto en
-       * cuanto pinta la interfaz (o su propia splash).
-       */
+      /* Fondo estático de arranque: mismo degradado que .app-backdrop. */
       #fiun-boot {
         position: fixed;
         inset: 0;
         z-index: 99999;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: calc(env(safe-area-inset-top, 0px) + clamp(12px, 3vh, 28px))
-          calc(env(safe-area-inset-right, 0px) + clamp(12px, 3vw, 26px))
-          calc(env(safe-area-inset-bottom, 0px) + clamp(12px, 3vh, 28px))
-          calc(env(safe-area-inset-left, 0px) + clamp(12px, 3vw, 26px));
-        overflow: hidden;
-        isolation: isolate;
+        pointer-events: none;
         background:
           radial-gradient(
-            85% 55% at 12% -5%,
-            rgba(126, 210, 255, 0.62),
+            900px 520px at 10% -12%,
+            rgba(255, 255, 255, 0.9),
             transparent 62%
           ),
           radial-gradient(
-            70% 55% at 95% 4%,
-            rgba(64, 232, 198, 0.32),
-            transparent 66%
+            780px 520px at 108% 112%,
+            hsla(calc(var(--ui-h, 210) - 2.2), 73.6%, 56.9%, 0.32),
+            transparent 64%
+          ),
+          linear-gradient(
+            158deg,
+            hsl(calc(var(--ui-h, 210) - 5.5), 100%, 95.7%) 0%,
+            hsl(calc(var(--ui-h, 210) - 2), 100%, 91.2%) 52%,
+            hsl(calc(var(--ui-h, 210) - 0.9), 100%, 86.3%) 100%
+          );
+      }
+
+      html[data-mode='dark'] #fiun-boot {
+        background:
+          radial-gradient(
+            900px 520px at 10% -12%,
+            hsla(calc(var(--ui-h, 210) - 4), 52%, 32%, 0.28),
+            transparent 62%
           ),
           radial-gradient(
-            90% 70% at 50% 108%,
-            rgba(4, 36, 88, 0.85),
-            transparent 70%
+            780px 520px at 108% 112%,
+            hsla(calc(var(--ui-h, 210) - 2.2), 60%, 42%, 0.18),
+            transparent 64%
           ),
-          linear-gradient(158deg, #0e61be 0%, #0a4495 42%, #062a63 100%);
-        color: #0b52a5;
-        font-family:
-          'Segoe UI', system-ui, -apple-system, 'Trebuchet MS', Roboto,
-          'Helvetica Neue', Arial, sans-serif;
-        text-align: center;
-        transition:
-          opacity 0.22s ease,
-          transform 0.22s ease;
-      }
-
-      #fiun-boot.is-leaving {
-        opacity: 0;
-        transform: scale(1.02);
-        pointer-events: none;
-      }
-
-      #fiun-boot .fb-aura {
-        position: absolute;
-        inset: 0;
-        z-index: -1;
-        overflow: hidden;
-        pointer-events: none;
-      }
-
-      #fiun-boot .fb-aura i {
-        position: absolute;
-        display: block;
-        border-radius: 50%;
-        background: radial-gradient(
-          circle at 32% 28%,
-          rgba(255, 255, 255, 0.42),
-          rgba(126, 210, 255, 0.14) 46%,
-          transparent 70%
-        );
-        border: 1px solid rgba(255, 255, 255, 0.22);
-      }
-
-      #fiun-boot .fb-aura i:nth-child(1) {
-        width: 46vmin;
-        height: 46vmin;
-        top: -14vmin;
-        left: -10vmin;
-      }
-
-      #fiun-boot .fb-aura i:nth-child(2) {
-        width: 30vmin;
-        height: 30vmin;
-        right: -8vmin;
-        top: 22vmin;
-        opacity: 0.7;
-      }
-
-      #fiun-boot .fb-aura i:nth-child(3) {
-        width: 22vmin;
-        height: 22vmin;
-        left: 12vmin;
-        bottom: -7vmin;
-        opacity: 0.55;
-      }
-
-      #fiun-boot .fb-card {
-        position: relative;
-        display: flex;
-        flex-direction: column;
-        width: min(92vw, 402px);
-        max-width: 100%;
-        max-height: calc(100vh - 2 * clamp(34px, 9vh, 74px));
-        overflow: hidden;
-        border-radius: clamp(14px, 3.4vw, 20px);
-        background: linear-gradient(
-          180deg,
-          #ffffff 0%,
-          #f2f8ff 46%,
-          #d6e8ff 100%
-        );
-        box-shadow:
-          0 34px 70px -24px rgba(2, 18, 48, 0.8),
-          0 8px 22px -10px rgba(2, 18, 48, 0.55),
-          0 0 0 1px rgba(255, 255, 255, 0.42),
-          inset 0 1px 0 rgba(255, 255, 255, 0.9);
-      }
-
-      #fiun-boot .fb-titlebar {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        min-height: 40px;
-        padding: 0 12px;
-        background:
           linear-gradient(
-            180deg,
-            rgba(255, 255, 255, 0.42) 0%,
-            rgba(255, 255, 255, 0.06) 46%,
-            rgba(0, 20, 60, 0.18) 100%
-          ),
-          linear-gradient(92deg, #2f7bd9 0%, #1759b6 52%, #0b3f92 100%);
-        color: #ffffff;
-        border-bottom: 1px solid rgba(3, 26, 66, 0.45);
-        box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.18);
-      }
-
-      #fiun-boot .fb-dot {
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        background: radial-gradient(
-          circle at 32% 30%,
-          #d7ffe4,
-          #35d07a 62%,
-          #118c47
-        );
-        box-shadow: 0 0 8px rgba(72, 232, 138, 0.8);
-        flex: none;
-      }
-
-      #fiun-boot .fb-title {
-        font-size: 12.5px;
-        font-weight: 700;
-        letter-spacing: 0.03em;
-        text-shadow: 0 1px 1px rgba(0, 12, 40, 0.55);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-
-      #fiun-boot .fb-buttons {
-        display: flex;
-        gap: 5px;
-        margin-left: auto;
-        flex: none;
-      }
-
-      #fiun-boot .fb-buttons i {
-        width: 15px;
-        height: 15px;
-        border-radius: 4px;
-        background: linear-gradient(
-          180deg,
-          rgba(255, 255, 255, 0.5),
-          rgba(255, 255, 255, 0.12)
-        );
-        box-shadow:
-          inset 0 0 0 1px rgba(255, 255, 255, 0.42),
-          0 1px 2px rgba(0, 14, 40, 0.3);
-      }
-
-      #fiun-boot .fb-buttons i:last-child {
-        background: linear-gradient(180deg, #ff9a8a, #d8402c);
-        box-shadow:
-          inset 0 0 0 1px rgba(255, 255, 255, 0.45),
-          0 1px 2px rgba(255, 255, 255, 0.35);
-      }
-
-      #fiun-boot .fb-panel {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: clamp(8px, 1.9vh, 14px);
-        padding: clamp(16px, 3.4vh, 28px) clamp(18px, 5vw, 30px)
-          clamp(14px, 3vh, 24px);
-        min-height: 0;
-        overflow: hidden;
-      }
-
-      #fiun-boot .fb-logo {
-        position: relative;
-        flex: none;
-        width: clamp(76px, 17.5vh, 116px);
-        aspect-ratio: 1;
-        padding: clamp(7px, 1.4vh, 11px);
-        border-radius: 26%;
-        background: linear-gradient(180deg, #ffffff 0%, #eaf5ff 70%, #d3e7ff 100%);
-        box-shadow:
-          0 14px 26px -12px rgba(6, 50, 112, 0.55),
-          inset 0 1px 0 #ffffff,
-          0 0 0 1px rgba(10, 76, 156, 0.14);
-        overflow: hidden;
-      }
-
-      #fiun-boot .fb-logo img {
-        display: block;
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
-      }
-
-      #fiun-boot .fb-text {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: clamp(5px, 1.1vh, 9px);
-        min-width: 0;
-        width: 100%;
-      }
-
-      #fiun-boot .fb-name {
-        font-family:
-          'Playball', 'Segoe Script', 'Lucida Handwriting', 'Brush Script MT',
-          cursive;
-        font-size: clamp(34px, 8.6vh, 52px);
-        line-height: 0.95;
-        font-weight: 400;
-        color: #0b52a5;
-        letter-spacing: 0.01em;
-        text-shadow:
-          0 1px 0 #ffffff,
-          0 3px 10px rgba(12, 82, 165, 0.22);
-      }
-
-      #fiun-boot .fb-tagline {
-        max-width: 30ch;
-        font-size: clamp(11.5px, 1.75vh, 13.5px);
-        line-height: 1.35;
-        color: #4a6d99;
-      }
-
-      #fiun-boot .fb-progress {
-        position: relative;
-        width: min(78%, 246px);
-        height: 8px;
-        margin-top: clamp(4px, 1vh, 8px);
-        border-radius: 99px;
-        background: linear-gradient(180deg, #c9dff7, #eaf4ff);
-        box-shadow:
-          inset 0 1px 2px rgba(9, 60, 128, 0.28),
-          0 1px 0 rgba(255, 255, 255, 0.9);
-        overflow: hidden;
-      }
-
-      #fiun-boot .fb-progress span {
-        position: absolute;
-        inset: 0;
-        width: 42%;
-        border-radius: inherit;
-        background:
-          linear-gradient(
-            180deg,
-            rgba(255, 255, 255, 0.7),
-            rgba(255, 255, 255, 0) 52%
-          ),
-          linear-gradient(90deg, #58c8ff, #1e86e8 45%, #0b5fc4);
-        box-shadow: 0 0 10px rgba(52, 160, 255, 0.75);
-        animation: fb-progress 1.6s cubic-bezier(0.42, 0, 0.28, 1) infinite;
-      }
-
-      @keyframes fb-progress {
-        0% {
-          transform: translateX(-105%);
-        }
-        55% {
-          transform: translateX(120%);
-        }
-        100% {
-          transform: translateX(248%);
-        }
-      }
-
-      #fiun-boot .fb-status {
-        font-size: clamp(10.5px, 1.6vh, 12px);
-        font-weight: 600;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        color: #2f6ea8;
-      }
-
-      #fiun-boot .fb-footer {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 7px 12px;
-        border-top: 1px solid rgba(255, 255, 255, 0.75);
-        background: linear-gradient(
-          180deg,
-          rgba(214, 232, 255, 0.85),
-          rgba(178, 210, 247, 0.92)
-        );
-        color: #3f6795;
-        font-size: 10.5px;
-        font-weight: 600;
-        letter-spacing: 0.02em;
-      }
-
-      #fiun-boot .fb-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 2px 8px 2px 6px;
-        border-radius: 99px;
-        background: #ffffff;
-        border: 1px solid rgba(9, 74, 140, 0.18);
-        color: #1a7a44;
-        font-size: 10px;
-        font-weight: 700;
-        box-shadow: inset 0 1px 0 #fff;
-      }
-
-      #fiun-boot .fb-chip::before {
-        content: '';
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: #2ec56f;
-        box-shadow: 0 0 4px rgba(46, 197, 111, 0.9);
-      }
-
-      @media (max-height: 560px) {
-        #fiun-boot .fb-logo {
-          width: clamp(58px, 15vh, 82px);
-        }
-
-        #fiun-boot .fb-name {
-          font-size: clamp(28px, 7.5vh, 40px);
-        }
-
-        #fiun-boot .fb-tagline,
-        #fiun-boot .fb-footer {
-          display: none;
-        }
-      }
-
-      @media (orientation: landscape) and (max-height: 540px) {
-        #fiun-boot .fb-card {
-          width: min(88vw, 620px);
-          max-height: 88vh;
-        }
-
-        #fiun-boot .fb-panel {
-          flex-direction: row;
-          align-items: center;
-          text-align: left;
-          gap: clamp(14px, 3vw, 24px);
-          padding: clamp(12px, 2.6vh, 20px) clamp(16px, 4vw, 28px);
-        }
-
-        #fiun-boot .fb-logo {
-          width: clamp(64px, 22vh, 104px);
-        }
-
-        #fiun-boot .fb-text {
-          align-items: flex-start;
-          flex: 1;
-          gap: 6px;
-        }
-
-        #fiun-boot .fb-name {
-          font-size: clamp(30px, 9vh, 46px);
-        }
-
-        #fiun-boot .fb-tagline {
-          display: block;
-          max-width: 34ch;
-          font-size: clamp(11px, 2.4vh, 13px);
-        }
-
-        #fiun-boot .fb-progress {
-          width: 100%;
-          margin-top: 2px;
-        }
-
-        #fiun-boot .fb-footer {
-          padding: 5px 12px;
-        }
-      }
-
-      @media (min-width: 900px) and (min-height: 620px) {
-        #fiun-boot .fb-card {
-          width: min(34vw, 430px);
-        }
-
-        #fiun-boot .fb-logo {
-          width: clamp(96px, 12vw, 124px);
-        }
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        #fiun-boot {
-          transition: opacity 0.15s ease;
-        }
-
-        #fiun-boot .fb-progress span {
-          animation: none;
-          width: 62%;
-          transform: translateX(28%);
-        }
+            158deg,
+            hsl(calc(var(--ui-h, 210) - 5.5), 20%, 7.2%) 0%,
+            hsl(calc(var(--ui-h, 210) - 2), 24%, 4.6%) 52%,
+            hsl(calc(var(--ui-h, 210) - 0.9), 18%, 3.2%) 100%
+          );
       }
     </style>
     <meta
@@ -477,63 +189,43 @@
     <title>Fiun</title>
   </head>
   <body>
-    <div id="fiun-boot" role="status" aria-label="Cargando Fiun">
-      <div class="fb-aura" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div class="fb-card">
-        <div class="fb-titlebar" aria-hidden="true">
-          <span class="fb-dot"></span>
-          <span class="fb-title">Fiun Messenger</span>
-          <span class="fb-buttons"><i></i><i></i><i></i></span>
-        </div>
-        <div class="fb-panel">
-          <div class="fb-logo">
-            <img
-              src="./fiun-boot-logo.png"
-              width="256"
-              height="256"
-              alt=""
-              decoding="async"
-              fetchpriority="high"
-            />
-          </div>
-          <div class="fb-text">
-            <div class="fb-name">Fiun</div>
-            <div class="fb-tagline">
-              Mensajes, estados y zumbidos con tu gente
-            </div>
-            <div class="fb-progress" aria-hidden="true"><span></span></div>
-            <div class="fb-status">Conectando…</div>
-          </div>
-        </div>
-        <div class="fb-footer" aria-hidden="true">
-          <span class="fb-chip">En línea</span>
-          <span>Fiun · estilo Windows Live</span>
-        </div>
-      </div>
-    </div>
+    <div id="fiun-boot" aria-hidden="true"></div>
 
     <div id="root"></div>
 
     <script>
-      // Retira la splash estática en cuanto React pinta su primer frame.
+      // Retira el fondo de arranque en cuanto React pinta la pantalla útil.
+      // No hay fundido ni ventana intermedia: los chats ya están montados y el
+      // fondo coincide con la app, así que el cambio es imperceptible.
       (function () {
         var boot = document.getElementById('fiun-boot')
-        if (!boot) return
-
+        var root = document.documentElement
         var hidden = false
+        var settleTimer = 0
+        var STARTUP_SETTLE_MS = 900
+
+        function finishBoot() {
+          if (boot && boot.parentNode) boot.parentNode.removeChild(boot)
+          boot = null
+
+          if (settleTimer) return
+
+          // Mantiene desactivadas las capas pesadas de blur un instante más
+          // para que el primer pintado completo termine sin tirones.
+          settleTimer = window.setTimeout(function () {
+            root.classList.remove('fiun-booting')
+          }, STARTUP_SETTLE_MS)
+        }
 
         function hideBoot() {
           if (hidden) return
           hidden = true
-          boot.classList.add('is-leaving')
-          window.setTimeout(function () {
-            if (boot.parentNode) boot.parentNode.removeChild(boot)
-          }, 240)
+          finishBoot()
         }
 
         window.addEventListener('fiun:app-ready', hideBoot, { once: true })
         // Red de seguridad por si el bundle tardara demasiado o fallara.
-        window.setTimeout(hideBoot, 4000)
+        window.setTimeout(hideBoot, 4500)
       })()
     </script>
     <script type="module" src="/src/main.jsx"></script>

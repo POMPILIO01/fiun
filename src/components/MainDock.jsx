@@ -1,5 +1,6 @@
 import { MessageCircle, Radio, Store } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import { preloadTabPage } from '../utils/tabPreload'
 
 const TABS = [
   { id: 'chats', label: 'Chat', icon: MessageCircle },
@@ -22,6 +23,7 @@ export default function MainDock() {
               key={tab.id}
               type="button"
               className={`main-dock__tab ${isActive ? 'is-active' : ''}`.trim()}
+              onPointerDown={() => preloadTabPage(tab.id)}
               onClick={() => selectTab(tab.id)}
               aria-current={isActive ? 'page' : undefined}
             >

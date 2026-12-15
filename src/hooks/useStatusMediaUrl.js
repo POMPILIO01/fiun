@@ -26,14 +26,18 @@ function resolveMediaKind(status, kind) {
  * ObjectURL temporal; si no está cacheado, usa la URL remota de Supabase. El
  * ObjectURL se revoca al desmontar el componente o al cambiar de estado.
  */
-export default function useStatusMediaUrl(status, kind = 'auto') {
+export default function useStatusMediaUrl(status, kind = 'auto', enabled = true) {
   const statusId = status?.id ?? null
   const mediaKind = resolveMediaKind(status, kind)
   const remoteUrl = resolveRemoteUrl(status, mediaKind)
   const mediaKey =
-    statusId && mediaKind && remoteUrl
+    enabled && statusId && mediaKind && remoteUrl
       ? `${statusId}|${mediaKind}|${remoteUrl}`
       : null
+  // Los recursos locales (assets de desarrollo, data: o blob:) no necesitan
+  // pasar por IndexedDB: se muestran en el primer render sin esperas.
+  const isRemoteMedia = /^https?:\/\//i.test(remoteUrl)
+  const needsCache = Boolean(mediaKey && isRemoteMedia)
   const [resolved, setResolved] = useState(null)
   const source = resolved && resolved.key === mediaKey ? resolved.url : null
 
@@ -41,7 +45,7 @@ export default function useStatusMediaUrl(status, kind = 'auto') {
     let cancelled = false
     let acquired = null
 
-    if (!mediaKey) return undefined
+    if (!needsCache) return undefined
 
     readStatusMedia(statusId)
       .then((blob) => {
@@ -65,7 +69,9 @@ export default function useStatusMediaUrl(status, kind = 'auto') {
       cancelled = true
       acquired?.release()
     }
-  }, [mediaKey, remoteUrl, statusId])
+  }, [mediaKey, needsCache, remoteUrl, statusId])
 
-  return source
+  if (!enabled || !mediaKey) return null
+  if (!isRemoteMedia) return remoteUrl
+  return source ?? remoteUrl
 }

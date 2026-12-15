@@ -64,6 +64,55 @@
   -webkit-user-drag: none;
 }
 
+/* ---------- Vídeo a pantalla completa ---------- */
+
+.media-viewer__track--video {
+  cursor: default;
+  touch-action: auto;
+}
+
+.media-viewer__video-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(100%, 1120px);
+  max-height: 100%;
+  padding: clamp(58px, 9vh, 96px) 14px clamp(104px, 15vh, 148px);
+}
+
+.media-viewer__video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  max-height: calc(100dvh - 220px);
+  border-radius: 18px;
+  background:
+    radial-gradient(110% 90% at 50% 0%, rgba(80, 170, 246, 0.22), transparent 58%),
+    #04101c;
+  object-fit: contain;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.18),
+    0 26px 60px -22px rgba(0, 0, 0, 0.92),
+    0 0 44px -20px rgba(74, 170, 255, 0.55);
+}
+
+@media (max-width: 600px) {
+  .media-viewer__video-frame {
+    padding: calc(78px + env(safe-area-inset-top, 0px)) 10px
+      calc(126px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .media-viewer__video {
+    max-height: calc(
+      100dvh - 230px - env(safe-area-inset-top, 0px) -
+        env(safe-area-inset-bottom, 0px)
+    );
+    border-radius: 14px;
+  }
+}
+
 /* ---------- Barra superior ---------- */
 
 .media-viewer__top {

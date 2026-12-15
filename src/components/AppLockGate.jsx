@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { App as CapacitorApp } from '@capacitor/app'
 import { Fingerprint, KeyRound, LoaderCircle, LockKeyhole } from 'lucide-react'
 import fiunLogo from '../assets/fiun-logo.png'
+import { notifyAppReady } from '../utils/appReady'
 import {
   APP_LOCK_MAX_PIN,
   APP_LOCK_MIN_PIN,
@@ -37,6 +38,12 @@ export default function AppLockGate({ userId, children, deferChildren = false })
   })
   const autoPrompted = useRef(false)
   const pinInput = useRef(null)
+
+  // El candado es una pantalla útil: retira la splash estática sin esperar a
+  // que termine la comprobación de biometría.
+  useEffect(() => {
+    if (locked) notifyAppReady()
+  }, [locked])
 
   // Mantiene la configuración al día cuando se crea o elimina el bloqueo.
   useEffect(() => {

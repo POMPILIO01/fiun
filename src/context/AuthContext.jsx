@@ -2,33 +2,26 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import { App as CapacitorApp } from '@capacitor/app'
-import { Browser } from '@capacitor/browser'
 import { Capacitor } from '@capacitor/core'
 import { ADMIN_PREVIEW, isAdminEmail } from '../config/admin'
 import { DEV_MODE, DEV_USER } from '../config/devAuth'
 import { prepareAppearanceForUser } from '../config/themes'
 import {
-  AUTH_STORAGE_KEY,
   cleanAuthCallbackUrl,
+  clearPersistedSession,
   NATIVE_AUTH_REDIRECT_URL,
+  persistSession,
+  readPersistedSession,
+  setAuthSessionRemovalAllowed,
   supabase,
   SUPABASE_ANON_KEY,
   SUPABASE_CONFIGURED,
   SUPABASE_URL,
 } from '../config/supabase'
-import {
-  clearNudgeWatcher,
-  getNudgeWatcherSession,
-  setNudgeWatcher,
-} from '../services/nativeAlerts'
-import {
-  startPushNotifications,
-  stopPushNotifications,
-} from '../services/pushNotifications'
-import { clearOfflineCache } from '../services/offlineCache'
 import { scheduleIdle } from '../utils/scheduling'
 import { AuthContext } from './auth'
 
@@ -50,38 +43,13 @@ function syncRealtimeAuth(nextSession) {
   }
 }
 
-/** Lee la sesión guardada sin esperar a la red (arranque instantáneo). */
+/** Lee la sesión guardada (y su respaldo) sin esperar a la red. */
 function readStoredAuthSession() {
-  if (typeof window === 'undefined') return null
-
-  try {
-    const raw = window.localStorage.getItem(AUTH_STORAGE_KEY)
-    if (!raw) return null
-
-    const parsed = JSON.parse(raw)
-
-    if (
-      !parsed?.user?.id ||
-      !parsed?.access_token ||
-      !parsed?.refresh_token
-    ) {
-      return null
-    }
-
-    return parsed
-  } catch {
-    return null
-  }
+  return readPersistedSession()
 }
 
 function writeStoredAuthSession(nextSession) {
-  if (typeof window === 'undefined' || !nextSession) return
-
-  try {
-    window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextSession))
-  } catch {
-    // Sin almacenamiento disponible.
-  }
+  persistSession(nextSession)
 }
 
 /** Guarda el último usuario válido para poder recuperar la sesión si el
@@ -169,6 +137,7 @@ async function restoreSessionFromNativeBackup() {
   if (readStoredAuthSession()) return
 
   try {
+    const { getNudgeWatcherSession } = await import('../services/nativeAlerts')
     const native = await getNudgeWatcherSession()
     if (!native?.accessToken || !native?.refreshToken) return
 
@@ -207,6 +176,31 @@ const DEV_AUTH_PROFILE = Object.freeze({
   avatar_url: null,
   status: 'online',
 })
+
+/**
+ * Perfil provisional para pintar la app al instante cuando hay sesión local
+ * pero todavía no existe copia del perfil en caché. La consulta a Supabase lo
+ * sustituye en segundo plano sin bloquear la interfaz.
+ */
+function buildProvisionalProfile(user) {
+  if (!user?.id) return null
+
+  const meta = user.user_metadata ?? {}
+
+  return {
+    id: user.id,
+    username: typeof meta.username === 'string' ? meta.username : null,
+    full_name: meta.full_name || meta.name || '',
+    email: user.email ?? '',
+    avatar_url: meta.avatar_url || null,
+    avatar_original_url: null,
+    banner_url: null,
+    banner_original_url: null,
+    status: 'online',
+    status_message: '',
+    _provisional: true,
+  }
+}
 
 function readAuthPreference() {
   if (typeof window === 'undefined') {
@@ -256,49 +250,97 @@ export function AuthProvider({ children }) {
   )
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState(null)
+  const [profileMissing, setProfileMissing] = useState(false)
   const [authCallbackError, setAuthCallbackError] = useState(null)
 
-  const loadProfile = useCallback(async (userId) => {
-    if (!supabase || !userId) return
+  const sessionRef = useRef(initialSession)
+  // Solo el cierre de sesión manual pone esto en true. Cualquier SIGNED_OUT
+  // automático de Supabase se ignora mientras haya una sesión activa.
+  const signingOutRef = useRef(false)
+  const profileLoadedUserIdRef = useRef(null)
+  const profileRequestRef = useRef({ userId: null, promise: null })
+  const profileRequestSeqRef = useRef(0)
+
+  /**
+   * Carga el perfil una sola vez por usuario y reutiliza la petición en vuelo.
+   * `force` se usa solo tras editar el perfil o reclamar el @usuario.
+   */
+  const loadProfile = useCallback((userId, { force = false } = {}) => {
+    if (!supabase || !userId) return Promise.resolve()
+
+    if (!force && profileLoadedUserIdRef.current === userId) {
+      return Promise.resolve()
+    }
+
+    const inFlight = profileRequestRef.current
+
+    if (!force && inFlight?.userId === userId && inFlight.promise) {
+      return inFlight.promise
+    }
+
+    const requestId = profileRequestSeqRef.current + 1
+    profileRequestSeqRef.current = requestId
 
     setProfileLoading(true)
     setProfileError(null)
 
-    try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select(
-          'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at',
-        )
-        .eq('id', userId)
-        .maybeSingle()
+    const promise = (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select(
+            'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at',
+          )
+          .eq('id', userId)
+          .maybeSingle()
 
-      if (error) throw error
+        if (error) throw error
+        if (requestId !== profileRequestSeqRef.current) return
 
-      if (data) {
-        // La caché evita que un arranque sin red deje la app bloqueada.
-        writeCachedProfile(data)
-      }
+        profileLoadedUserIdRef.current = userId
 
-      setProfile(data ?? null)
+        if (data) {
+          // La caché evita que un arranque sin red deje la app bloqueada.
+          writeCachedProfile(data)
+          setProfileMissing(false)
+          setProfile(data)
+          return
+        }
 
-      if (!data) {
+        setProfile(null)
+        setProfileMissing(true)
         setProfileError(
           'No encontramos tu perfil. Vuelve a iniciar sesión para crearlo.',
         )
+      } catch (error) {
+        if (requestId !== profileRequestSeqRef.current) return
+
+        // Si falla la red conservamos el perfil cacheado o provisional y
+        // reintentamos en segundo plano sin bloquear la app.
+        profileLoadedUserIdRef.current = null
+        setProfileMissing(false)
+        setProfileError(
+          error?.message || 'No se pudo cargar tu perfil. Inténtalo de nuevo.',
+        )
+      } finally {
+        if (requestId === profileRequestSeqRef.current) {
+          if (profileRequestRef.current.promise === promise) {
+            profileRequestRef.current = { userId: null, promise: null }
+          }
+          setProfileLoading(false)
+        }
       }
-    } catch (error) {
-      setProfileError(
-        error?.message || 'No se pudo cargar tu perfil. Inténtalo de nuevo.',
-      )
-    } finally {
-      setProfileLoading(false)
-    }
+    })()
+
+    profileRequestRef.current = { userId, promise }
+    return promise
   }, [])
 
   const refreshProfile = useCallback(async () => {
-    if (session?.user?.id) await loadProfile(session.user.id)
-  }, [loadProfile, session])
+    if (sessionRef.current?.user?.id) {
+      await loadProfile(sessionRef.current.user.id, { force: true })
+    }
+  }, [loadProfile])
 
   useEffect(() => {
     if (!supabase) {
@@ -313,40 +355,94 @@ export function AuthProvider({ children }) {
       syncRealtimeAuth(initialSession)
     }
 
+    function syncProfileForUser(user) {
+      const cached = readCachedProfile(user.id)
+
+      setProfile((current) => {
+        if (cached) return current?.id === cached.id ? current : cached
+        return current?.id === user.id ? current : null
+      })
+      setProfileMissing(false)
+
+      // Una sola consulta por usuario aunque Supabase emita INITIAL_SESSION,
+      // SIGNED_IN y TOKEN_REFRESHED en el mismo arranque.
+      loadProfile(user.id)
+    }
+
     function applySession(nextSession) {
       if (!active) return
 
-      if (nextSession?.user) {
-        prepareAppearanceForUser(nextSession.user)
-        writeCachedAuthUser(nextSession.user)
+      let resolvedSession = nextSession ?? null
 
-        const cached = readCachedProfile(nextSession.user.id)
-        setProfile((current) => {
-          if (cached) return current?.id === cached.id ? current : cached
-          return current?.id === nextSession.user.id ? current : null
-        })
-      } else {
+      if (!resolvedSession?.user && !signingOutRef.current) {
+        // Si Supabase emite SIGNED_OUT por un refresh fallido, un timeout, falta
+        // de red o un error de sincronización, jamás cerramos la sesión local.
+        if (sessionRef.current?.user) {
+          setLoading(false)
+          return
+        }
+
+        const stored = readStoredAuthSession()
+        if (stored?.user) {
+          resolvedSession = stored
+        }
+      }
+
+      const previous = sessionRef.current
+      const nextUser = resolvedSession?.user ?? null
+      const sameUser = previous?.user?.id === nextUser?.id
+
+      if (nextUser) {
+        prepareAppearanceForUser(nextUser)
+        writeCachedAuthUser(nextUser)
+      } else if (signingOutRef.current) {
         writeCachedAuthUser(null)
       }
 
-      syncRealtimeAuth(nextSession)
-      setSession(nextSession ?? null)
+      const sameTokens =
+        sameUser &&
+        (previous?.access_token ?? null) ===
+          (resolvedSession?.access_token ?? null) &&
+        (previous?.refresh_token ?? null) ===
+          (resolvedSession?.refresh_token ?? null)
+
+      if (!sameTokens) {
+        sessionRef.current = resolvedSession
+        syncRealtimeAuth(resolvedSession)
+        setSession(resolvedSession)
+      }
+
       setLoading(false)
 
-      if (nextSession?.user) {
-        loadProfile(nextSession.user.id)
+      if (nextUser) {
+        if (!sameUser) {
+          profileLoadedUserIdRef.current = null
+          profileRequestRef.current = { userId: null, promise: null }
+          profileRequestSeqRef.current += 1
+          setProfile(null)
+          setProfileError(null)
+          setProfileMissing(false)
+        }
+
+        syncProfileForUser(nextUser)
         cleanAuthCallbackUrl()
       } else {
+        profileLoadedUserIdRef.current = null
+        profileRequestRef.current = { userId: null, promise: null }
+        profileRequestSeqRef.current += 1
         setProfile(null)
         setProfileError(null)
+        setProfileMissing(false)
       }
     }
 
     async function start() {
       // El servicio nativo guarda una copia de la última sesión buena. Solo se
       // usa si el WebView se quedó sin almacenamiento; nunca pisa una sesión.
-      await restoreSessionFromNativeBackup()
-      if (!active) return
+      if (!initialSession) {
+        await restoreSessionFromNativeBackup()
+        if (!active) return
+      }
 
       const { data: subscriptionData } =
         supabase.auth.onAuthStateChange((_event, nextSession) => {
@@ -381,19 +477,25 @@ export function AuthProvider({ children }) {
     }
 
     if (!session?.user?.id || !session.access_token) {
-      clearNudgeWatcher()
+      import('../services/nativeAlerts')
+        .then(({ clearNudgeWatcher }) => clearNudgeWatcher())
+        .catch(() => {})
       return undefined
     }
 
     return scheduleIdle(
       () => {
-        setNudgeWatcher({
-          userId: session.user.id,
-          accessToken: session.access_token,
-          refreshToken: session.refresh_token,
-          supabaseUrl: SUPABASE_URL,
-          anonKey: SUPABASE_ANON_KEY,
-        })
+        import('../services/nativeAlerts')
+          .then(({ setNudgeWatcher }) =>
+            setNudgeWatcher({
+              userId: session.user.id,
+              accessToken: session.access_token,
+              refreshToken: session.refresh_token,
+              supabaseUrl: SUPABASE_URL,
+              anonKey: SUPABASE_ANON_KEY,
+            }),
+          )
+          .catch(() => {})
       },
       { delay: 1200, timeout: 2500 },
     )
@@ -409,33 +511,61 @@ export function AuthProvider({ children }) {
 
     return scheduleIdle(
       () => {
-        startPushNotifications(userId).catch(() => {})
+        import('../services/pushNotifications')
+          .then(({ startPushNotifications }) => startPushNotifications(userId))
+          .catch(() => {})
       },
       { delay: 2200, timeout: 4000 },
     )
   }, [loading, session?.user?.id])
 
+  // Único punto de cierre de sesión: solo se invoca desde el botón explícito
+  // «Cerrar sesión» (menú de cabecera, Configuración, Usuario o recuperación).
   const signOut = useCallback(async () => {
     const offlineUserId = session?.user?.id ?? (DEV_MODE ? DEV_USER.id : null)
 
-    // Quita este dispositivo de los tokens push y del vigilante nativo antes de
-    // borrar la sesión, para que no pueda restaurarse sola.
-    await stopPushNotifications().catch(() => {})
-    await clearNudgeWatcher().catch(() => {})
+    signingOutRef.current = true
+    setAuthSessionRemovalAllowed(true)
 
-    // scope: 'local' borra la sesión del dispositivo siempre, incluso si no hay
-    // conexión. La revocación remota del token es secundaria.
-    if (supabase) await supabase.auth.signOut({ scope: 'local' })
-    syncRealtimeAuth(null)
-    writeCachedAuthUser(null)
+    try {
+      // Quita este dispositivo de los tokens push y del vigilante nativo antes
+      // de borrar la sesión, para que no pueda restaurarse sola.
+      const [nativeAlerts, push] = await Promise.all([
+        import('../services/nativeAlerts').catch(() => null),
+        import('../services/pushNotifications').catch(() => null),
+      ])
+      await Promise.allSettled([
+        push?.stopPushNotifications?.(),
+        nativeAlerts?.clearNudgeWatcher?.(),
+      ])
 
-    // Cierra sesión también en la caché offline: los contactos, chats y
-    // estados guardados en este dispositivo no deben quedar accesibles.
-    await clearOfflineCache(offlineUserId).catch(() => {})
+      // scope: 'local' borra la sesión del dispositivo siempre, incluso si no
+      // hay conexión. La revocación remota del token es secundaria.
+      if (supabase) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+      }
 
+      // Limpia también la copia de respaldo y cualquier credencial residual.
+      clearPersistedSession()
+      syncRealtimeAuth(null)
+      writeCachedAuthUser(null)
+
+      // Cierra sesión también en la caché offline: los contactos, chats y
+      // estados guardados en este dispositivo no deben quedar accesibles.
+      const offlineCache = await import('../services/offlineCache').catch(
+        () => null,
+      )
+      await offlineCache?.clearOfflineCache?.(offlineUserId).catch(() => {})
+    } finally {
+      setAuthSessionRemovalAllowed(false)
+      signingOutRef.current = false
+    }
+
+    sessionRef.current = null
     setSession(null)
     setProfile(null)
     setProfileError(null)
+    setProfileMissing(false)
     setAuthCallbackError(null)
 
     // Con DEV_MODE activo el usuario de prueba entraría solo; tras un cierre
@@ -479,8 +609,10 @@ export function AuthProvider({ children }) {
       }
 
       setAuthCallbackError(null)
+      let Browser = null
 
       try {
+        ;({ Browser } = await import('@capacitor/browser'))
         const parsed = new URL(url)
         const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''))
         const getParam = (name) =>
@@ -508,13 +640,13 @@ export function AuthProvider({ children }) {
           )
         }
 
-        await Browser.close().catch(() => {})
+        await Browser?.close?.().catch(() => {})
         return true
       } catch (error) {
         setAuthCallbackError(
           error?.message || 'No se pudo completar el inicio de sesión.',
         )
-        await Browser.close().catch(() => {})
+        await Browser?.close?.().catch(() => {})
         return false
       }
     },
@@ -571,7 +703,7 @@ export function AuthProvider({ children }) {
 
   const user = session?.user ?? (devMode ? DEV_AUTH_USER : null)
   const effectiveProfile = session?.user
-    ? profile
+    ? profile ?? buildProvisionalProfile(session.user)
     : devMode
       ? DEV_AUTH_PROFILE
       : null
@@ -591,6 +723,7 @@ export function AuthProvider({ children }) {
       profile: effectiveProfile,
       profileError,
       profileLoading,
+      profileMissing,
       refreshProfile,
       session,
       signOut,
@@ -608,6 +741,7 @@ export function AuthProvider({ children }) {
       loading,
       profileError,
       profileLoading,
+      profileMissing,
       refreshProfile,
       session,
       signOut,

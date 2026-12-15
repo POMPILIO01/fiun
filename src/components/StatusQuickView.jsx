@@ -25,6 +25,7 @@ import { STATUS_REACTIONS } from '../config/statusReactions'
 import SafeVideo from './SafeVideo'
 import { useApp } from '../context/AppContext'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
+import useVideoPoster from '../hooks/useVideoPoster'
 import {
   subscribeToStatusReactions,
   unsubscribeFromStatusReactions,
@@ -163,6 +164,11 @@ export default function StatusQuickView({
   // la URL remota. Los ObjectURL se revocan solos al cambiar de estado.
   const videoSrc = useStatusMediaUrl(activeStatus, 'video')
   const imageSrc = useStatusMediaUrl(activeStatus, 'image')
+  const videoPoster = useVideoPoster(
+    activeStatus?.id ?? '',
+    videoSrc,
+    isVideo,
+  )
 
   const duration = useMemo(() => {
     if (isVideo) {
@@ -770,10 +776,10 @@ export default function StatusQuickView({
         }
         aria-hidden="true"
       >
-        {isImage && (
+        {(isImage || (isVideo && videoPoster)) && (
           <img
             className="status-viewer__backdrop"
-            src={imageSrc ?? undefined}
+            src={(isVideo ? videoPoster : imageSrc) ?? undefined}
             alt=""
             aria-hidden="true"
           />
@@ -806,6 +812,7 @@ export default function StatusQuickView({
           <SafeVideo
             key={activeStatus.id}
             videoRef={registerVideoElement}
+            poster={videoPoster}
             posterKey={activeStatus.id}
             posterSrc={videoSrc}
             className="status-viewer__media"

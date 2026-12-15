@@ -5,6 +5,7 @@ import {
   connectionForStore,
   isVetoedConnection,
 } from '../utils/chat'
+import { preloadTabPage } from '../utils/tabPreload'
 
 const TABS = [
   { id: 'chats', label: 'Chats', icon: MessageCircle },
@@ -47,6 +48,7 @@ export default function BottomNav() {
               key={tab.id}
               type="button"
               className={`bottom-nav__btn ${isActive ? 'is-active' : ''}`}
+              onPointerDown={() => preloadTabPage(tab.id)}
               onClick={() => selectTab(tab.id)}
               aria-current={isActive ? 'page' : undefined}
             >

@@ -29,7 +29,11 @@ export default function SafeVideo({
   const internalRef = useRef(null)
   const [readyState, setReadyState] = useState({ key: null, value: false })
   const hookKey = posterKey || src || ''
-  const hookPoster = useVideoPoster(hookKey, posterSrc ?? src)
+  const hookPoster = useVideoPoster(
+    hookKey,
+    posterSrc ?? src,
+    !poster,
+  )
   const visiblePoster = poster || hookPoster
   const mediaKey = `${src ?? ''}|${posterKey ?? ''}|${revealOn}`
   const frameReady = readyState.key === mediaKey && readyState.value

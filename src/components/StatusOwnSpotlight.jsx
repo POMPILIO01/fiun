@@ -8,6 +8,7 @@ import {
   Type,
 } from 'lucide-react'
 import { getStatusBackground } from '../config/statusPalettes'
+import usePaintSettled from '../hooks/usePaintSettled'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import useVideoPoster from '../hooks/useVideoPoster'
 import { formatChatListTime } from '../utils/format'
@@ -24,9 +25,9 @@ import SafeVideo from './SafeVideo'
  * navegador no permite capturarlo, reproduce el vídeo en silencio y solo lo
  * enseña cuando ya tiene un fotograma listo.
  */
-function ChipVideoPreview({ status, src }) {
+function ChipVideoPreview({ status, src, ready }) {
   const cacheKey = status.id ?? src ?? ''
-  const poster = useVideoPoster(cacheKey, src)
+  const poster = useVideoPoster(cacheKey, src, ready)
 
   if (poster) {
     return (
@@ -36,8 +37,13 @@ function ChipVideoPreview({ status, src }) {
         alt=""
         aria-hidden="true"
         draggable="false"
+        decoding="async"
       />
     )
+  }
+
+  if (!ready) {
+    return <span className="status-own__chip-pending" aria-hidden="true" />
   }
 
   return (
@@ -64,77 +70,64 @@ function ChipVideoPreview({ status, src }) {
  * Vista previa del estado propio (héroe o miniatura). Igual que en el visor,
  * intenta primero el archivo local cacheado para que se vea sin conexión.
  */
-function OwnStatusMedia({ status, variant = 'hero' }) {
-  const imageSrc = useStatusMediaUrl(status, 'image')
-  const videoSrc = useStatusMediaUrl(status, 'video')
-  const videoPoster = useVideoPoster(status.id ?? '', videoSrc)
+function OwnStatusMedia({ status, variant = 'hero', ready }) {
+  const imageSrc = useStatusMediaUrl(status, 'image', !status.video)
+  const videoSrc = useStatusMediaUrl(status, 'video', Boolean(status.video))
+  const videoPoster = useVideoPoster(
+    status.id ?? '',
+    videoSrc,
+    Boolean(status.video) && ready,
+  )
   const isHero = variant === 'hero'
 
   if (status.image) {
-    if (isHero) {
-      return (
-        <>
-          <img
-            className="status-own__media-backdrop"
-            src={imageSrc ?? undefined}
-            alt=""
-            aria-hidden="true"
-            draggable="false"
-          />
-          <img
-            className="status-own__media"
-            src={imageSrc ?? undefined}
-            alt=""
-            aria-hidden="true"
-            draggable="false"
-          />
-        </>
-      )
-    }
-
     return (
       <img
+        className={isHero ? 'status-own__media' : undefined}
         src={imageSrc ?? undefined}
         alt=""
         aria-hidden="true"
         draggable="false"
+        decoding="async"
       />
     )
   }
 
   if (status.video) {
     if (isHero) {
-      return (
-        <>
-          {videoPoster && (
-            <img
-              className="status-own__media-backdrop"
-              src={videoPoster}
-              alt=""
-              aria-hidden="true"
-              draggable="false"
-            />
-          )}
-          <SafeVideo
-            key={status.id}
-            poster={videoPoster}
-            posterKey={status.id}
-            posterSrc={videoSrc}
+      return ready ? (
+        <SafeVideo
+          key={status.id}
+          poster={videoPoster}
+          posterKey={status.id}
+          posterSrc={videoSrc}
+          className="status-own__media"
+          posterClassName="status-own__media-poster video-guard-poster"
+          src={videoSrc ?? undefined}
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="auto"
+          aria-hidden="true"
+        />
+      ) : (
+        videoPoster && (
+          <img
             className="status-own__media"
-            posterClassName="status-own__media-poster video-guard-poster"
-            src={videoSrc ?? undefined}
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="auto"
+            src={videoPoster}
+            alt=""
             aria-hidden="true"
+            draggable="false"
+            decoding="async"
           />
-        </>
+        )
       )
     }
 
-    return <ChipVideoPreview status={status} src={videoSrc} />
+    return (
+      <ChipVideoPreview status={status} src={videoSrc} ready={ready} />
+    )
   }
 
   return null
@@ -171,6 +164,7 @@ export default function StatusOwnSpotlight({
   onOpen,
   onCreate,
 }) {
+  const ready = usePaintSettled({ delay: 120, timeout: 1200 })
   const ordered = useMemo(() => sortNewestFirst(statuses), [statuses])
   const latest = ordered[0] ?? null
   const views = Math.max(0, Number(latest?.views) || 0)
@@ -234,10 +228,9 @@ export default function StatusOwnSpotlight({
           views === 1 ? 'vista' : 'vistas'
         }`}
       >
-        <OwnStatusMedia status={latest} variant="hero" />
+        <OwnStatusMedia status={latest} variant="hero" ready={ready} />
 
         <span className="status-own__veil" aria-hidden="true" />
-        <span className="status-own__gloss" aria-hidden="true" />
 
         <span className="status-own__top">
           <span className="status-own__avatar">
@@ -315,7 +308,7 @@ export default function StatusOwnSpotlight({
                 }`}
               >
                 <span className="status-own__chip-preview">
-                  <OwnStatusMedia status={status} variant="chip" />
+                  <OwnStatusMedia status={status} variant="chip" ready={ready} />
                   {!status.image && !status.video && (
                     <KindIcon size={18} aria-hidden="true" />
                   )}

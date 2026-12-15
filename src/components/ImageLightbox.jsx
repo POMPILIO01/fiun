@@ -18,7 +18,9 @@ import {
   Share,
   X,
 } from 'lucide-react'
-import { downloadImage, shareImage } from '../utils/media'
+import { useVideoMedia } from '../hooks/useVideoPoster'
+import { downloadImage, downloadMedia, shareImage } from '../utils/media'
+import { VIDEO_PLACEHOLDER_POSTER } from '../utils/videoPoster'
 import '../styles/media-viewer.css'
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '⚡']
@@ -31,25 +33,61 @@ const REACTION_LABELS = {
   '⚡': 'Me encanta la foto',
 }
 
-function normalizeItems({ items, image, alt, title, subtitle }) {
+function normalizeItems({ items, image, kind, alt, title, subtitle }) {
   if (Array.isArray(items) && items.length > 0) {
     return items.map((item, index) => ({
-      id: item.id ?? `media-${index}`,
       ...item,
+      id: item.id ?? `media-${index}`,
+      kind: item.kind === 'video' ? 'video' : 'image',
     }))
   }
 
   if (!image) return []
 
+  const itemKind = kind === 'video' ? 'video' : 'image'
+
   return [
     {
       id: 'single',
+      kind: itemKind,
       src: image,
       alt,
-      title: title || alt || 'Foto',
+      title: title || alt || (itemKind === 'video' ? 'Vídeo' : 'Foto'),
       subtitle: subtitle || '',
     },
   ]
+}
+
+/** Vídeo del visor con póster real y controles nativos integrados. */
+function ViewerVideo({ item, title, onMeta }) {
+  const media = useVideoMedia(`chat:${item.id || item.src}`, item.src)
+
+  return (
+    <div
+      className="media-viewer__video-frame"
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <video
+        className="media-viewer__video"
+        src={item.src}
+        poster={media.poster || VIDEO_PLACEHOLDER_POSTER}
+        controls
+        autoPlay
+        playsInline
+        preload="auto"
+        aria-label={`Vídeo: ${title}`}
+        onLoadedMetadata={(event) => {
+          const video = event.currentTarget
+          if (video.videoWidth && video.videoHeight) {
+            onMeta?.({
+              width: video.videoWidth,
+              height: video.videoHeight,
+            })
+          }
+        }}
+      />
+    </div>
+  )
 }
 
 /**
@@ -61,6 +99,7 @@ function normalizeItems({ items, image, alt, title, subtitle }) {
  */
 export default function ImageLightbox({
   image,
+  kind = 'image',
   alt = '',
   title = '',
   subtitle = '',
@@ -81,11 +120,12 @@ export default function ImageLightbox({
       normalizeItems({
         items: itemsProp,
         image,
+        kind,
         alt,
         title,
         subtitle,
       }),
-    [itemsProp, image, alt, title, subtitle],
+    [itemsProp, image, kind, alt, title, subtitle],
   )
 
   const [internalIndex, setInternalIndex] = useState(initialIndex)
@@ -263,7 +303,11 @@ export default function ImageLightbox({
 
   if (!activeItem) return null
 
-  const displayTitle = activeItem.title || activeItem.alt || alt || 'Foto'
+  const isVideo = activeItem.kind === 'video'
+  const mediaWord = isVideo ? 'vídeo' : 'foto'
+  const mediaWordCap = isVideo ? 'Vídeo' : 'Foto'
+  const displayTitle =
+    activeItem.title || activeItem.alt || alt || mediaWordCap
   const displaySubtitle = activeItem.subtitle || ''
   const showCounter = items.length > 1 || Boolean(displaySubtitle)
   const canReply = typeof onReply === 'function'
@@ -276,12 +320,18 @@ export default function ImageLightbox({
     setDownloading(true)
     flashNotice('Preparando descarga…')
     try {
-      const result = await downloadImage(activeItem.src, {
-        fileName: activeItem.fileName,
-      })
-      flashNotice(result?.message || 'Foto descargada.')
+      const result = isVideo
+        ? await downloadMedia(activeItem.src, {
+            fileName: activeItem.fileName,
+            prefix: 'fiun-video',
+            kind: 'video',
+          })
+        : await downloadImage(activeItem.src, {
+            fileName: activeItem.fileName,
+          })
+      flashNotice(result?.message || `${mediaWordCap} descargada.`)
     } catch {
-      flashNotice('No se pudo descargar la foto.')
+      flashNotice(`No se pudo descargar el ${mediaWord}.`)
     } finally {
       setDownloading(false)
     }
@@ -293,15 +343,18 @@ export default function ImageLightbox({
     setSharing(true)
     try {
       const result = await shareImage(activeItem.src, {
-        title: displayTitle === 'Tú' ? 'Foto enviada en Fiun' : `Foto de ${displayTitle}`,
+        title:
+          displayTitle === 'Tú'
+            ? `${mediaWordCap} enviado en Fiun`
+            : `${mediaWordCap} de ${displayTitle}`,
         text: activeItem.shareText || '',
         fileName: activeItem.fileName,
       })
       if (!result?.cancelled) {
-        flashNotice(result?.message || 'Foto compartida.')
+        flashNotice(result?.message || `${mediaWordCap} compartida.`)
       }
     } catch {
-      flashNotice('No se pudo compartir la foto.')
+      flashNotice(`No se pudo compartir el ${mediaWord}.`)
     } finally {
       setSharing(false)
     }
@@ -337,7 +390,11 @@ export default function ImageLightbox({
 
   function handlePointerDown(event) {
     if (event.pointerType === 'mouse' && event.button !== 0) return
-    if (event.target.closest?.('button, a, .media-viewer__menu, .media-viewer__details')) {
+    if (
+      event.target.closest?.(
+        'button, a, video, .media-viewer__video-frame, .media-viewer__menu, .media-viewer__details',
+      )
+    ) {
       return
     }
 
@@ -438,25 +495,38 @@ export default function ImageLightbox({
       }`.trim()}
       role="dialog"
       aria-modal="true"
-      aria-label={`Visor de fotos: ${displayTitle}`}
+      aria-label={`Visor de medios: ${displayTitle}`}
       style={stageStyle}
     >
       <div
-        className="media-viewer__track"
+        className={`media-viewer__track ${
+          isVideo ? 'media-viewer__track--video' : ''
+        }`.trim()}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishDrag}
         onPointerCancel={finishDrag}
       >
-        <img
-          key={activeItem.id ?? activeItem.src}
-          className="media-viewer__image"
-          src={activeItem.src}
-          alt={activeItem.alt || displayTitle}
-          draggable="false"
-          onLoad={handleImageLoad}
-          onDragStart={(event) => event.preventDefault()}
-        />
+        {isVideo ? (
+          <ViewerVideo
+            key={activeItem.id ?? activeItem.src}
+            item={activeItem}
+            title={displayTitle}
+            onMeta={(size) =>
+              setNaturalSize({ src: activeItem.src, ...size })
+            }
+          />
+        ) : (
+          <img
+            key={activeItem.id ?? activeItem.src}
+            className="media-viewer__image"
+            src={activeItem.src}
+            alt={activeItem.alt || displayTitle}
+            draggable="false"
+            onLoad={handleImageLoad}
+            onDragStart={(event) => event.preventDefault()}
+          />
+        )}
       </div>
 
       <header className="media-viewer__top">
@@ -485,7 +555,7 @@ export default function ImageLightbox({
               className="media-viewer__icon-btn"
               onClick={runDownload}
               disabled={downloading}
-              aria-label="Descargar foto"
+              aria-label={`Descargar ${mediaWord}`}
               title="Descargar"
             >
               {downloading ? (
@@ -500,7 +570,9 @@ export default function ImageLightbox({
               className="media-viewer__icon-btn"
               onClick={handleTopShare}
               disabled={sharing}
-              aria-label={canForward ? 'Reenviar foto' : 'Compartir foto'}
+              aria-label={
+                canForward ? `Reenviar ${mediaWord}` : `Compartir ${mediaWord}`
+              }
               title={canForward ? 'Reenviar' : 'Compartir'}
             >
               {sharing ? (
@@ -537,7 +609,7 @@ export default function ImageLightbox({
         <div
           className="media-viewer__menu"
           role="menu"
-          aria-label="Opciones de la foto"
+          aria-label={`Opciones del ${mediaWord}`}
         >
           {canForward && (
             <button
@@ -612,7 +684,7 @@ export default function ImageLightbox({
             className="media-viewer__nav media-viewer__nav--prev"
             onClick={() => goTo(activeIndex - 1)}
             disabled={activeIndex === 0}
-            aria-label="Foto anterior"
+            aria-label={isVideo ? 'Vídeo anterior' : 'Foto anterior'}
             title="Anterior"
           >
             <ChevronLeft size={26} aria-hidden="true" />
@@ -622,7 +694,7 @@ export default function ImageLightbox({
             className="media-viewer__nav media-viewer__nav--next"
             onClick={() => goTo(activeIndex + 1)}
             disabled={activeIndex === items.length - 1}
-            aria-label="Foto siguiente"
+            aria-label={isVideo ? 'Vídeo siguiente' : 'Foto siguiente'}
             title="Siguiente"
           >
             <ChevronRight size={26} aria-hidden="true" />
@@ -651,11 +723,11 @@ export default function ImageLightbox({
         {detailsOpen && (
           <section
             className="media-viewer__details"
-            aria-label="Detalles de la foto"
+            aria-label={`Detalles del ${mediaWord}`}
           >
             <header className="media-viewer__details-head">
               <div>
-                <strong>Detalles de la foto</strong>
+                <strong>Detalles del {mediaWord}</strong>
                 <span>
                   {displaySubtitle
                     ? `${displayTitle} · ${displaySubtitle}`
@@ -684,7 +756,7 @@ export default function ImageLightbox({
               )}
               <div>
                 <dt>Tipo</dt>
-                <dd>Imagen</dd>
+                <dd>{isVideo ? 'Vídeo' : 'Imagen'}</dd>
               </div>
               <div>
                 <dt>Dimensiones</dt>
@@ -719,7 +791,7 @@ export default function ImageLightbox({
               <div
                 className="media-viewer__reactions"
                 role="group"
-                aria-label="Reaccionar a la foto"
+                aria-label={`Reaccionar al ${mediaWord}`}
               >
                 {REACTION_EMOJIS.map((emoji) => {
                   const active = myReaction === emoji

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { App as CapacitorApp } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
 import AppHeader from './components/AppHeader'
+import ChatsPage from './pages/ChatsPage'
 import FollowNotice from './components/FollowNotice'
 import MainDock from './components/MainDock'
 import NudgeBanner from './components/NudgeBanner'
@@ -12,10 +13,13 @@ import UpdateNotice from './components/UpdateNotice'
 import { APP_CONFIG } from './config/appConfig'
 import { useApp } from './context/AppContext'
 import { UpdateProvider } from './context/UpdateContext'
-import ChatsPage from './pages/ChatsPage'
 import { subscribeToIncomingShares } from './services/shareTarget'
+import { notifyAppReady } from './utils/appReady'
+import { scheduleIdle } from './utils/scheduling'
+import { preloadMainTabs } from './utils/tabPreload'
 import './App.css'
 import './styles/chats.css'
+import './styles/chat-media.css'
 import './styles/status-slider.css'
 import './styles/personalization.css'
 import './styles/contacts.css'
@@ -71,7 +75,21 @@ function App() {
 
   useEffect(() => {
     document.title = APP_CONFIG.name
+    notifyAppReady()
   }, [])
+
+  // Tras el primer pintado se adelantan en tiempo libre las vistas que aún no
+  // están en memoria. El cambio de pestaña deja de esperar a la red.
+  useEffect(
+    () =>
+      scheduleIdle(
+        () => {
+          preloadMainTabs()
+        },
+        { delay: 400, timeout: 2000 },
+      ),
+    [],
+  )
 
   useEffect(
     () => subscribeToIncomingShares((share) => setIncomingShare(share)),
@@ -302,9 +320,11 @@ function App() {
           <main className="app-main">
             <Suspense
               fallback={
-                <div className="page-loading" role="status">
-                  Cargando…
-                </div>
+                <div
+                  className="page-loading"
+                  role="status"
+                  aria-label="Cargando vista"
+                />
               }
             >
               {activeTab === 'chats' ? (

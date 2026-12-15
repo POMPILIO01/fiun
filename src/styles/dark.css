@@ -648,15 +648,31 @@
 
 
 [data-mode=dark] .composer-tool--nudge {
-  border-color:hsl(calc(var(--ui-h,210) + 28), 55%, 42%);
-  background:linear-gradient(#503d21 0%,#362512 100%);
-  color:#f6c46b
+  border-color:#e0a800;
+  background:
+    radial-gradient(120% 140% at 28% -34%, rgba(255,255,255,.96) 0%, rgba(255,255,255,.36) 34%, transparent 62%),
+    linear-gradient(180deg, #fff3a0 0%, #ffd94a 40%, #ffbe1f 60%, #e29a00 100%);
+  color:#4a2e00;
+  text-shadow:0 1px 0 rgba(255,248,196,.7);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.92),
+    inset 0 -2px 3px rgba(120,70,0,.3),
+    0 4px 12px -4px rgba(255,190,40,.45),
+    0 0 0 1px rgba(255,224,100,.3)
 }
 
 
 [data-mode=dark] .composer-tool--nudge:hover {
-  background:linear-gradient(#684e27 0%,#473015 100%);
-  color:#ffd98a
+  border-color:#f0b400;
+  background:
+    radial-gradient(120% 140% at 28% -34%, #fff 0%, rgba(255,255,255,.42) 36%, transparent 62%),
+    linear-gradient(180deg, #fff7bf 0%, #ffe56a 40%, #ffc936 60%, #e8a200 100%);
+  color:#422900
+}
+
+
+[data-mode=dark] .composer-tool--nudge svg {
+  color:#7c4800
 }
 
 
@@ -668,6 +684,69 @@
 [data-mode=dark] .composer__emoji:hover {
   background:var(--surface-3);
   color:var(--text)
+}
+
+
+[data-mode=dark] .composer__menu-toggle {
+  border-color:var(--border);
+  background:linear-gradient(180deg, var(--surface-3) 0%, var(--surface-2) 100%);
+  color:var(--text-soft);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06), 0 1px 3px rgba(0,0,0,.35)
+}
+
+
+[data-mode=dark] .composer__menu-toggle:hover {
+  border-color:var(--border-strong);
+  background:linear-gradient(180deg, var(--surface-3) 0%, var(--brand-soft) 100%);
+  color:var(--text)
+}
+
+
+[data-mode=dark] .composer__menu-toggle.is-active {
+  border-color:#5cb6ff;
+  background:
+    radial-gradient(120% 95% at 30% -8%, rgba(255,255,255,.55) 0%, rgba(255,255,255,.12) 38%, transparent 60%),
+    linear-gradient(180deg, #4aa8f5 0%, #1f7bdc 58%, #0f5bb8 100%);
+  color:#ffffff
+}
+
+
+[data-mode=dark] .composer__tools-sheet {
+  border-color:var(--border-strong);
+  background:
+    radial-gradient(130% 120% at 18% -20%, rgba(255,255,255,.2) 0%, rgba(255,255,255,.06) 42%, transparent 70%),
+    linear-gradient(180deg, rgba(34,52,72,.9) 0%, rgba(16,28,44,.92) 100%);
+  box-shadow:0 22px 48px -18px rgba(0,0,0,.8), 0 5px 14px -4px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.12)
+}
+
+
+[data-mode=dark] .composer__tools-head {
+  color:var(--text-soft)
+}
+
+
+[data-mode=dark] .composer__tools-head button {
+  background:var(--surface-3);
+  color:var(--text)
+}
+
+
+[data-mode=dark] .composer__tools-item {
+  border-color:rgba(255,255,255,.1);
+  background:linear-gradient(180deg, rgba(255,255,255,.08) 0%, rgba(255,255,255,.03) 100%);
+  color:var(--text);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 3px 8px -5px rgba(0,0,0,.6)
+}
+
+
+[data-mode=dark] .composer__tools-item:hover {
+  border-color:var(--brand);
+  background:linear-gradient(180deg, rgba(255,255,255,.12) 0%, var(--brand-soft) 100%)
+}
+
+
+[data-mode=dark] .composer__tools-copy small {
+  color:var(--text-faint)
 }
 
 
@@ -726,14 +805,34 @@
 
 
 [data-mode=dark] .composer__nudge {
-  border-color:hsl(calc(var(--ui-h,210) + 28), 55%, 42%);
-  color:#f6c46b;
-  background:linear-gradient(#503d21 0%,#362512 100%)
+  border-color:#e0a800;
+  background:
+    radial-gradient(125% 100% at 30% -10%, rgba(255,255,255,.96) 0%, rgba(255,255,255,.38) 36%, transparent 58%),
+    linear-gradient(180deg, #fff3a0 0%, #ffd94a 42%, #ffbe1f 58%, #dd9500 100%);
+  color:#4a2e00;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.92),
+    inset 0 -2px 4px rgba(120,70,0,.3),
+    0 6px 14px -7px rgba(255,190,40,.5),
+    0 0 0 1px rgba(255,224,100,.3)
+}
+
+
+[data-mode=dark] .composer__nudge svg {
+  color:#7c4800
 }
 
 
 [data-mode=dark] .composer__nudge:hover {
-  background:linear-gradient(#684e27 0%,#473015 100%)
+  border-color:#f0b400;
+  background:
+    radial-gradient(125% 100% at 30% -10%, #ffffff 0%, rgba(255,255,255,.44) 38%, transparent 58%),
+    linear-gradient(180deg, #fff7bf 0%, #ffe56a 42%, #ffc936 58%, #e8a200 100%);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    inset 0 -2px 4px rgba(120,70,0,.28),
+    0 8px 16px -7px rgba(255,190,40,.58),
+    0 0 0 1px rgba(255,232,128,.4)
 }
 
 

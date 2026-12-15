@@ -1,10 +1,52 @@
-import { BellRing, Image as ImageIcon, MapPin, Mic, Video } from 'lucide-react'
+import { BellRing, Image as ImageIcon, MapPin, Mic, Play, Video } from 'lucide-react'
+import { useVideoMedia } from '../hooks/useVideoPoster'
 import { formatAudioTime } from '../utils/audio'
 import {
   isVideoMessage,
   locationUrlFromText,
   messagePreview,
 } from '../utils/chat'
+
+function VideoPreviewThumb({ message }) {
+  const src = message.attachmentUrl || ''
+  const media = useVideoMedia(`chat:${message.id || src}`, src, Boolean(src))
+  const durationLabel =
+    Number(message.videoDurationMs) > 0
+      ? formatAudioTime(Number(message.videoDurationMs) / 1000)
+      : media.duration > 0
+        ? formatAudioTime(media.duration)
+        : ''
+
+  if (!src) {
+    return (
+      <span className="message-preview__icon" aria-hidden="true">
+        <Video size={15} />
+      </span>
+    )
+  }
+
+  return (
+    <span className="message-preview__video-thumb" aria-hidden="true">
+      {media.poster ? (
+        <img
+          className="message-preview__thumb"
+          src={media.poster}
+          alt=""
+          draggable={false}
+          decoding="async"
+        />
+      ) : (
+        <span className="message-preview__video-placeholder" />
+      )}
+      <span className="message-preview__video-play">
+        <Play size={9} fill="currentColor" />
+      </span>
+      {durationLabel && (
+        <span className="message-preview__video-time">{durationLabel}</span>
+      )}
+    </span>
+  )
+}
 
 /** Texto corto de la cita que se conserva al reenviar una respuesta. */
 function quotePreview(quote) {
@@ -59,12 +101,14 @@ export default function MessagePreview({ message, variant = 'inline' }) {
       </>
     )
   } else if (kind === 'video' || (kind === 'file' && isVideoMessage(message))) {
+    const seconds = Math.round((Number(message.videoDurationMs) || 0) / 1000)
+
     content = (
       <>
-        <span className="message-preview__icon" aria-hidden="true">
-          <Video size={15} />
+        <VideoPreviewThumb message={message} />
+        <span className="message-preview__label">
+          Vídeo{seconds > 0 ? ` · ${formatAudioTime(seconds)}` : ''}
         </span>
-        <span className="message-preview__label">Vídeo</span>
       </>
     )
   } else if (kind === 'audio') {

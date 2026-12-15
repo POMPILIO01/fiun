@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import { formatChatListTime } from '../utils/format'
+import { afterPaint } from '../utils/scheduling'
 import {
   formatStatusRelativeTime,
   groupStatusesByAuthor,
@@ -40,9 +41,14 @@ function isVideoStatus(status) {
  * los círculos muestran una foto real como en el diseño de referencia.
  */
 function BubblePortrait({ status, storePhoto }) {
-  const statusImage = useStatusMediaUrl(status, 'image')
-  const photo =
-    status.photo || storePhoto || statusImage || status.image || ''
+  // Solo se consulta la caché del estado si de verdad hace falta: la foto del
+  // contacto o de la tienda ya pinta el retrato al instante.
+  const statusImage = useStatusMediaUrl(
+    status,
+    'image',
+    !status.photo && !storePhoto,
+  )
+  const photo = status.photo || storePhoto || statusImage || status.image || ''
 
   return (
     <ContactAvatar
@@ -98,6 +104,7 @@ export default function StatusBubbleCarousel({
   const programmaticUntilRef = useRef(0)
   const currentIdRef = useRef(groups[0]?.id ?? null)
   const [activeId, setActiveId] = useState(groups[0]?.id ?? null)
+  const [isReady, setIsReady] = useState(false)
   const count = groups.length
 
   // Si la lista cambió y el círculo elegido ya no existe, el primero (el más
@@ -134,34 +141,46 @@ export default function StatusBubbleCarousel({
    */
   function updateBubbleScales() {
     const scroller = scrollerRef.current
-    if (!scroller) return
+    if (!scroller) return null
 
     const center = scroller.scrollLeft + scroller.clientWidth / 2
-    const nodes = [...itemRefs.current.values()]
-    const spacing = nodes[0]?.offsetWidth || 126
+
+    // Primero se leen todas las medidas y después se escriben los estilos:
+    // así el navegador hace un solo cálculo de layout en vez de uno por globo.
+    const nodes = []
+    itemRefs.current.forEach((element, id) => {
+      nodes.push({
+        element,
+        id,
+        left: element.offsetLeft,
+        width: element.offsetWidth,
+      })
+    })
+
+    const spacing = nodes[0]?.width || 126
     // Un círculo vecino queda a una separación completa y debe verse pequeño;
     // el rango ligeramente mayor que la separación mantiene la transición suave.
     const range = Math.max(110, spacing * 1.1)
     let nearestId = null
     let nearestDistance = Number.POSITIVE_INFINITY
 
-    itemRefs.current.forEach((element, id) => {
-      const itemCenter = element.offsetLeft + element.offsetWidth / 2
+    for (const node of nodes) {
+      const itemCenter = node.left + node.width / 2
       const distance = Math.abs(itemCenter - center)
       const proximity = Math.max(0, Math.min(1, 1 - distance / range))
       const eased = proximity * proximity * (3 - 2 * proximity)
 
-      element.style.setProperty(
+      node.element.style.setProperty(
         '--bubble-scale',
         (0.64 + eased * 0.36).toFixed(3),
       )
-      element.style.setProperty('--bubble-light', eased.toFixed(3))
+      node.element.style.setProperty('--bubble-light', eased.toFixed(3))
 
       if (distance < nearestDistance) {
         nearestDistance = distance
-        nearestId = id
+        nearestId = node.id
       }
-    })
+    }
 
     return nearestId
   }
@@ -170,40 +189,58 @@ export default function StatusBubbleCarousel({
     currentIdRef.current = currentId
   }, [currentId])
 
-  // Centra el círculo más reciente y calcula la primera escala antes de pintar.
-  useLayoutEffect(() => {
-    if (!currentIdRef.current) return undefined
-
-    scrollToItem(currentIdRef.current, 'auto')
-    const frame = window.requestAnimationFrame(updateBubbleScales)
+  // El primer render ya muestra los globos con la caché local centrados por
+  // CSS; la medición fina y las transiciones se activan tras el primer pintado.
+  useEffect(() => {
+    let readyFrame = 0
+    const cancel = afterPaint(
+      () => {
+        if (currentIdRef.current) {
+          scrollToItem(currentIdRef.current, 'auto')
+        }
+        updateBubbleScales()
+        readyFrame = window.requestAnimationFrame(() => setIsReady(true))
+      },
+      { timeout: 900 },
+    )
 
     return () => {
-      window.cancelAnimationFrame(frame)
+      cancel()
+      window.cancelAnimationFrame(readyFrame)
       window.clearTimeout(settleTimerRef.current)
     }
   }, [])
 
   // Al girar el teléfono o cambiar el tamaño de la ventana, vuelve a centrar
-  // el círculo activo para que nunca quede fuera de vista.
+  // el círculo activo para que nunca quede fuera de vista. El observador se
+  // conecta en tiempo libre para no añadir trabajo al cambio de pestaña.
   useEffect(() => {
     const scroller = scrollerRef.current
     if (!scroller || typeof ResizeObserver === 'undefined') return undefined
 
+    let observer = null
     let timer = 0
-    const observer = new ResizeObserver(() => {
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        if (currentIdRef.current) {
-          scrollToItem(currentIdRef.current, 'auto')
-        }
-        updateBubbleScales()
-      }, 120)
-    })
 
-    observer.observe(scroller)
+    const cancel = afterPaint(
+      () => {
+        observer = new ResizeObserver(() => {
+          window.clearTimeout(timer)
+          timer = window.setTimeout(() => {
+            if (currentIdRef.current) {
+              scrollToItem(currentIdRef.current, 'auto')
+            }
+            updateBubbleScales()
+          }, 120)
+        })
+
+        observer.observe(scroller)
+      },
+      { delay: 120, timeout: 1400 },
+    )
 
     return () => {
-      observer.disconnect()
+      cancel()
+      observer?.disconnect()
       window.clearTimeout(timer)
     }
   }, [])
@@ -254,7 +291,10 @@ export default function StatusBubbleCarousel({
   if (count === 0) return null
 
   return (
-    <section className="status-bubbles" aria-label="Carrusel de estados">
+    <section
+      className={`status-bubbles ${isReady ? 'is-ready' : ''}`.trim()}
+      aria-label="Carrusel de estados"
+    >
       <span className="status-bubbles__wave" aria-hidden="true" />
 
       {DECO_BUBBLES.map((variant) => (

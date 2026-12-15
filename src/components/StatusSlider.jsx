@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Eye, Images, Volume2, VolumeX } from 'lucide-react'
+import { Check, Eye, Images, Play, Volume2, VolumeX } from 'lucide-react'
 import { STATUS_SLIDER_INTERVAL_MS } from '../config/statusConfig'
 import { getStatusBackground } from '../config/statusPalettes'
+import usePaintSettled from '../hooks/usePaintSettled'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import useVideoPoster from '../hooks/useVideoPoster'
+import { formatAudioTime } from '../utils/audio'
 import { formatChatListTime } from '../utils/format'
 import {
   formatStatusExpiry,
@@ -37,45 +39,63 @@ function StatusSlideMedia({
   status,
   isClone,
   active,
+  ready,
   paused,
   soundEnabled,
   registerVideo,
 }) {
-  const videoSrc = useStatusMediaUrl(status, 'video')
-  const imageSrc = useStatusMediaUrl(status, 'image')
-  const videoPoster = useVideoPoster(status?.id ?? '', videoSrc)
+  const videoEnabled = Boolean(status.video && active && ready)
+  const videoUrl = useStatusMediaUrl(status, 'video', Boolean(status.video))
+  const videoSrc = videoEnabled ? videoUrl : null
+  const imageSrc = useStatusMediaUrl(
+    status,
+    'image',
+    Boolean(status.image && active),
+  )
+  // El póster real se genera también para las diapositivas vecinas: así el
+  // carrusel nunca enseña un hueco oscuro ni el póster gris nativo al entrar.
+  const videoPoster = useVideoPoster(
+    status?.id ?? '',
+    videoUrl,
+    Boolean(status.video),
+  )
 
   if (status.video) {
     const videoKey = isClone ? `clone-${status.id}` : status.id
+    const showVideo = Boolean(active && ready)
 
     return (
       <>
-        {videoPoster && (
-          <img
-            className="status-slide__backdrop"
-            src={videoPoster}
-            alt=""
-            aria-hidden="true"
-            draggable="false"
+        {showVideo ? (
+          <SafeVideo
+            videoRef={(element) => registerVideo(videoKey, element)}
+            poster={videoPoster}
+            posterKey={status.id}
+            posterSrc={videoSrc}
+            className="status-slide__video"
+            posterClassName="status-slide__video-poster video-guard-poster"
+            src={videoSrc ?? undefined}
+            loop
+            playsInline
+            muted={!soundEnabled}
+            preload="auto"
+            onCanPlay={(event) => {
+              if (paused) return
+              event.currentTarget.play?.().catch(() => {})
+            }}
           />
+        ) : (
+          videoPoster && (
+            <img
+              className="status-slide__video-poster"
+              src={videoPoster}
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+              decoding="async"
+            />
+          )
         )}
-        <SafeVideo
-          videoRef={(element) => registerVideo(videoKey, element)}
-          poster={videoPoster}
-          posterKey={status.id}
-          posterSrc={videoSrc}
-          className="status-slide__video"
-          posterClassName="status-slide__video-poster video-guard-poster"
-          src={videoSrc ?? undefined}
-          loop
-          playsInline
-          muted={!soundEnabled}
-          preload="auto"
-          onCanPlay={(event) => {
-            if (!active || paused) return
-            event.currentTarget.play?.().catch(() => {})
-          }}
-        />
         <span className="status-slide__shade" aria-hidden="true" />
       </>
     )
@@ -85,17 +105,11 @@ function StatusSlideMedia({
     return (
       <>
         <img
-          className="status-slide__backdrop"
-          src={imageSrc ?? undefined}
-          alt=""
-          aria-hidden="true"
-          draggable="false"
-        />
-        <img
           className="status-slide__image"
           src={imageSrc ?? undefined}
           alt={status.imageAlt ?? `Estado de ${status.author}`}
           draggable="false"
+          decoding="async"
         />
         <span className="status-slide__shade" aria-hidden="true" />
       </>
@@ -123,6 +137,10 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
   const [trackIndex, setTrackIndex] = useState(0)
   const [noTransition, setNoTransition] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState(false)
+  // El primer frame pinta la estructura con la caché local; el avance
+  // automático, los vídeos y las animaciones arrancan en tiempo libre para no
+  // sacudir la apertura de la app ni el cambio de pestaña.
+  const ready = usePaintSettled({ delay: 650, timeout: 1800 })
   const frameRef = useRef(null)
   const videoRefs = useRef(new Map())
   const count = statuses.length
@@ -142,7 +160,7 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
     videoRefs.current.forEach((video, key) => {
       video.muted = !soundEnabled
 
-      if (paused || key !== activeTrackKey) {
+      if (!ready || paused || key !== activeTrackKey) {
         video.pause()
         return
       }
@@ -150,7 +168,7 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
       video.volume = 1
       video.play?.().catch(() => {})
     })
-  }, [activeTrackKey, paused, soundEnabled, statuses])
+  }, [activeTrackKey, paused, ready, soundEnabled, statuses])
 
   // Los botones con foco pueden hacer que el navegador desplace el marco
   // (overflow oculto) y arrastre consigo los puntos y la barra de progreso.
@@ -159,7 +177,7 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
   }, [trackIndex])
 
   useEffect(() => {
-    if (count <= 1 || noTransition) return undefined
+    if (!ready || count <= 1 || noTransition) return undefined
 
     const timer = window.setTimeout(() => {
       setTrackIndex((previous) =>
@@ -168,7 +186,7 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
     }, STATUS_SLIDER_INTERVAL_MS)
 
     return () => window.clearTimeout(timer)
-  }, [count, noTransition, trackIndex])
+  }, [count, noTransition, ready, trackIndex])
 
   function handleTransitionEnd(event) {
     if (event.target !== event.currentTarget) return
@@ -192,7 +210,7 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
 
   return (
     <section
-      className="status-slider"
+      className={`status-slider ${ready ? 'is-ready' : ''}`.trim()}
       role="region"
       aria-label="Estados de tus contactos"
       aria-roledescription="carrusel"
@@ -216,6 +234,12 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
             const isActive = index === trackIndex
             const isMedia = Boolean(status.image || status.video)
             const isSeen = Boolean(status.seen)
+            const isVideo = Boolean(status.video)
+            const videoDurationMs = Number(status.videoDurationMs)
+            const videoDurationLabel =
+              isVideo && Number.isFinite(videoDurationMs) && videoDurationMs > 0
+                ? formatAudioTime(videoDurationMs / 1000)
+                : ''
 
             return (
               <button
@@ -238,31 +262,37 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
                 }`}
                 aria-hidden={isClone || !isActive ? 'true' : undefined}
               >
-                <StatusSlideMedia
-                  status={status}
-                  isClone={isClone}
-                  active={isActive}
-                  paused={paused}
-                  soundEnabled={soundEnabled}
-                  registerVideo={(key, element) => {
-                    if (element) videoRefs.current.set(key, element)
-                    else videoRefs.current.delete(key)
-                  }}
-                />
+                {isActive || ready || trackIndex !== 0 ? (
+                  <StatusSlideMedia
+                    status={status}
+                    isClone={isClone}
+                    active={isActive}
+                    ready={ready}
+                    paused={paused}
+                    soundEnabled={soundEnabled}
+                    registerVideo={(key, element) => {
+                      if (element) videoRefs.current.set(key, element)
+                      else videoRefs.current.delete(key)
+                    }}
+                  />
+                ) : null}
 
                 <span className="status-slide__aero" aria-hidden="true" />
 
                 <span
                   className={`status-slider__badge ${
                     isSeen ? 'is-seen' : ''
-                  }`}
+                  } ${isVideo ? 'status-slider__badge--video' : ''}`.trim()}
                 >
                   {isSeen ? (
                     <Check size={12} aria-hidden="true" />
+                  ) : isVideo ? (
+                    <Play size={11} fill="currentColor" aria-hidden="true" />
                   ) : (
                     <Images size={12} aria-hidden="true" />
                   )}
-                  {isSeen ? 'Visto' : 'Estados'}
+                  {isSeen ? 'Visto' : isVideo ? 'Vídeo' : 'Estados'}
+                  {videoDurationLabel ? ` · ${videoDurationLabel}` : ''}
                   {status.statusCount > 1 ? ` · ${status.statusCount}` : ''}
                 </span>
 
@@ -340,7 +370,7 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
           </div>
         )}
 
-        {count > 1 && (
+        {ready && count > 1 && (
           <span
             key={`${trackIndex}-${count}`}
             className="status-slider__progress"
