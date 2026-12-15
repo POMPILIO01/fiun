@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -36,6 +37,9 @@ const EMPTY_CONTACT_ACCENTS = new Map()
 const DEFAULT_RING_ACCENT = '#0b6fd1'
 const RING_RADIUS = 44.5
 const RING_STROKE = 5.2
+const BUBBLE_BASE_SCALE = 0.64
+const BUBBLE_BASE_OPACITY = 0.88
+const BUBBLE_SCROLL_IDLE_MS = 160
 
 function statusTime(status) {
   const time = new Date(status?.createdAt ?? 0).getTime()
@@ -392,7 +396,6 @@ const BubblePreviewLayer = memo(function BubblePreviewLayer({
 const StatusBubble = memo(function StatusBubble({
   group,
   isActive,
-  previewIndex,
   accent,
   seenStatusIds,
   registerItem,
@@ -404,11 +407,13 @@ const StatusBubble = memo(function StatusBubble({
   const ringPalette = ringPaletteForAccent(accent)
   const place = String(status.location ?? '').trim()
   const music = String(status.music ?? '').trim()
-  const timeLabel = isActive
-    ? `${total > 1 ? `${total} estados · ` : ''}${formatChatListTime(
-        status.createdAt,
-      )}`
-    : formatStatusRelativeTime(status.createdAt)
+  // Las dos variantes de hora y música se pintan siempre superpuestas: el
+  // cambio de burbuja activa solo alterna opacidad/transform (GPU) y nunca
+  // provoca un reflujo durante el desplazamiento.
+  const idleTime = formatStatusRelativeTime(status.createdAt)
+  const activeTime = `${total > 1 ? `${total} estados · ` : ''}${formatChatListTime(
+    status.createdAt,
+  )}`
   const setRef = useCallback(
     (element) => {
       registerItem(group.id, element)
@@ -452,7 +457,7 @@ const StatusBubble = memo(function StatusBubble({
                 <BubblePreviewLayer
                   key={item.id}
                   status={item}
-                  isCurrent={index === previewIndex}
+                  isCurrent={index === 0}
                 />
               ))}
             </span>
@@ -471,24 +476,37 @@ const StatusBubble = memo(function StatusBubble({
 
       <span className="status-bubble__info">
         <span className="status-bubble__name">{status.author}</span>
-        <span className="status-bubble__time">{timeLabel}</span>
+        <span className="status-bubble__time">
+          <span className="status-bubble__time-idle">{idleTime}</span>
+          <span className="status-bubble__time-active">{activeTime}</span>
+        </span>
 
         {place && (
           <span className="status-bubble__extra">
-            <span className="status-bubble__extra-icon" aria-hidden="true">
-              🌤️
+            <span className="status-bubble__extra-row">
+              <span className="status-bubble__extra-icon" aria-hidden="true">
+                🌤️
+              </span>
+              <span className="status-bubble__extra-text">{place}</span>
             </span>
-            <span>{place}</span>
           </span>
         )}
 
-        {music && (isActive || !place) && (
-          <span className="status-bubble__extra">
-            <span className="status-bubble__extra-icon" aria-hidden="true">
-              🎵
+        {music && (
+          <span className="status-bubble__extra status-bubble__extra--music">
+            <span className="status-bubble__extra-row status-bubble__extra-idle">
+              <span className="status-bubble__extra-icon" aria-hidden="true">
+                🎵
+              </span>
+              <span className="status-bubble__extra-text">{music}</span>
             </span>
-            <span>
-              {isActive ? `Escuchando: ${music}` : music}
+            <span className="status-bubble__extra-row status-bubble__extra-active">
+              <span className="status-bubble__extra-icon" aria-hidden="true">
+                🎵
+              </span>
+              <span className="status-bubble__extra-text">
+                Escuchando: {music}
+              </span>
             </span>
           </span>
         )}
@@ -507,7 +525,7 @@ export default function StatusBubbleCarousel({
 }) {
   // Nuevos primero (por su estado más reciente) y vistos al final. El orden se
   // recalcula solo cuando cambian los estados o los vistos, nunca por el tick
-  // de las vistas previas.
+  // de las vistas previas ni por el desplazamiento.
   const groups = useMemo(() => {
     const allGroups = groupStatusesByAuthor(statuses)
 
@@ -571,16 +589,20 @@ export default function StatusBubbleCarousel({
   const scrollerRef = useRef(null)
   const sectionRef = useRef(null)
   const itemRefs = useRef(new Map())
+  const dotRefs = useRef(new Map())
+  const metricsRef = useRef([])
+  const metricsDirtyRef = useRef(true)
+  const rangeRef = useRef(138.6)
   const scrollFrameRef = useRef(0)
   const settleTimerRef = useRef(0)
+  const scrollIdleTimerRef = useRef(0)
   const programmaticUntilRef = useRef(0)
+  const scrollingRef = useRef(false)
   const currentIdRef = useRef(groups[0]?.id ?? null)
-  const [activeId, setActiveId] = useState(groups[0]?.id ?? null)
+  // Solo se usa para el primer render; los cambios de burbuja central durante
+  // el scroll se aplican directamente al DOM sin pasar por estado.
+  const [renderActiveId] = useState(groups[0]?.id ?? null)
   const [isReady, setIsReady] = useState(false)
-  const [previewCycle, setPreviewCycle] = useState(() => ({
-    signature: statusSignature,
-    tick: 0,
-  }))
   const [inView, setInView] = useState(true)
   const [pageVisible, setPageVisible] = useState(
     () =>
@@ -593,110 +615,283 @@ export default function StatusBubbleCarousel({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   )
   const count = groups.length
-
-  const activeGroup =
-    groups.find((group) => group.id === activeId) ?? groups[0] ?? null
-  const currentId = activeGroup?.id ?? null
   const orderSigRef = useRef(orderSignature)
-
-  // Si aparece o desaparece un estado de cualquier contacto reiniciamos el
-  // ciclo de vistas previas sin un efecto aparte (patrón de estado derivado).
-  if (previewCycle.signature !== statusSignature) {
-    setPreviewCycle({ signature: statusSignature, tick: 0 })
-  }
-
-  const previewTick =
-    previewCycle.signature === statusSignature ? previewCycle.tick : 0
+  const statusSigRef = useRef(statusSignature)
 
   const scrollToItem = useCallback((id, behavior = 'smooth') => {
     const scroller = scrollerRef.current
-    const item = itemRefs.current.get(id)
+    const item = itemRefs.current.get(id)?.element
 
-    if (!scroller || !item) return
+    if (!scroller || !item || scroller.clientWidth === 0) return
 
     const left =
       item.offsetLeft + item.offsetWidth / 2 - scroller.clientWidth / 2
 
-    // Mientras dura el desplazamiento automático ignoramos los eventos de
-    // scroll para que no cambien el círculo activo a mitad de camino.
-    programmaticUntilRef.current = Date.now() + 780
+    // Mientras dura el desplazamiento suave automático ignoramos los eventos
+    // de scroll para que no cambien el círculo activo a mitad de camino. Los
+    // saltos instantáneos (centrar, reordenar o redimensionar) no necesitan
+    // bloqueo: así un gesto manual inmediato siempre actualiza la burbuja.
     window.clearTimeout(settleTimerRef.current)
-    settleTimerRef.current = window.setTimeout(() => {
+
+    if (behavior === 'smooth') {
+      programmaticUntilRef.current = Date.now() + 780
+      settleTimerRef.current = window.setTimeout(() => {
+        programmaticUntilRef.current = 0
+      }, 780)
+    } else {
       programmaticUntilRef.current = 0
-    }, 780)
+    }
 
     scroller.scrollTo({ left: Math.max(0, left), behavior })
   }, [])
 
+  const cancelProgrammaticScroll = useCallback(() => {
+    programmaticUntilRef.current = 0
+    window.clearTimeout(settleTimerRef.current)
+  }, [])
+
   /**
-   * Escala continua: cada círculo crece según su cercanía al centro visible.
-   * No usamos estado de React para esto (sería un render por píxel); escribimos
-   * una variable CSS directamente en cada nodo para que el movimiento sea
-   * fluido incluso en Android.
+   * Mide una sola vez (al montar, al redimensionar o al reordenar) la posición
+   * de cada burbuja. Así el scroll nunca lee offsetLeft/offsetWidth por frame:
+   * solo aplica transform/opacity a las burbujas cercanas al centro.
+   */
+  const measureMetrics = useCallback(() => {
+    const scroller = scrollerRef.current
+
+    if (!scroller || scroller.clientWidth === 0) {
+      metricsDirtyRef.current = true
+      return
+    }
+
+    const scrollerRect = scroller.getBoundingClientRect()
+    const scrollLeft = scroller.scrollLeft
+    const previousById = new Map(
+      metricsRef.current.map((node) => [node.id, node]),
+    )
+    const nodes = []
+    let maxWidth = 0
+
+    itemRefs.current.forEach((item, id) => {
+      const { element, orb, info } = item
+      if (!element || !orb || !info) return
+
+      const rect = element.getBoundingClientRect()
+      if (rect.width <= 0) return
+
+      const previous = previousById.get(id)
+      const sameElement = previous?.element === element
+
+      nodes.push({
+        id,
+        element,
+        orb,
+        info,
+        orbSize: orb.offsetWidth || 148,
+        center: rect.left - scrollerRect.left + scrollLeft + rect.width / 2,
+        near: sameElement ? previous.near : false,
+        scale: sameElement ? previous.scale : null,
+        light: sameElement ? previous.light : null,
+      })
+
+      if (rect.width > maxWidth) maxWidth = rect.width
+    })
+
+    rangeRef.current = Math.max(110, (maxWidth || 126) * 1.1)
+    metricsRef.current = nodes
+    metricsDirtyRef.current = false
+  }, [])
+
+  const resetBubbleMotion = useCallback((node) => {
+    node.scale = BUBBLE_BASE_SCALE
+    node.light = 0
+
+    if (node.orb) {
+      node.orb.style.transform = `translate3d(0, 0, 0) scale(${BUBBLE_BASE_SCALE})`
+      node.orb.style.opacity = String(BUBBLE_BASE_OPACITY)
+    }
+
+    if (node.info) {
+      const offset = (node.orbSize * (BUBBLE_BASE_SCALE - 1)) / 2
+      node.info.style.transform = `translate3d(0, ${offset.toFixed(2)}px, 0)`
+    }
+  }, [])
+
+  /**
+   * Escala y brillo continuos: cada círculo crece según su cercanía al centro
+   * visible. No usamos estado de React ni variables CSS heredadas; escribimos
+   * directamente transform/opacity (GPU) solo en las burbujas dentro del rango
+   * de influencia y marcamos con `is-near` únicamente a las que se mueven.
    */
   const updateBubbleScales = useCallback(() => {
     const scroller = scrollerRef.current
     if (!scroller) return null
 
+    if (metricsDirtyRef.current) measureMetrics()
+
+    const nodes = metricsRef.current
+    if (!nodes.length) return null
+
     const center = scroller.scrollLeft + scroller.clientWidth / 2
-    const nodes = []
-
-    itemRefs.current.forEach((element, id) => {
-      nodes.push({
-        element,
-        id,
-        left: element.offsetLeft,
-        width: element.offsetWidth,
-      })
-    })
-
-    const spacing = nodes[0]?.width || 126
-    const range = Math.max(110, spacing * 1.1)
+    const range = rangeRef.current
     let nearestId = null
     let nearestDistance = Number.POSITIVE_INFINITY
 
-    for (const node of nodes) {
-      const itemCenter = node.left + node.width / 2
-      const distance = Math.abs(itemCenter - center)
-      const proximity = Math.max(0, Math.min(1, 1 - distance / range))
-      const eased = proximity * proximity * (3 - 2 * proximity)
-
-      node.element.style.setProperty(
-        '--bubble-scale',
-        (0.64 + eased * 0.36).toFixed(3),
-      )
-      node.element.style.setProperty('--bubble-light', eased.toFixed(3))
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index]
+      const distance = Math.abs(node.center - center)
 
       if (distance < nearestDistance) {
         nearestDistance = distance
         nearestId = node.id
       }
+
+      if (distance < range) {
+        if (!node.near) {
+          node.near = true
+          node.element.classList.add('is-near')
+        }
+
+        const proximity = Math.max(0, Math.min(1, 1 - distance / range))
+        const eased = proximity * proximity * (3 - 2 * proximity)
+        const scale =
+          Math.round(
+            (BUBBLE_BASE_SCALE + eased * (1 - BUBBLE_BASE_SCALE)) * 1000,
+          ) / 1000
+        const light = Math.round(eased * 1000) / 1000
+
+        if (scale !== node.scale || light !== node.light) {
+          node.scale = scale
+          node.light = light
+
+          if (node.orb) {
+            node.orb.style.transform = `translate3d(0, 0, 0) scale(${scale})`
+            node.orb.style.opacity = (
+              BUBBLE_BASE_OPACITY +
+              light * (1 - BUBBLE_BASE_OPACITY)
+            ).toFixed(3)
+          }
+
+          if (node.info) {
+            const offset = (node.orbSize * (scale - 1)) / 2
+            node.info.style.transform = `translate3d(0, ${offset.toFixed(2)}px, 0)`
+          }
+        }
+      } else if (node.near) {
+        node.near = false
+        node.element.classList.remove('is-near')
+        resetBubbleMotion(node)
+      }
     }
 
     return nearestId
-  }, [])
+  }, [measureMetrics, resetBubbleMotion])
+
+  const syncActiveDom = useCallback(() => {
+    let activeId = currentIdRef.current
+
+    if (!activeId || !groups.some((group) => group.id === activeId)) {
+      activeId = groups[0]?.id ?? null
+      currentIdRef.current = activeId
+    }
+
+    const signatureChanged = statusSigRef.current !== statusSignature
+    if (signatureChanged) statusSigRef.current = statusSignature
+
+    itemRefs.current.forEach((item, id) => {
+      const isActive = id === activeId
+      item.element.classList.toggle('is-active', isActive)
+
+      if (isActive) item.element.setAttribute('aria-current', 'true')
+      else item.element.removeAttribute('aria-current')
+
+      if (signatureChanged) item.element.dataset.previewIndex = '0'
+
+      const layers = item.element.querySelectorAll(
+        '.status-bubble__preview-layer',
+      )
+      if (layers.length > 0) {
+        const previewIndex =
+          Number(item.element.dataset.previewIndex || 0) % layers.length
+        layers.forEach((layer, index) => {
+          layer.classList.toggle('is-current', index === previewIndex)
+        })
+      }
+    })
+
+    dotRefs.current.forEach((dot, id) => {
+      dot.classList.toggle('is-active', id === activeId)
+    })
+  }, [groups, statusSignature])
+
+  // Tras cualquier render de React (cambios de estados, vistos u orden) se
+  // reafirma la burbuja activa real sin provocar un render adicional.
+  useLayoutEffect(() => {
+    syncActiveDom()
+  })
 
   const registerItem = useCallback((id, element) => {
-    if (element) itemRefs.current.set(id, element)
-    else itemRefs.current.delete(id)
+    if (!element) {
+      itemRefs.current.delete(id)
+      metricsDirtyRef.current = true
+      return
+    }
+
+    const existing = itemRefs.current.get(id)
+    if (existing?.element === element) return
+
+    itemRefs.current.set(id, {
+      element,
+      orb: element.querySelector('.status-bubble__orb'),
+      info: element.querySelector('.status-bubble__info'),
+    })
+
+    if (id === currentIdRef.current) {
+      element.classList.add('is-active')
+      element.setAttribute('aria-current', 'true')
+    }
+
+    metricsDirtyRef.current = true
+  }, [])
+
+  /**
+   * Cambia la burbuja central directamente en el DOM: sin setState ni render
+   * de React durante el gesto. Solo alterna clases (opacidad/transform) en la
+   * burbuja anterior, la nueva y sus puntos indicadores.
+   */
+  const setActiveBubble = useCallback((id) => {
+    if (!id || id === currentIdRef.current) return
+
+    const previousId = currentIdRef.current
+    const previous = itemRefs.current.get(previousId)
+    const next = itemRefs.current.get(id)
+
+    if (previous?.element) {
+      previous.element.classList.remove('is-active')
+      previous.element.removeAttribute('aria-current')
+    }
+
+    if (next?.element) {
+      next.element.classList.add('is-active')
+      next.element.setAttribute('aria-current', 'true')
+    }
+
+    dotRefs.current.get(previousId)?.classList.remove('is-active')
+    dotRefs.current.get(id)?.classList.add('is-active')
+    currentIdRef.current = id
   }, [])
 
   const handlePick = useCallback(
     (group) => {
-      setActiveId(group.id)
+      setActiveBubble(group.id)
       scrollToItem(group.id)
       const target =
         group.unseenCount > 0
-          ? group.statuses[group.firstUnseenIndex] ?? group.latest
+          ? (group.statuses[group.firstUnseenIndex] ?? group.latest)
           : group.latest
       onOpen?.(target)
     },
-    [onOpen, scrollToItem],
+    [onOpen, scrollToItem, setActiveBubble],
   )
-
-  useEffect(() => {
-    currentIdRef.current = currentId
-  }, [currentId])
 
   // El primer render ya muestra los globos con la caché local centrados por
   // CSS; la medición fina y las transiciones se activan tras el primer pintado.
@@ -704,6 +899,7 @@ export default function StatusBubbleCarousel({
     let readyFrame = 0
     const cancel = afterPaint(
       () => {
+        metricsDirtyRef.current = true
         if (currentIdRef.current) {
           scrollToItem(currentIdRef.current, 'auto')
         }
@@ -717,6 +913,8 @@ export default function StatusBubbleCarousel({
       cancel()
       window.cancelAnimationFrame(readyFrame)
       window.clearTimeout(settleTimerRef.current)
+      window.clearTimeout(scrollIdleTimerRef.current)
+      window.cancelAnimationFrame(scrollFrameRef.current)
     }
   }, [scrollToItem, updateBubbleScales])
 
@@ -728,6 +926,7 @@ export default function StatusBubbleCarousel({
     if (!isReady) return undefined
 
     const frame = window.requestAnimationFrame(() => {
+      metricsDirtyRef.current = true
       if (currentIdRef.current) {
         scrollToItem(currentIdRef.current, 'auto')
       }
@@ -752,6 +951,7 @@ export default function StatusBubbleCarousel({
         observer = new ResizeObserver(() => {
           window.clearTimeout(timer)
           timer = window.setTimeout(() => {
+            metricsDirtyRef.current = true
             if (currentIdRef.current) {
               scrollToItem(currentIdRef.current, 'auto')
             }
@@ -773,7 +973,8 @@ export default function StatusBubbleCarousel({
 
   // Un solo intervalo controlado para alternar las vistas previas. Se detiene
   // si la sección sale de pantalla, la pestaña se oculta, hay un visor abierto
-  // o el usuario prefiere movimiento reducido.
+  // o el usuario prefiere movimiento reducido. El cambio se aplica al DOM sin
+  // re-renderizar la vista y se salta si hay un gesto de scroll en curso.
   useEffect(() => {
     function handleVisibility() {
       setPageVisible(document.visibilityState !== 'hidden')
@@ -822,25 +1023,13 @@ export default function StatusBubbleCarousel({
     }
   }, [])
 
-  const cycleEnabled =
-    active &&
-    hasMultiple &&
-    isReady &&
-    inView &&
-    pageVisible &&
-    !paused &&
-    !reduceMotion
+  const live =
+    active && isReady && inView && pageVisible && !paused && !reduceMotion
+  const cycleEnabled = live && hasMultiple
   // El destello del anillo solo se mueve mientras la vista de Estados está
   // realmente visible: fuera de pantalla, con la pestaña oculta, con el visor
   // abierto o con movimiento reducido se detiene por completo.
-  const glintEnabled =
-    active &&
-    hasUnseen &&
-    isReady &&
-    inView &&
-    pageVisible &&
-    !paused &&
-    !reduceMotion
+  const glintEnabled = live && hasUnseen
 
   // Al volver a la pestaña (montada en caché mientras estaba oculta) se
   // recentra el círculo activo y se recalculan las escalas en el primer frame
@@ -849,6 +1038,7 @@ export default function StatusBubbleCarousel({
     if (!active) return undefined
 
     const frame = window.requestAnimationFrame(() => {
+      metricsDirtyRef.current = true
       if (currentIdRef.current) {
         scrollToItem(currentIdRef.current, 'auto')
       }
@@ -862,24 +1052,38 @@ export default function StatusBubbleCarousel({
     if (!cycleEnabled) return undefined
 
     const timer = window.setInterval(() => {
-      setPreviewCycle((previous) => ({
-        ...previous,
-        tick: previous.tick + 1,
-      }))
+      if (scrollingRef.current) return
+
+      itemRefs.current.forEach((item) => {
+        const layers = item.element.querySelectorAll(
+          '.status-bubble__preview-layer',
+        )
+        if (layers.length <= 1) return
+
+        const current = Number(item.element.dataset.previewIndex || 0)
+        const next = (current + 1) % layers.length
+        item.element.dataset.previewIndex = String(next)
+        layers.forEach((layer, index) => {
+          layer.classList.toggle('is-current', index === next)
+        })
+      })
     }, STATUS_PREVIEW_INTERVAL_MS)
 
     return () => window.clearInterval(timer)
   }, [cycleEnabled])
 
-  useEffect(
-    () => () => {
-      window.cancelAnimationFrame(scrollFrameRef.current)
-      window.clearTimeout(settleTimerRef.current)
-    },
-    [],
-  )
-
   function handleScroll() {
+    scrollingRef.current = true
+    window.clearTimeout(scrollIdleTimerRef.current)
+    scrollIdleTimerRef.current = window.setTimeout(() => {
+      scrollingRef.current = false
+      metricsRef.current.forEach((node) => {
+        if (!node.near) return
+        node.near = false
+        node.element.classList.remove('is-near')
+      })
+    }, BUBBLE_SCROLL_IDLE_MS)
+
     window.cancelAnimationFrame(scrollFrameRef.current)
 
     scrollFrameRef.current = window.requestAnimationFrame(() => {
@@ -889,7 +1093,7 @@ export default function StatusBubbleCarousel({
       // pero la escala de todos sigue respondiendo al movimiento.
       if (Date.now() < programmaticUntilRef.current) return
       if (nearestId && nearestId !== currentIdRef.current) {
-        setActiveId(nearestId)
+        setActiveBubble(nearestId)
       }
     })
   }
@@ -899,12 +1103,13 @@ export default function StatusBubbleCarousel({
 
     const currentIndex = Math.max(
       0,
-      groups.findIndex((group) => group.id === currentId),
+      groups.findIndex((group) => group.id === currentIdRef.current),
     )
     const next =
       groups[(currentIndex + direction + count) % count] ?? groups[0]
+    if (!next) return
 
-    setActiveId(next.id)
+    setActiveBubble(next.id)
     scrollToItem(next.id)
   }
 
@@ -914,8 +1119,8 @@ export default function StatusBubbleCarousel({
     <section
       ref={sectionRef}
       className={`status-bubbles ${isReady ? 'is-ready' : ''} ${
-        glintEnabled ? 'is-glinting' : ''
-      }`.trim()}
+        live ? 'is-live' : ''
+      } ${glintEnabled ? 'is-glinting' : ''}`.trim()}
       aria-label="Carrusel de estados"
     >
       <span className="status-bubbles__wave" aria-hidden="true" />
@@ -933,26 +1138,20 @@ export default function StatusBubbleCarousel({
           className="status-bubbles__viewport"
           ref={scrollerRef}
           onScroll={handleScroll}
+          onPointerDown={cancelProgrammaticScroll}
+          onWheel={cancelProgrammaticScroll}
         >
-          {groups.map((group) => {
-            const isActive = group.id === currentId
-            const total = group.statuses.length
-            const previewIndex =
-              total > 1 ? previewTick % total : 0
-
-            return (
-              <StatusBubble
-                key={group.id}
-                group={group}
-                isActive={isActive}
-                previewIndex={previewIndex}
-                accent={contactAccents.get(group.id)}
-                seenStatusIds={seenStatusIds}
-                registerItem={registerItem}
-                onPick={handlePick}
-              />
-            )
-          })}
+          {groups.map((group) => (
+            <StatusBubble
+              key={group.id}
+              group={group}
+              isActive={group.id === renderActiveId}
+              accent={contactAccents.get(group.id)}
+              seenStatusIds={seenStatusIds}
+              registerItem={registerItem}
+              onPick={handlePick}
+            />
+          ))}
         </div>
 
         {count > 1 && (
@@ -981,8 +1180,12 @@ export default function StatusBubbleCarousel({
             {groups.map((group) => (
               <span
                 key={group.id}
+                ref={(element) => {
+                  if (element) dotRefs.current.set(group.id, element)
+                  else dotRefs.current.delete(group.id)
+                }}
                 className={`status-bubbles__dot ${
-                  group.id === currentId ? 'is-active' : ''
+                  group.id === renderActiveId ? 'is-active' : ''
                 } ${group.seen ? 'is-seen' : ''}`.trim()}
               />
             ))}

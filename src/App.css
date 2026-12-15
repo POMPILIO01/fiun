@@ -2942,7 +2942,7 @@
   overflow-x: auto;
   padding: 14px calc(50% - 63px) 12px;
   scroll-padding-inline: calc(50% - 63px);
-  scroll-snap-type: x proximity;
+  scroll-snap-type: x mandatory;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
@@ -3006,23 +3006,35 @@
   place-items: center;
   width: var(--bubble-orb);
   height: var(--bubble-orb);
-  opacity: calc(0.88 + var(--bubble-light, 0) * 0.12);
-  transform: scale(var(--bubble-scale, 0.64));
+  opacity: 0.88;
+  transform: translate3d(0, 0, 0) scale(0.64);
   transform-origin: center;
   transition: none;
 }
 
-.status-bubble.is-active .status-bubble__orb {
-  opacity: calc(0.88 + var(--bubble-light, 1) * 0.12);
-  transform: scale(var(--bubble-scale, 1));
-}
-
-.status-bubbles.is-ready .status-bubble__orb {
-  transition: transform 90ms linear, opacity 180ms ease;
+/* `will-change` solo en las burbujas activas o dentro del rango que se está
+   escalando durante el gesto; el resto no reserva capas de GPU. */
+.status-bubble.is-active .status-bubble__orb,
+.status-bubble.is-active .status-bubble__info,
+.status-bubble.is-near .status-bubble__orb,
+.status-bubble.is-near .status-bubble__info {
+  will-change: transform;
 }
 
 .status-bubbles:not(.is-ready) * {
   animation: none !important;
+}
+
+/* Fuera de la pestaña Estados (o con el visor abierto) las animaciones
+   decorativas quedan pausadas para no consumir GPU en segundo plano. */
+.status-bubbles:not(.is-live) .status-bubbles__bubble,
+.status-bubbles:not(.is-live) .status-bubble__aura,
+.status-bubbles:not(.is-live) .status-bubble__glint {
+  animation-play-state: paused !important;
+}
+
+.status-bubbles:not(.is-live) .status-bubble__glint {
+  will-change: auto;
 }
 
 .status-bubble__aura {
@@ -3054,13 +3066,6 @@
   box-shadow:
     0 14px 24px -14px rgba(12, 58, 110, 0.55),
     0 0 18px -4px var(--ring-halo);
-  transition: box-shadow 200ms ease;
-}
-
-.status-bubble.is-active .status-bubble__ring {
-  box-shadow:
-    0 18px 28px -14px rgba(12, 58, 110, 0.62),
-    0 0 26px -4px var(--ring-halo);
 }
 
 .status-bubble.is-seen .status-bubble__ring {
@@ -3299,7 +3304,9 @@
   content: '';
 }
 
-.status-bubbles.is-glinting .status-bubble.has-unseen .status-bubble__glint {
+/* El destello giratorio se reserva a la burbuja activa: una sola capa GPU
+   en lugar de una por cada estado visible. */
+.status-bubbles.is-glinting .status-bubble.is-active.has-unseen .status-bubble__glint {
   animation: status-ring-glint 5.6s linear infinite;
   will-change: transform;
 }
@@ -3327,73 +3334,118 @@
   align-items: center;
   flex-direction: column;
   gap: 1px;
-  width: 146px;
+  width: 220px;
   margin-top: 6px;
-  transform: translateY(
-    calc(var(--bubble-orb) * (var(--bubble-scale, 1) - 1) / 2)
-  );
+  transform: translate3d(0, -26.64px, 0);
   transition: none;
 }
 
-.status-bubbles.is-ready .status-bubble__info {
-  transition: transform 90ms linear;
-}
-
-.status-bubble.is-active .status-bubble__info {
-  width: 220px;
-}
-
+/* Las medidas son siempre las de la burbuja activa: el estado inactivo se
+   reduce con transform y las variantes de texto se cruzan con opacidad, de
+   modo que cambiar de burbuja central no altera el layout. */
 .status-bubble__name {
-  max-width: 100%;
+  max-width: 132px;
   overflow: hidden;
   color: #0f355d;
-  font-size: 13.5px;
+  font-size: 19px;
   font-weight: 800;
   line-height: 1.22;
   letter-spacing: -0.01em;
   white-space: nowrap;
   text-overflow: ellipsis;
+  transform: scale(0.71);
+  transform-origin: center;
+  transition: none;
+}
+
+.status-bubbles.is-ready .status-bubble__name {
+  transition: transform 200ms ease;
 }
 
 .status-bubble.is-active .status-bubble__name {
-  margin-top: 1px;
   color: #0b3057;
-  font-size: 19px;
-  font-weight: 850;
-  letter-spacing: -0.02em;
+  transform: scale(1);
 }
 
 .status-bubble__time {
+  display: grid;
+  justify-items: center;
+  width: 100%;
   max-width: 100%;
-  overflow: hidden;
   color: #5a7c9d;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 600;
   line-height: 1.25;
+  transform: scale(0.913);
+  transform-origin: center;
+  transition: none;
+}
+
+.status-bubble__time > span {
+  grid-area: 1 / 1;
+  max-width: 100%;
+  overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  transition: opacity 180ms ease;
+}
+
+.status-bubble__time-idle {
+  opacity: 1;
+}
+
+.status-bubble__time-active {
+  opacity: 0;
+}
+
+.status-bubble.is-active .status-bubble__time-idle {
+  opacity: 0;
+}
+
+.status-bubble.is-active .status-bubble__time-active {
+  opacity: 1;
+}
+
+.status-bubbles.is-ready .status-bubble__time {
+  transition: transform 200ms ease;
 }
 
 .status-bubble.is-active .status-bubble__time {
   color: #4b6d8e;
-  font-size: 11.5px;
+  transform: scale(1);
 }
 
 .status-bubble__extra {
+  display: grid;
+  justify-items: center;
+  max-width: 100%;
+  color: #5b7b9a;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.3;
+  white-space: nowrap;
+  transform: scale(0.909);
+  transform-origin: center;
+  transition: none;
+}
+
+.status-bubbles.is-ready .status-bubble__extra {
+  transition: transform 200ms ease;
+}
+
+.status-bubble__extra-row {
+  grid-area: 1 / 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 3px;
   max-width: 100%;
-  overflow: hidden;
-  color: #5b7b9a;
-  font-size: 10px;
-  font-weight: 550;
-  line-height: 1.3;
-  white-space: nowrap;
+  min-width: 0;
+  transition: opacity 180ms ease;
 }
 
-.status-bubble__extra > span:last-child {
+.status-bubble__extra-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -3404,10 +3456,25 @@
   line-height: 1;
 }
 
+.status-bubble__extra-idle {
+  opacity: 1;
+}
+
+.status-bubble__extra-active {
+  opacity: 0;
+}
+
+.status-bubble.is-active .status-bubble__extra-idle {
+  opacity: 0;
+}
+
+.status-bubble.is-active .status-bubble__extra-active {
+  opacity: 1;
+}
+
 .status-bubble.is-active .status-bubble__extra {
   color: #527495;
-  font-size: 11px;
-  font-weight: 600;
+  transform: scale(1);
 }
 
 .status-bubble.is-seen .status-bubble__name,
@@ -3466,26 +3533,42 @@
 }
 
 .status-bubbles__dot {
+  position: relative;
   width: 6px;
   height: 6px;
   border-radius: 999px;
   background: #a9c8e4;
   opacity: 0.85;
-  transition: width 220ms ease, background 220ms ease;
+}
+
+/* El punto activo crece con scaleX sobre un pseudo-elemento: nunca cambia el
+   ancho de la fila ni provoca layout durante el desplazamiento. */
+.status-bubbles__dot::after {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 26px;
+  height: 6px;
+  margin-left: -13px;
+  border-radius: 999px;
+  background: #76a4cd;
+  box-shadow: inset 0 1px 2px rgba(20, 60, 100, 0.25);
+  opacity: 0;
+  transform: scaleX(0);
+  content: '';
+  transition: transform 220ms ease, opacity 220ms ease;
 }
 
 .status-bubbles__dot.is-seen {
   background: #c4d5e5;
 }
 
-.status-bubbles__dot.is-active {
-  width: 26px;
-  background: #76a4cd;
+.status-bubbles__dot.is-active::after {
   opacity: 1;
-  box-shadow: inset 0 1px 2px rgba(20, 60, 100, 0.25);
+  transform: scaleX(1);
 }
 
-.status-bubbles__dot.is-active.is-seen {
+.status-bubbles__dot.is-seen::after {
   background: #9db7cf;
 }
 
@@ -3626,37 +3709,38 @@
   }
 
   .status-bubble__info {
-    width: 184px;
+    width: 250px;
     gap: 1px;
     margin-top: 7px;
-  }
-
-  .status-bubble.is-active .status-bubble__info {
-    width: 250px;
+    transform: translate3d(0, -30.96px, 0);
   }
 
   .status-bubble__name {
-    font-size: 15px;
+    max-width: 172px;
+    font-size: 22px;
+    transform: scale(0.682);
   }
 
   .status-bubble.is-active .status-bubble__name {
-    font-size: 22px;
+    transform: scale(1);
   }
 
   .status-bubble__time {
-    font-size: 12px;
+    font-size: 13px;
+    transform: scale(0.923);
   }
 
   .status-bubble.is-active .status-bubble__time {
-    font-size: 13px;
+    transform: scale(1);
   }
 
   .status-bubble__extra {
-    font-size: 11.5px;
+    font-size: 12.5px;
+    transform: scale(0.92);
   }
 
   .status-bubble.is-active .status-bubble__extra {
-    font-size: 12.5px;
+    transform: scale(1);
   }
 
   .status-bubbles__footer {
@@ -3673,8 +3757,10 @@
     height: 7px;
   }
 
-  .status-bubbles__dot.is-active {
+  .status-bubbles__dot::after {
     width: 30px;
+    height: 7px;
+    margin-left: -15px;
   }
 
   .status-bubbles__hint {
@@ -3722,7 +3808,13 @@
 
   .status-bubble__orb,
   .status-bubble__info,
-  .status-bubble__preview-layer {
+  .status-bubble__name,
+  .status-bubble__time,
+  .status-bubble__time > span,
+  .status-bubble__extra,
+  .status-bubble__extra-text,
+  .status-bubble__preview-layer,
+  .status-bubbles__dot::after {
     transition: none;
   }
 }
