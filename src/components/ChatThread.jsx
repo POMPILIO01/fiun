@@ -181,22 +181,38 @@ function mediaFileFromResult(result, fallbackKind = 'image') {
       .toLowerCase()
       .replace(/^\./, '')
     const blobType = String(blob.type ?? '').toLowerCase().split(';')[0].trim()
+    const blobIsVideo = blobType.startsWith('video/')
+    const blobIsImage = blobType.startsWith('image/')
     const isVideo =
-      result?.type === MediaType.Video ||
-      blobType.startsWith('video/') ||
-      fallbackKind === 'video'
+      blobIsVideo ||
+      (!blobIsImage &&
+        (result?.type === MediaType.Video || fallbackKind === 'video'))
     const mimeType =
-      (blobType && (blobType.startsWith('video/') || blobType.startsWith('image/'))) ||
-      MEDIA_FORMAT_TYPES[format] ||
-      (isVideo ? 'video/mp4' : 'image/jpeg')
+      blobIsVideo || blobIsImage
+        ? blobType
+        : MEDIA_FORMAT_TYPES[format] || (isVideo ? 'video/mp4' : 'image/jpeg')
     const extension =
       format && /^(jpg|jpeg|png|webp|gif|heic|heif|mp4|m4v|webm|mov|3gp|mkv|ogv)$/.test(format)
         ? format === 'jpeg'
           ? 'jpg'
           : format
-        : isVideo
-          ? 'mp4'
-          : 'jpg'
+        : mimeType === 'video/webm'
+          ? 'webm'
+          : mimeType === 'video/quicktime'
+            ? 'mov'
+            : mimeType === 'video/ogg'
+              ? 'ogv'
+              : mimeType === 'video/3gpp'
+                ? '3gp'
+                : mimeType === 'image/png'
+                  ? 'png'
+                  : mimeType === 'image/webp'
+                    ? 'webp'
+                    : mimeType === 'image/gif'
+                      ? 'gif'
+                      : isVideo
+                        ? 'mp4'
+                        : 'jpg'
     const stamp = new Date()
       .toISOString()
       .replace(/[:.]/g, '-')
@@ -687,12 +703,30 @@ export default function ChatThread({ conversation, store, onBack }) {
   function openMediaPreview(file, { resolution = '' } = {}) {
     if (!file) return
 
-    const type = String(file.type ?? '').toLowerCase()
-    const kind = type.startsWith('video/')
+    let type = String(file.type ?? '')
+      .toLowerCase()
+      .split(';')[0]
+      .trim()
+    let mediaFile = file
+    let kind = type.startsWith('video/')
       ? 'video'
       : type.startsWith('image/')
         ? 'image'
         : ''
+
+    if (!kind) {
+      const name = String(file.name ?? '').toLowerCase()
+      const extension = name.includes('.') ? name.split('.').pop() : ''
+      const guessed = MEDIA_FORMAT_TYPES[extension] ?? ''
+      if (guessed) {
+        type = guessed
+        kind = type.startsWith('video/') ? 'video' : 'image'
+        mediaFile = new File([file], file.name || `fiun-${kind}`, {
+          type,
+          lastModified: file.lastModified || Date.now(),
+        })
+      }
+    }
 
     if (!kind) {
       showToast('Elige una foto o un vídeo compatible.')
@@ -703,10 +737,10 @@ export default function ChatThread({ conversation, store, onBack }) {
     if (previous?.url) URL.revokeObjectURL(previous.url)
 
     const next = {
-      file,
+      file: mediaFile,
       kind,
       resolution,
-      url: URL.createObjectURL(file),
+      url: URL.createObjectURL(mediaFile),
     }
     mediaPreviewRef.current = next
     setMediaPreview(next)
