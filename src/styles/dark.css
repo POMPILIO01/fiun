@@ -1698,6 +1698,12 @@
 }
 
 
+[data-mode=dark] .tool-card__status.is-current {
+  background:var(--surface-3);
+  color:var(--brand-strong)
+}
+
+
 [data-mode=dark] .tool-card--nudges.is-off .tool-card__icon {
   color:#ff9d97;
   background:#361d1c

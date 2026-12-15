@@ -163,6 +163,16 @@
   color: hsl(0, 70%, 42%);
 }
 
+.tool-card__status.is-current {
+  background: hsl(calc(var(--ui-h, 210) - 6), 100%, 94%);
+  color: hsl(calc(var(--ui-h, 210) - 1), 88%, 34%);
+}
+
+.tool-card__copy p .tool-current-sound {
+  color: var(--brand-strong);
+  font-weight: 800;
+}
+
 .tool-actions {
   display: flex;
   flex-direction: column;
@@ -345,6 +355,16 @@
 .tool-card--sound .tool-card__icon {
   background: linear-gradient(180deg, #e3f3ff 0%, #c9e6ff 100%);
   color: #0b6cc4;
+}
+
+.tool-card--notification {
+  background:
+    radial-gradient(
+      120% 150% at 100% -20%,
+      rgba(72, 164, 255, 0.14),
+      transparent 62%
+    ),
+    #ffffff;
 }
 
 .sheet--nudge-sound {

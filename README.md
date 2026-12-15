@@ -110,7 +110,7 @@ En escritorio (web) el zumbido suena más fuerte y hace temblar la interfaz. Si 
 
 Sobre la caja de texto hay una fila de accesos rápidos: **Guiños** abre un panel de emojis que se insertan en el mensaje, **Adjuntar** envía una foto (se reduce y comprime antes de subirla a `chat_media` con `kind = 'image'`), **Zumbido** mantiene el timbre clásico y **Ubicación** comparte las coordenadas actuales con un enlace que se abre en el mapa. Las fotos se muestran en la burbuja y se pueden ampliar tocándolas; los enlaces de ubicación se presentan como una tarjeta compacta con el texto **Abrir en el mapa**.
 
-**Herramientas** vive en el menú **⋮** de la cabecera (ya no ocupa un botón del dock inferior). Su pantalla es un menú de opciones: **Zumbidos** abre una subpantalla con el interruptor y la prueba de sonido, y el botón de volver (o el gesto de retroceso de Android) regresa a la lista de Herramientas. También incluye **Sonido de notificación**, **Restringir estados del carrusel** (antes dentro de Personalizar).
+**Herramientas** vive en el menú **⋮** de la cabecera (ya no ocupa un botón del dock inferior). Su pantalla es un menú de opciones: **Zumbidos** abre una subpantalla con el interruptor y la prueba de sonido, y el botón de volver (o el gesto de retroceso de Android) regresa a la lista de Herramientas. También incluye **Notificación**, que abre una subpantalla con **Elegir sonido de notificación** y el tono activo, y **Restringir estados del carrusel** (antes dentro de Personalizar).
 
 ### Gestos en los mensajes
 
@@ -122,7 +122,7 @@ La burbuja acompaña el dedo con resistencia en los extremos y muestra un icono 
 
 Mantener presionado un mensaje abre una barra flotante con las reacciones típicas: **👍 Me gusta**, **❤️ Me encanta**, **😂 Me divierte**, **😮 Me sorprende**, **😢 Me entristece** y **🙏 Gracias**. Cada cuenta guarda una sola reacción por mensaje en `message_reactions`: tocar la misma reacción la quita, elegir otra la cambia y las demás personas la ven en tiempo real. Las reacciones acumuladas aparecen como pastillas bajo la burbuja y también se pueden poner o quitar desde **⋮ → Opciones del mensaje**.
 
-Cuando llega un mensaje de texto se reproduce el tono de notificación activo en el dispositivo que lo recibe. El tono por defecto es **Aviso Fiun**, un MP3 ligero de ~8 KB y 0,6 s sin silencios extra (`public/sounds/notificacion-fiun.mp3` y `res/raw/fiun_notification_default.mp3`), independiente del sonido de zumbido y con su propia clave de almacenamiento. El tono se elige desde **⋮ → Herramientas → Sonido de notificación** (incluye **Aviso Fiun** y **Bip clásico**); en web y WebView se precarga solo el tono activo en memoria y en Android el reproductor nativo usa el mismo preset con la app cerrada o minimizada. Al enviar no se reproduce ningún sonido, salvo el propio zumbido.
+Cuando llega un mensaje de texto se reproduce el tono de notificación activo en el dispositivo que lo recibe. El tono por defecto es **Aviso Fiun**, un MP3 ligero de ~8 KB y 0,6 s sin silencios extra (`public/sounds/notificacion-fiun.mp3` y `res/raw/fiun_notification_default.mp3`), independiente del sonido de zumbido y con su propia clave de almacenamiento. El tono se elige desde **⋮ → Herramientas → Notificación → Elegir sonido de notificación** (incluye **Aviso Fiun** y **Bip clásico**); en web y WebView se precarga solo el tono activo en memoria y en Android el reproductor nativo usa el mismo preset con la app cerrada o minimizada. Al enviar no se reproduce ningún sonido, salvo el propio zumbido.
 
 ## Estados reales
 

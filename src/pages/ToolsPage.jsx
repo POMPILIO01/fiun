@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   ArrowLeft,
+  Bell,
   BellRing,
   CheckCircle2,
   ChevronRight,
@@ -47,9 +48,11 @@ export default function ToolsPage() {
   const [notificationSoundId, setNotificationSoundId] = useState(
     getNotificationSoundPresetId,
   )
-  const [notificationPickerOpen, setNotificationPickerOpen] = useState(false)
 
   const showingNudges = panel === 'nudgeOptions'
+  const showingNotification =
+    panel === 'notificationOptions' || panel === 'notificationSoundPicker'
+  const showingNotificationPicker = panel === 'notificationSoundPicker'
   const activeNotificationSound = getNotificationSoundPreset(
     notificationSoundId,
   )
@@ -90,18 +93,30 @@ export default function ToolsPage() {
             type="button"
             className="tools-head__back"
             onClick={goBack}
-            aria-label={showingNudges ? 'Volver a Herramientas' : 'Volver'}
+            aria-label={
+              showingNudges || showingNotification
+                ? 'Volver a Herramientas'
+                : 'Volver'
+            }
             title="Volver"
           >
             <ArrowLeft size={19} aria-hidden="true" />
           </button>
 
           <div className="tools-head__copy">
-            <h2>{showingNudges ? 'Zumbidos' : 'Herramientas'}</h2>
+            <h2>
+              {showingNudges
+                ? 'Zumbidos'
+                : showingNotification
+                  ? 'Notificación'
+                  : 'Herramientas'}
+            </h2>
             <p>
               {showingNudges
                 ? 'Aviso, vibración y prueba'
-                : 'Opciones de Fiun'}
+                : showingNotification
+                  ? 'Sonido de avisos de mensajes'
+                  : 'Opciones de Fiun'}
             </p>
           </div>
         </div>
@@ -109,6 +124,8 @@ export default function ToolsPage() {
         <span className="chat-pane__count">
           {showingNudges ? (
             <BellRing size={15} aria-hidden="true" />
+          ) : showingNotification ? (
+            <Bell size={15} aria-hidden="true" />
           ) : (
             <Wrench size={15} aria-hidden="true" />
           )}
@@ -193,6 +210,38 @@ export default function ToolsPage() {
               )}
             </section>
           </div>
+        ) : showingNotification ? (
+          <div className="tools-page__content">
+            <section
+              className="tool-card tool-card--sound tool-card--notification"
+              aria-labelledby="tool-notification-sound-title"
+            >
+              <button
+                type="button"
+                className="tool-link"
+                onClick={() => openPanel('notificationSoundPicker')}
+              >
+                <span className="tool-card__icon" aria-hidden="true">
+                  <Volume2 size={20} />
+                </span>
+                <span className="tool-card__copy">
+                  <span className="tool-card__status is-current">
+                    Sonido actual
+                  </span>
+                  <h3 id="tool-notification-sound-title">
+                    Elegir sonido de notificación
+                  </h3>
+                  <p>
+                    <strong className="tool-current-sound">
+                      {activeNotificationSound.name}
+                    </strong>{' '}
+                    · {activeNotificationSound.description}
+                  </p>
+                </span>
+                <ChevronRight size={19} aria-hidden="true" />
+              </button>
+            </section>
+          </div>
         ) : (
           <div className="tools-page__content">
             <section
@@ -221,23 +270,21 @@ export default function ToolsPage() {
 
             <section
               className="tool-card tool-card--sound"
-              aria-labelledby="tool-notification-sound-title"
+              aria-labelledby="tool-notification-entry-title"
             >
               <button
                 type="button"
                 className="tool-link"
-                onClick={() => setNotificationPickerOpen(true)}
+                onClick={() => openPanel('notificationOptions')}
               >
                 <span className="tool-card__icon" aria-hidden="true">
-                  <Volume2 size={20} />
+                  <Bell size={20} />
                 </span>
                 <span className="tool-card__copy">
-                  <h3 id="tool-notification-sound-title">
-                    Sonido de notificación
-                  </h3>
+                  <h3 id="tool-notification-entry-title">Notificación</h3>
                   <p>
-                    {activeNotificationSound.name} ·{' '}
-                    {activeNotificationSound.description}
+                    {activeNotificationSound.name} · Toca para elegir el sonido
+                    de notificación.
                   </p>
                 </span>
                 <ChevronRight size={19} aria-hidden="true" />
@@ -276,11 +323,11 @@ export default function ToolsPage() {
         <StatusCarouselRestrictions onClose={closePanel} />
       )}
 
-      {notificationPickerOpen && (
+      {showingNotificationPicker && (
         <Sheet
           title="Elegir sonido de notificación"
           subtitle="Avisos de mensajes nuevos"
-          onClose={() => setNotificationPickerOpen(false)}
+          onClose={closePanel}
           className="sheet--nudge-sound"
         >
           <div className="nudge-sound-picker">
