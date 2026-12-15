@@ -89,6 +89,22 @@ public class FiunAlertsPlugin extends Plugin {
         call.resolve();
     }
 
+    /** Guarda el tono de notificación (independiente del sonido de zumbido). */
+    @PluginMethod
+    public void setNotificationSound(PluginCall call) {
+        String sound = call.getString("sound", "fiun");
+        String normalized = sound == null || sound.isEmpty() ? "fiun" : sound;
+
+        prefs()
+            .edit()
+            .putString("notificationSound", normalized)
+            .apply();
+        // Libera el tono anterior y precarga en segundo plano solo el nuevo.
+        FiunMessageNotifier.preload(getContext(), normalized);
+
+        call.resolve();
+    }
+
     /**
      * Guarda una copia de la sesión para recuperarla si el WebView pierde su
      * almacenamiento. Ya no arranca ningún servicio de sondeo: los avisos con

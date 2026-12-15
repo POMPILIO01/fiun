@@ -119,6 +119,13 @@ export function setNudgeSound(sound) {
   })
 }
 
+/** Guarda el tono de notificación elegido (independiente del zumbido). */
+export function setNotificationSound(sound) {
+  return callNative(NativeFiunAlerts, 'setNotificationSound', {
+    sound: sound || 'fiun',
+  })
+}
+
 /**
  * Prepara los permisos nativos de Fiun: notificaciones y batería. No inicia
  * ningún servicio en primer plano, así que la app nunca deja un aviso fijo en

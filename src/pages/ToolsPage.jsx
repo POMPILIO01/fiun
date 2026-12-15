@@ -15,6 +15,7 @@ import StatusCarouselRestrictions from '../components/StatusCarouselRestrictions
 import { useApp } from '../context/AppContext'
 import {
   isNativeApp,
+  setNotificationSound as setNativeNotificationSound,
   setNudgeSound as setNativeNudgeSound,
 } from '../services/nativeAlerts'
 import {
@@ -29,6 +30,13 @@ import {
   getNudgeSoundPresetId,
   setNudgeSoundPresetId,
 } from '../utils/nudgeSound'
+import {
+  NOTIFICATION_SOUND_PRESETS,
+  getNotificationSoundPreset,
+  getNotificationSoundPresetId,
+  playNotificationSound,
+  setNotificationSoundPresetId,
+} from '../utils/notificationSound'
 import '../styles/tools.css'
 
 export default function ToolsPage() {
@@ -47,9 +55,16 @@ export default function ToolsPage() {
   )
   const [nudgeSoundId, setNudgeSoundId] = useState(getNudgeSoundPresetId)
   const [soundPickerOpen, setSoundPickerOpen] = useState(false)
+  const [notificationSoundId, setNotificationSoundId] = useState(
+    getNotificationSoundPresetId,
+  )
+  const [notificationPickerOpen, setNotificationPickerOpen] = useState(false)
 
   const showingNudges = panel === 'nudgeOptions'
   const activeSound = getNudgeSoundPreset(nudgeSoundId)
+  const activeNotificationSound = getNotificationSoundPreset(
+    notificationSoundId,
+  )
 
   async function handleWebPermission() {
     const result = await requestNudgeNotificationPermission()
@@ -63,6 +78,15 @@ export default function ToolsPage() {
     playNudgeSound(applied)
 
     if (isNativeApp) setNativeNudgeSound(applied)
+  }
+
+  function handlePickNotificationSound(presetId) {
+    const applied = setNotificationSoundPresetId(presetId)
+
+    setNotificationSoundId(applied)
+    playNotificationSound(applied)
+
+    if (isNativeApp) setNativeNotificationSound(applied)
   }
 
   function handleTestNudge() {
@@ -239,6 +263,31 @@ export default function ToolsPage() {
             </section>
 
             <section
+              className="tool-card tool-card--sound"
+              aria-labelledby="tool-notification-sound-title"
+            >
+              <button
+                type="button"
+                className="tool-link"
+                onClick={() => setNotificationPickerOpen(true)}
+              >
+                <span className="tool-card__icon" aria-hidden="true">
+                  <Volume2 size={20} />
+                </span>
+                <span className="tool-card__copy">
+                  <h3 id="tool-notification-sound-title">
+                    Sonido de notificación
+                  </h3>
+                  <p>
+                    {activeNotificationSound.name} ·{' '}
+                    {activeNotificationSound.description}
+                  </p>
+                </span>
+                <ChevronRight size={19} aria-hidden="true" />
+              </button>
+            </section>
+
+            <section
               className="tool-card"
               aria-labelledby="tool-restrictions-title"
             >
@@ -346,6 +395,87 @@ export default function ToolsPage() {
               <Volume2 size={14} aria-hidden="true" />
               Toca un sonido para escucharlo y guardarlo. Se usará en los
               zumbidos que recibas.
+            </p>
+          </div>
+        </Sheet>
+      )}
+
+      {notificationPickerOpen && (
+        <Sheet
+          title="Elegir sonido de notificación"
+          subtitle="Avisos de mensajes nuevos"
+          onClose={() => setNotificationPickerOpen(false)}
+          className="sheet--nudge-sound"
+        >
+          <div className="nudge-sound-picker">
+            <div className="nudge-sound-picker__messenger">
+              <span className="nudge-sound-picker__logo" aria-hidden="true">
+                <Volume2 size={17} />
+              </span>
+              <span className="nudge-sound-picker__brand">
+                <strong>Fiun Notificaciones</strong>
+                <span>Tonos de aviso · elige tu favorito</span>
+              </span>
+              <span className="nudge-sound-picker__status">Activo</span>
+            </div>
+
+            <ul
+              className="nudge-sound-list"
+              role="radiogroup"
+              aria-label="Sonidos de notificación"
+            >
+              {NOTIFICATION_SOUND_PRESETS.map((preset, index) => {
+                const selected = preset.id === notificationSoundId
+
+                return (
+                  <li key={preset.id}>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`nudge-sound-option ${
+                        selected ? 'is-selected' : ''
+                      }`}
+                      onClick={() => handlePickNotificationSound(preset.id)}
+                    >
+                      <span
+                        className="nudge-sound-option__index"
+                        aria-hidden="true"
+                      >
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+
+                      <span className="nudge-sound-option__copy">
+                        <strong>{preset.name}</strong>
+                        <span>{preset.description}</span>
+                      </span>
+
+                      <span
+                        className="nudge-sound-option__action"
+                        aria-hidden="true"
+                      >
+                        {selected ? (
+                          <>
+                            <CheckCircle2 size={15} />
+                            Elegido
+                          </>
+                        ) : (
+                          <>
+                            <Play size={13} fill="currentColor" />
+                            Escuchar
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+
+            <p className="nudge-sound-picker__hint">
+              <Volume2 size={14} aria-hidden="true" />
+              Toca un sonido para escucharlo y guardarlo. Se usará cuando
+              recibas mensajes.
             </p>
           </div>
         </Sheet>

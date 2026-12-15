@@ -13,6 +13,7 @@ import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
+import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,23 +24,39 @@ import android.os.VibratorManager;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Avisos de mensajes de texto recibidos con la app cerrada o minimizada.
- * Enciende la pantalla 4 s, reproduce un bip sintetizado, vibra ~0,65 s y
- * muestra la notificación superior con el nombre de quien escribió. No abre
- * Fiun ni se coloca encima del bloqueo.
+ * Enciende la pantalla 4 s, reproduce el tono de notificación elegido (por
+ * defecto un MP3 ligero incluido en la app), vibra ~0,65 s y muestra la
+ * notificación superior con el nombre de quien escribió. No abre Fiun ni se
+ * coloca encima del bloqueo.
  */
 final class FiunMessageNotifier {
 
     private static final String CHANNEL_ID = "fiun_messages_v2";
     private static final String PREFS = "fiun_native";
     private static final String KEY_SEEN = "seenMessageIds";
+    // Tono por defecto: MP3 ligero incluido en res/raw. Independiente del
+    // sonido de zumbido (que usa su propia preferencia "nudgeSound").
+    private static final String DEFAULT_SOUND = "fiun";
+    private static final int DEFAULT_SOUND_RAW = R.raw.fiun_notification_default;
     private static final long WAKE_LOCK_MS = 4_000;
     private static final AtomicInteger NEXT_NOTIFICATION = new AtomicInteger(8300);
     private static final Handler handler = new Handler(Looper.getMainLooper());
+    // Un solo hilo en segundo plano: precarga el tono sin tocar el hilo de UI.
+    private static final ExecutorService PRELOAD_EXECUTOR =
+        Executors.newSingleThreadExecutor();
     private static PowerManager.WakeLock wakeLock;
+    private static AudioTrack activeTrack;
+    private static MediaPlayer activePlayer;
+    // Un único tono activo en memoria; al cambiar de selección se sustituye.
+    private static String cachedSoundId = null;
+    private static MediaPlayer cachedAssetPlayer = null;
+    private static BeepClip cachedBeepClip = null;
 
     private FiunMessageNotifier() {}
 
@@ -150,69 +167,229 @@ final class FiunMessageNotifier {
         manager.createNotificationChannel(channel);
     }
 
-    /**
-     * Bip corto sintetizado (dos tonos) para los mensajes de texto. Se usa
-     * AudioTrack para no depender de sonidos del sistema ni archivos externos.
-     */
-    private static void playMessageSound(Context context) {
-        try {
-            final int sampleRate = 44100;
-            final double duration = 0.34;
-            final int sampleCount = (int) (sampleRate * duration);
-            final short[] buffer = new short[sampleCount];
-            double phase = 0;
+    private static String normalizeSound(String sound) {
+        return sound == null || sound.isEmpty() ? DEFAULT_SOUND : sound;
+    }
 
-            for (int index = 0; index < sampleCount; index += 1) {
-                double time = index / (double) sampleRate;
-                double frequency = time < 0.085 ? 1040.0 : 1480.0;
-                phase += (2 * Math.PI * frequency) / sampleRate;
+    private static String getStoredSound(Context context) {
+        return normalizeSound(
+            prefs(context).getString("notificationSound", DEFAULT_SOUND)
+        );
+    }
 
-                double gate;
-                if (time < 0.075) {
-                    gate = 1.0;
-                } else if (time < 0.13) {
-                    gate = 0.0;
-                } else if (time < 0.205) {
-                    gate = 1.0;
-                } else {
-                    gate = 0.0;
+    private static boolean isAssetSound(String sound) {
+        return DEFAULT_SOUND.equals(sound);
+    }
+
+    /** Clip de audio sintetizado para el preset "Bip clásico". */
+    private static final class BeepClip {
+
+        final short[] samples;
+        final double seconds;
+
+        BeepClip(short[] samples, double seconds) {
+            this.samples = samples;
+            this.seconds = seconds;
+        }
+    }
+
+    private static void stopActivePlaybackLocked() {
+        AudioTrack track = activeTrack;
+        activeTrack = null;
+
+        if (track != null) {
+            try {
+                if (track.getPlayState() != AudioTrack.PLAYSTATE_STOPPED) {
+                    track.stop();
                 }
-
-                double attack = Math.min(1.0, time / 0.008);
-                double release = Math.min(1.0, (duration - time) / 0.04);
-                double envelope = Math.max(0.0, Math.min(attack, release));
-                double sample = Math.sin(phase) * gate * envelope * 0.42;
-
-                buffer[index] = (short) (
-                    Math.max(-1, Math.min(1, sample)) * Short.MAX_VALUE
-                );
+            } catch (Exception ignored) {
+                // La pista ya terminó.
             }
 
-            AudioTrack track = new AudioTrack.Builder()
-                .setAudioAttributes(
-                    new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(
-                            AudioAttributes.CONTENT_TYPE_SONIFICATION
-                        )
-                        .build()
-                )
-                .setAudioFormat(
-                    new AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(buffer.length * 2)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build();
+            try {
+                track.release();
+            } catch (Exception ignored) {
+                // Liberación best-effort.
+            }
+        }
 
-            track.write(buffer, 0, buffer.length);
-            track.setVolume(1f);
-            track.play();
+        MediaPlayer player = activePlayer;
+        activePlayer = null;
 
-            handler.postDelayed(() -> {
+        if (player != null) {
+            try {
+                if (player.isPlaying()) player.pause();
+            } catch (Exception ignored) {
+                // El reproductor ya estaba detenido.
+            }
+
+            try {
+                player.seekTo(0);
+            } catch (Exception ignored) {
+                // El reproductor se liberará al cambiar de tono.
+            }
+        }
+    }
+
+    /** Crea un único reproductor precargado para el MP3 ligero por defecto. */
+    private static MediaPlayer buildAssetPlayer(Context context)
+        throws Exception {
+        AudioAttributes attributes = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+        MediaPlayer player = MediaPlayer.create(
+            context,
+            DEFAULT_SOUND_RAW,
+            attributes,
+            0
+        );
+
+        if (player == null) {
+            throw new IllegalStateException("No se pudo cargar el aviso.");
+        }
+
+        player.setVolume(1f, 1f);
+        player.setOnCompletionListener(mp -> {
+            try {
+                mp.seekTo(0);
+            } catch (Exception ignored) {
+                // La siguiente reproducción lo recoloca igualmente.
+            }
+        });
+        player.setOnErrorListener((mp, what, extra) -> {
+            synchronized (FiunMessageNotifier.class) {
+                if (activePlayer == mp) activePlayer = null;
+                if (cachedAssetPlayer == mp) {
+                    cachedAssetPlayer = null;
+                    cachedSoundId = null;
+                }
+            }
+
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+                // Liberación best-effort.
+            }
+
+            return true;
+        });
+
+        return player;
+    }
+
+    private static synchronized MediaPlayer getCachedAssetPlayer(
+        Context context,
+        String sound
+    ) throws Exception {
+        if (sound.equals(cachedSoundId) && cachedAssetPlayer != null) {
+            return cachedAssetPlayer;
+        }
+
+        releaseCachedSoundLocked();
+        MediaPlayer player = buildAssetPlayer(context);
+        cachedSoundId = sound;
+        cachedAssetPlayer = player;
+        return player;
+    }
+
+    /**
+     * Libera el tono activo anterior (MP3 o bip sintetizado) para que nunca
+     * haya dos sonidos de notificación cargados a la vez en memoria.
+     */
+    private static void releaseCachedSoundLocked() {
+        stopActivePlaybackLocked();
+
+        if (cachedAssetPlayer != null) {
+            try {
+                cachedAssetPlayer.release();
+            } catch (Exception ignored) {
+                // Liberación best-effort.
+            }
+            cachedAssetPlayer = null;
+        }
+
+        cachedBeepClip = null;
+        cachedSoundId = null;
+    }
+
+    private static BeepClip buildBeepClip() {
+        final int sampleRate = 44100;
+        final double duration = 0.34;
+        final int sampleCount = (int) (sampleRate * duration);
+        final short[] buffer = new short[sampleCount];
+        double phase = 0;
+
+        for (int index = 0; index < sampleCount; index += 1) {
+            double time = index / (double) sampleRate;
+            double frequency = time < 0.085 ? 1040.0 : 1480.0;
+            phase += (2 * Math.PI * frequency) / sampleRate;
+
+            double gate;
+            if (time < 0.075) {
+                gate = 1.0;
+            } else if (time < 0.13) {
+                gate = 0.0;
+            } else if (time < 0.205) {
+                gate = 1.0;
+            } else {
+                gate = 0.0;
+            }
+
+            double attack = Math.min(1.0, time / 0.008);
+            double release = Math.min(1.0, (duration - time) / 0.04);
+            double envelope = Math.max(0.0, Math.min(attack, release));
+            double sample = Math.sin(phase) * gate * envelope * 0.42;
+
+            buffer[index] = (short) (
+                Math.max(-1, Math.min(1, sample)) * Short.MAX_VALUE
+            );
+        }
+
+        return new BeepClip(buffer, duration);
+    }
+
+    private static synchronized BeepClip getCachedBeepClip(String sound) {
+        if (sound.equals(cachedSoundId) && cachedBeepClip != null) {
+            return cachedBeepClip;
+        }
+
+        releaseCachedSoundLocked();
+        BeepClip clip = buildBeepClip();
+        cachedSoundId = sound;
+        cachedBeepClip = clip;
+        return clip;
+    }
+
+    private static void playBeepTrack(BeepClip clip) {
+        AudioTrack track = new AudioTrack.Builder()
+            .setAudioAttributes(
+                new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .setAudioFormat(
+                new AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(44100)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(clip.samples.length * 2)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build();
+
+        track.write(clip.samples, 0, clip.samples.length);
+        track.setVolume(1f);
+        track.play();
+        activeTrack = track;
+
+        handler.postDelayed(() -> {
+            synchronized (FiunMessageNotifier.class) {
+                if (activeTrack != track) return;
+
+                activeTrack = null;
                 try {
                     if (track.getPlayState() != AudioTrack.PLAYSTATE_STOPPED) {
                         track.stop();
@@ -226,9 +403,65 @@ final class FiunMessageNotifier {
                 } catch (Exception ignored) {
                     // Liberación best-effort.
                 }
-            }, 900);
+            }
+        }, 900);
+    }
+
+    /**
+     * Reproduce el tono de notificación activo: el MP3 precargado por defecto
+     * o el bip sintetizado si el usuario eligió ese preset.
+     */
+    private static synchronized void playMessageSound(Context context) {
+        stopActivePlaybackLocked();
+
+        String sound = getStoredSound(context);
+
+        if (isAssetSound(sound)) {
+            try {
+                MediaPlayer player = getCachedAssetPlayer(context, sound);
+                player.seekTo(0);
+                player.start();
+                activePlayer = player;
+                return;
+            } catch (Exception ignored) {
+                // Si el MP3 falla, cae al bip sintetizado.
+            }
+        }
+
+        try {
+            playBeepTrack(getCachedBeepClip(sound));
         } catch (Exception ignored) {
             // Si el audio falla, la notificación y la vibración siguen.
+        }
+    }
+
+    /**
+     * Precarga en segundo plano únicamente el tono elegido, sin bloquear el
+     * hilo principal. Si el usuario cambia de selección se descarta el anterior.
+     */
+    static void preload(Context context, String sound) {
+        if (context == null) return;
+
+        final Context app = context.getApplicationContext();
+        final String requested = normalizeSound(sound);
+
+        try {
+            PRELOAD_EXECUTOR.execute(() -> {
+                try {
+                    String current = getStoredSound(app);
+                    if (!requested.equals(current)) return;
+
+                    if (isAssetSound(requested)) {
+                        getCachedAssetPlayer(app, requested);
+                    } else {
+                        getCachedBeepClip(requested);
+                    }
+                } catch (Exception ignored) {
+                    // Si falla la precarga, el tono suena al vuelo.
+                }
+            });
+        } catch (Exception ignored) {
+            // Sin cola disponible, el tono sigue funcionando al vuelo.
         }
     }
 

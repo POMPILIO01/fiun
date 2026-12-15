@@ -78,7 +78,7 @@ Dentro de un chat, el botón del timbre envía un mensaje `kind = 'nudge'`. El z
 
 En Android el zumbido usa un plugin nativo (`FiunAlerts`): sube temporalmente el volumen de alarma y multimedia al máximo, reproduce el sonido sintetizado elegido, vibra con un patrón largo al 100 % de amplitud, enciende la pantalla y muestra la notificación **«Te han enviado un zumbido»** incluso sobre la pantalla de bloqueo. Si el usuario concede los permisos de prioridad, abre Fiun por encima de otras apps. Desde **⋮ → Herramientas → Zumbidos** se activan o desactivan los zumbidos, se elige el sonido y el botón **Probar zumbido** hace temblar toda la pantalla y reproduce el sonido elegido.
 
-Cada mensaje `kind = 'nudge'` genera además un evento en la tabla `nudges` mediante un trigger de Supabase. Los zumbidos y los mensajes nuevos llegan con la WebView cerrada y el teléfono bloqueado por FCM: los mensajes muestran una notificación con el remitente y un bip sintetizado, y los zumbidos despiertan la pantalla. Al abrir Fiun, la interfaz recupera el aviso pendiente para mostrar el banner y hacer temblar la pantalla. Fiun **no** mantiene un servicio en primer plano ni deja un aviso fijo en la barra de estado.
+Cada mensaje `kind = 'nudge'` genera además un evento en la tabla `nudges` mediante un trigger de Supabase. Los zumbidos y los mensajes nuevos llegan con la WebView cerrada y el teléfono bloqueado por FCM: los mensajes muestran una notificación con el remitente y reproducen el tono de notificación elegido, y los zumbidos despiertan la pantalla. Al abrir Fiun, la interfaz recupera el aviso pendiente para mostrar el banner y hacer temblar la pantalla. Fiun **no** mantiene un servicio en primer plano ni deja un aviso fijo en la barra de estado.
 
 ### Notificaciones de actividad
 
@@ -122,7 +122,7 @@ La burbuja acompaña el dedo con resistencia en los extremos y muestra un icono 
 
 Mantener presionado un mensaje abre una barra flotante con las reacciones típicas: **👍 Me gusta**, **❤️ Me encanta**, **😂 Me divierte**, **😮 Me sorprende**, **😢 Me entristece** y **🙏 Gracias**. Cada cuenta guarda una sola reacción por mensaje en `message_reactions`: tocar la misma reacción la quita, elegir otra la cambia y las demás personas la ven en tiempo real. Las reacciones acumuladas aparecen como pastillas bajo la burbuja y también se pueden poner o quitar desde **⋮ → Opciones del mensaje**.
 
-Cuando llega un mensaje de texto se reproduce un bip corto en el dispositivo que lo recibe (Web Audio en web y WebView; AudioTrack nativo con la app cerrada o minimizada). Al enviar no se reproduce ningún sonido, salvo el propio zumbido.
+Cuando llega un mensaje de texto se reproduce el tono de notificación activo en el dispositivo que lo recibe. El tono por defecto es **Aviso Fiun**, un MP3 ligero de ~8 KB y 0,6 s sin silencios extra (`public/sounds/notificacion-fiun.mp3` y `res/raw/fiun_notification_default.mp3`), independiente del sonido de zumbido y con su propia clave de almacenamiento. El tono se elige desde **⋮ → Herramientas → Sonido de notificación** (incluye **Aviso Fiun** y **Bip clásico**); en web y WebView se precarga solo el tono activo en memoria y en Android el reproductor nativo usa el mismo preset con la app cerrada o minimizada. Al enviar no se reproduce ningún sonido, salvo el propio zumbido.
 
 ## Estados reales
 

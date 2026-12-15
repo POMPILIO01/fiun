@@ -1,8 +1,6 @@
 import { isNativeApp, playNativeNudgeFeedback } from '../services/nativeAlerts'
-import {
-  getAudioContext,
-  playNudgeSound as playPreloadedNudgeSound,
-} from './nudgeSound'
+import { playNudgeSound as playPreloadedNudgeSound } from './nudgeSound'
+import { playNotificationSound } from './notificationSound'
 
 let wakeLockSentinel = null
 let wakeLockTimer = 0
@@ -155,35 +153,13 @@ export async function wakeScreenForNudge() {
   }
 }
 
-/** Bip corto y claro cuando llega un mensaje de texto. */
+/** Tono de notificación activo cuando llega un mensaje de texto. */
 export function playReceiveBeep() {
   try {
-    const context = getAudioContext()
-    if (!context) return
-
-    const start = context.currentTime
-
-    for (const [offset, frequency] of [
-      [0, 1040],
-      [0.09, 1480],
-    ]) {
-      const oscillator = context.createOscillator()
-      const gain = context.createGain()
-
-      oscillator.type = 'square'
-      oscillator.frequency.setValueAtTime(frequency, start + offset)
-
-      gain.gain.setValueAtTime(0.0001, start + offset)
-      gain.gain.exponentialRampToValueAtTime(0.34, start + offset + 0.01)
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.085)
-
-      oscillator.connect(gain)
-      gain.connect(context.destination)
-      oscillator.start(start + offset)
-      oscillator.stop(start + offset + 0.1)
-    }
+    return playNotificationSound()
   } catch {
     // El mensaje se recibe igualmente.
+    return false
   }
 }
 
