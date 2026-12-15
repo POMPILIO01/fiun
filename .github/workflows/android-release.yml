@@ -120,10 +120,10 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Anillo segmentado de "Estados de tus contactos" con el color de perfil de cada contacto (azul Neo-Aero como respaldo) y segmentos vistos apagados.
-            - Destello luminoso giratorio en el borde del anillo solo para contactos con estados sin ver, animado únicamente con transform: rotate() y pausado cuando la vista de Estados no está visible.
-            - Optimizado para gama baja: sin filtros, sombras animadas ni capas costosas en el carrusel.
-            - Ajuste de encuadre sin recorte para fotos de perfil, banner y estados, con visor de imagen original.
+            - Arranque directo con la entrada de la app en el bundle principal: sin esperas de chunks ni destellos blancos.
+            - Caché de vistas por área: Chat, Estados, Tiendas y Herramientas se pre-montan en tiempo libre y se conservan en memoria al cambiar de pestaña.
+            - Fondo de la app siempre sólido en el contenedor base y en la ventana nativa del WebView (claro u oscuro), sin huecos blancos.
+            - Animaciones, vídeos y temporizadores de las pestañas ocultas se pausan para mantener la fluidez en teléfonos de gama baja.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

@@ -145,14 +145,17 @@ function StatusSlideMedia({
   )
 }
 
-function StatusSlider({ statuses, onOpen, paused = false }) {
+function StatusSlider({ statuses, onOpen, paused = false, active = true }) {
   const [trackIndex, setTrackIndex] = useState(0)
   const [noTransition, setNoTransition] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState(false)
   // El primer frame pinta la estructura con la caché local; el avance
   // automático, los vídeos y las animaciones arrancan en tiempo libre para no
   // sacudir la apertura de la app ni el cambio de pestaña.
-  const ready = usePaintSettled({ delay: 650, timeout: 1800 })
+  const settled = usePaintSettled({ delay: 650, timeout: 1800 })
+  // Mientras la pestaña está oculta o en segundo plano no se activan vídeos ni
+  // animaciones pesadas; al volver queda listo al instante con la caché.
+  const ready = settled && active
   const frameRef = useRef(null)
   const videoRefs = useRef(new Map())
   const count = statuses.length
@@ -189,7 +192,7 @@ function StatusSlider({ statuses, onOpen, paused = false }) {
   }, [trackIndex])
 
   useEffect(() => {
-    if (!ready || count <= 1 || noTransition) return undefined
+    if (!ready || paused || count <= 1 || noTransition) return undefined
 
     const timer = window.setTimeout(() => {
       setTrackIndex((previous) =>
@@ -198,7 +201,7 @@ function StatusSlider({ statuses, onOpen, paused = false }) {
     }, STATUS_SLIDER_INTERVAL_MS)
 
     return () => window.clearTimeout(timer)
-  }, [count, noTransition, ready, trackIndex])
+  }, [count, noTransition, paused, ready, trackIndex])
 
   function handleTransitionEnd(event) {
     if (event.target !== event.currentTarget) return

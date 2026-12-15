@@ -473,6 +473,7 @@ export default function StatusBubbleCarousel({
   contactAccents = EMPTY_CONTACT_ACCENTS,
   onOpen,
   paused = false,
+  active = true,
 }) {
   // Nuevos primero (por su estado más reciente) y vistos al final. El orden se
   // recalcula solo cuando cambian los estados o los vistos, nunca por el tick
@@ -792,12 +793,40 @@ export default function StatusBubbleCarousel({
   }, [])
 
   const cycleEnabled =
-    hasMultiple && isReady && inView && pageVisible && !paused && !reduceMotion
+    active &&
+    hasMultiple &&
+    isReady &&
+    inView &&
+    pageVisible &&
+    !paused &&
+    !reduceMotion
   // El destello del anillo solo se mueve mientras la vista de Estados está
   // realmente visible: fuera de pantalla, con la pestaña oculta, con el visor
   // abierto o con movimiento reducido se detiene por completo.
   const glintEnabled =
-    hasUnseen && isReady && inView && pageVisible && !paused && !reduceMotion
+    active &&
+    hasUnseen &&
+    isReady &&
+    inView &&
+    pageVisible &&
+    !paused &&
+    !reduceMotion
+
+  // Al volver a la pestaña (montada en caché mientras estaba oculta) se
+  // recentra el círculo activo y se recalculan las escalas en el primer frame
+  // visible, sin esperar a mediciones perezosas.
+  useEffect(() => {
+    if (!active) return undefined
+
+    const frame = window.requestAnimationFrame(() => {
+      if (currentIdRef.current) {
+        scrollToItem(currentIdRef.current, 'auto')
+      }
+      updateBubbleScales()
+    })
+
+    return () => window.cancelAnimationFrame(frame)
+  }, [active, scrollToItem, updateBubbleScales])
 
   useEffect(() => {
     if (!cycleEnabled) return undefined

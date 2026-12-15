@@ -11,6 +11,12 @@ import { ADMIN_PREVIEW, isAdminEmail } from '../config/admin'
 import { DEV_MODE, DEV_USER } from '../config/devAuth'
 import { prepareAppearanceForUser } from '../config/themes'
 import {
+  clearNudgeWatcher,
+  getNudgeWatcherSession,
+  setNudgeWatcher,
+} from '../services/nativeAlerts'
+import { clearOfflineCache } from '../services/offlineCache'
+import {
   cleanAuthCallbackUrl,
   clearPersistedSession,
   getSupabase,
@@ -140,7 +146,6 @@ async function restoreSessionFromNativeBackup() {
   if (readStoredAuthSession()) return
 
   try {
-    const { getNudgeWatcherSession } = await import('../services/nativeAlerts')
     const native = await getNudgeWatcherSession()
     if (!native?.accessToken || !native?.refreshToken) return
 
@@ -503,25 +508,19 @@ export function AuthProvider({ children }) {
     }
 
     if (!session?.user?.id || !session.access_token) {
-      import('../services/nativeAlerts')
-        .then(({ clearNudgeWatcher }) => clearNudgeWatcher())
-        .catch(() => {})
+      clearNudgeWatcher().catch(() => {})
       return undefined
     }
 
     return scheduleIdle(
       () => {
-        import('../services/nativeAlerts')
-          .then(({ setNudgeWatcher }) =>
-            setNudgeWatcher({
-              userId: session.user.id,
-              accessToken: session.access_token,
-              refreshToken: session.refresh_token,
-              supabaseUrl: SUPABASE_URL,
-              anonKey: SUPABASE_ANON_KEY,
-            }),
-          )
-          .catch(() => {})
+        setNudgeWatcher({
+          userId: session.user.id,
+          accessToken: session.access_token,
+          refreshToken: session.refresh_token,
+          supabaseUrl: SUPABASE_URL,
+          anonKey: SUPABASE_ANON_KEY,
+        }).catch(() => {})
       },
       { delay: 1200, timeout: 2500 },
     )
@@ -556,13 +555,12 @@ export function AuthProvider({ children }) {
     try {
       // Quita este dispositivo de los tokens push y del vigilante nativo antes
       // de borrar la sesión, para que no pueda restaurarse sola.
-      const [nativeAlerts, push] = await Promise.all([
-        import('../services/nativeAlerts').catch(() => null),
-        import('../services/pushNotifications').catch(() => null),
-      ])
+      const push = await import('../services/pushNotifications').catch(
+        () => null,
+      )
       await Promise.allSettled([
         push?.stopPushNotifications?.(),
-        nativeAlerts?.clearNudgeWatcher?.(),
+        clearNudgeWatcher(),
       ])
 
       // scope: 'local' borra la sesión del dispositivo siempre, incluso si no
@@ -579,10 +577,7 @@ export function AuthProvider({ children }) {
 
       // Cierra sesión también en la caché offline: los contactos, chats y
       // estados guardados en este dispositivo no deben quedar accesibles.
-      const offlineCache = await import('../services/offlineCache').catch(
-        () => null,
-      )
-      await offlineCache?.clearOfflineCache?.(offlineUserId).catch(() => {})
+      await clearOfflineCache(offlineUserId).catch(() => {})
     } finally {
       setAuthSessionRemovalAllowed(false)
       signingOutRef.current = false

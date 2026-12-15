@@ -895,12 +895,21 @@ export function AppProvider({ children, authUser = null }) {
   }, [applyNavigation])
 
   useEffect(() => {
-    if (!window.history.state?.fiun) {
-      window.history.replaceState(
-        { fiun: { depth: 0, snapshot: BASE_NAVIGATION } },
-        '',
-      )
-    }
+    // La app siempre arranca en la pantalla principal: si el historial conserva
+    // una pestaña o panel de antes de recargar, se limpia para que el primer
+    // toque en la barra inferior no recupere una vista antigua por error.
+    const currentState =
+      window.history.state && typeof window.history.state === 'object'
+        ? window.history.state
+        : {}
+
+    window.history.replaceState(
+      {
+        ...currentState,
+        fiun: { depth: 0, snapshot: BASE_NAVIGATION },
+      },
+      '',
+    )
 
     function handlePopState(event) {
       const snapshot = normalizeNavigation(

@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.content.ContextCompat;
 import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
@@ -30,6 +31,16 @@ public class MainActivity extends BridgeActivity {
 
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+
+        // El WebView hereda de fábrica un fondo blanco hasta que el documento
+        // pinta su primer frame. Lo igualamos al color del splash (claro u
+        // oscuro según el sistema) para que al abrir desde cero nunca aparezca
+        // un destello blanco entre el splash y la interfaz.
+        int bootBackground = ContextCompat.getColor(this, R.color.fiun_splash_mid);
+        if (bridge != null && bridge.getWebView() != null) {
+            bridge.getWebView().setBackgroundColor(bootBackground);
+        }
+        getWindow().getDecorView().setBackgroundColor(bootBackground);
 
         // El splash del sistema (ya sin logo, con el mismo fondo que la app) se
         // mantiene hasta que React avisa de que el bloqueo o los chats están

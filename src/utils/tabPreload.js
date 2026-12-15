@@ -4,7 +4,6 @@
  * chunk: la vista aparece de inmediato con los datos que ya están en memoria.
  */
 const TAB_LOADERS = {
-  chats: () => import('../pages/ChatsPage'),
   status: () => import('../pages/StatusPage'),
   stores: () => import('../pages/StoresPage'),
   tools: () => import('../pages/ToolsPage'),

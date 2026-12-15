@@ -98,7 +98,7 @@ const ActiveContactButton = memo(function ActiveContactButton({
   )
 })
 
-export default function ChatsPage() {
+export default function ChatsPage({ active = true }) {
   const {
     activeConversationId,
     blockedUserIds,
@@ -141,9 +141,21 @@ export default function ChatsPage() {
   )
 
   useEffect(() => {
+    if (!active) return undefined
+
+    // Al volver a la pestaña refresca la hora en el siguiente turno (sin
+    // esperar al intervalo); mientras está oculta no se actualiza nada.
+    const refreshTimer = window.setTimeout(
+      () => setStatusNow(Date.now()),
+      0,
+    )
     const timer = window.setInterval(() => setStatusNow(Date.now()), 60000)
-    return () => window.clearInterval(timer)
-  }, [])
+
+    return () => {
+      window.clearTimeout(refreshTimer)
+      window.clearInterval(timer)
+    }
+  }, [active])
 
   // El hilo del chat es el componente más pesado de la lista: se adelanta en
   // cuanto el navegador queda libre para que el primer toque sea inmediato.
@@ -363,7 +375,8 @@ export default function ChatsPage() {
             carouselSlides.length
           }-${seenStatusIds.size}`}
           statuses={carouselSlides}
-          paused={Boolean(quickStatus)}
+          active={active}
+          paused={!active || Boolean(quickStatus)}
           onOpen={openQuickStatus}
         />
       )}
@@ -734,7 +747,7 @@ export default function ChatsPage() {
         </Suspense>
       )}
 
-      {quickStatus && (
+      {active && quickStatus && (
         <Suspense fallback={null}>
           <StatusQuickView
             key={quickStatus.id}

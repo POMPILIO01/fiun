@@ -175,8 +175,10 @@ export default function StatusOwnSpotlight({
   currentUser,
   onOpen,
   onCreate,
+  active = true,
 }) {
-  const ready = usePaintSettled({ delay: 120, timeout: 1200 })
+  const settled = usePaintSettled({ delay: 120, timeout: 1200 })
+  const ready = settled && active
   const ordered = useMemo(() => sortNewestFirst(statuses), [statuses])
   const latest = ordered[0] ?? null
   const views = Math.max(0, Number(latest?.views) || 0)

@@ -1,18 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { LogOut, RefreshCw } from 'lucide-react'
 import fiunLogo from './assets/fiun-logo.png'
+import AppEntry from './AppEntry'
 import AppLockGate from './components/AppLockGate'
 import AuthScreen from './components/AuthScreen'
 import UsernameScreen from './components/UsernameScreen'
 import { useAuth } from './context/auth'
 import { notifyAppReady } from './utils/appReady'
-import { getLoadedAppEntry, preloadAppEntry } from './utils/appEntryLoader'
-import { scheduleIdle } from './utils/scheduling'
-
-/** Fondo neutro mientras se evalúa el chunk local de la app (sin splash). */
-function AppShellFallback() {
-  return <div aria-hidden="true" style={{ height: '100%' }} />
-}
 
 /** Recuperación para una cuenta sin fila de perfil confirmada en Supabase. */
 function ProfileRecovery({ message, onRetry, onSignOut }) {
@@ -66,46 +60,6 @@ function ProfileRecovery({ message, onRetry, onSignOut }) {
 
 export default function Root() {
   const auth = useAuth()
-  const [AppEntryComponent, setAppEntryComponent] = useState(() =>
-    getLoadedAppEntry(),
-  )
-
-  // Con sesión activa, la app se monta en cuanto su chunk local está listo.
-  // Si ya se precargó antes de montar React (arranque normal), el estado
-  // inicial ya lo contiene y el primer render es directamente la app.
-  useEffect(() => {
-    if (!auth.user || AppEntryComponent) return undefined
-
-    let active = true
-
-    preloadAppEntry()
-      .then((component) => {
-        if (active) setAppEntryComponent(() => component)
-      })
-      .catch(() => {})
-
-    return () => {
-      active = false
-    }
-  }, [AppEntryComponent, auth.user])
-
-  // Mientras se muestra el login adelantamos los chunks de la app y de chats
-  // en tiempo libre para que entrar sea casi instantáneo, sin tocar el primer
-  // render ni la interacción del formulario.
-  useEffect(() => {
-    if (auth.user) {
-      preloadAppEntry().catch(() => {})
-      return undefined
-    }
-
-    return scheduleIdle(
-      () => {
-        preloadAppEntry().catch(() => {})
-        import('./pages/ChatsPage').catch(() => {})
-      },
-      { delay: 1800, timeout: 3500 },
-    )
-  }, [auth.user])
 
   // Sin sesión local el formulario está listo en el primer frame: no se espera
   // a getSession ni se muestra ninguna splash intermedia. Si Supabase recupera
@@ -146,11 +100,7 @@ export default function Root() {
       userId={auth.user.id}
       deferChildren={!auth.isDev}
     >
-      {AppEntryComponent ? (
-        <AppEntryComponent authUser={auth.user} />
-      ) : (
-        <AppShellFallback />
-      )}
+      <AppEntry authUser={auth.user} />
     </AppLockGate>
   )
 }

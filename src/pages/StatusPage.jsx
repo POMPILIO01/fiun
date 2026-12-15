@@ -11,7 +11,7 @@ import {
 const StatusComposer = lazy(() => import('../components/StatusComposer'))
 const StatusQuickView = lazy(() => import('../components/StatusQuickView'))
 
-export default function StatusPage() {
+export default function StatusPage({ active = true }) {
   const {
     closeQuickStatus,
     currentUser,
@@ -26,10 +26,20 @@ export default function StatusPage() {
   const [now, setNow] = useState(() => Date.now())
 
   // Mantiene fuera del bloque superior los estados que ya cumplieron 24 h.
+  // En segundo plano no actualiza nada para no re-renderizar la vista oculta.
   useEffect(() => {
+    if (!active) return undefined
+
+    // Al volver a la pestaña refresca la hora en el siguiente turno (sin
+    // esperar al intervalo); mientras está oculta no se actualiza nada.
+    const refreshTimer = window.setTimeout(() => setNow(Date.now()), 0)
     const timer = window.setInterval(() => setNow(Date.now()), 60000)
-    return () => window.clearInterval(timer)
-  }, [])
+
+    return () => {
+      window.clearTimeout(refreshTimer)
+      window.clearInterval(timer)
+    }
+  }, [active])
 
   const activeStatuses = useMemo(
     () =>
@@ -101,6 +111,7 @@ export default function StatusPage() {
           <StatusOwnSpotlight
             statuses={ownStatuses}
             currentUser={currentUser}
+            active={active}
             onOpen={openQuickStatus}
             onCreate={() => setComposerOpen(true)}
           />
@@ -113,8 +124,9 @@ export default function StatusPage() {
               statuses={otherStatuses}
               seenStatusIds={seenStatusIds}
               contactAccents={contactAccents}
+              active={active}
               onOpen={openQuickStatus}
-              paused={Boolean(quickStatus) || composerOpen}
+              paused={!active || Boolean(quickStatus) || composerOpen}
             />
           ) : (
             <div className="status-empty">
@@ -141,7 +153,7 @@ export default function StatusPage() {
         </Suspense>
       )}
 
-      {quickStatus && (
+      {active && quickStatus && (
         <Suspense fallback={null}>
           <StatusQuickView
             key={quickStatus.id}

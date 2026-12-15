@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core'
+import { notifyNativeBootReady } from '../services/nativeAlerts'
 
 /**
  * Avisa una sola vez de que la primera pantalla útil (acceso, bloqueo o
@@ -8,12 +9,10 @@ import { Capacitor } from '@capacitor/core'
  */
 let notified = false
 
-function notifyNativeBootReady() {
+function notifyNativeBoot() {
   if (!Capacitor.isNativePlatform()) return
 
-  import('../services/nativeAlerts')
-    .then(({ notifyNativeBootReady: notify }) => notify())
-    .catch(() => {})
+  notifyNativeBootReady().catch(() => {})
 }
 
 export function notifyAppReady() {
@@ -22,7 +21,7 @@ export function notifyAppReady() {
 
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
-      notifyNativeBootReady()
+      notifyNativeBoot()
       window.dispatchEvent(new Event('fiun:app-ready'))
     })
   })

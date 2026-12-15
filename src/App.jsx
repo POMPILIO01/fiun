@@ -16,7 +16,7 @@ import { UpdateProvider } from './context/UpdateContext'
 import { subscribeToIncomingShares } from './services/shareTarget'
 import { notifyAppReady } from './utils/appReady'
 import { scheduleIdle } from './utils/scheduling'
-import { preloadMainTabs } from './utils/tabPreload'
+import { preloadTabPage } from './utils/tabPreload'
 import './App.css'
 import './styles/chats.css'
 import './styles/chat-media.css'
@@ -28,6 +28,11 @@ const StatusPage = lazy(() => import('./pages/StatusPage'))
 const StoresPage = lazy(() => import('./pages/StoresPage'))
 const ToolsPage = lazy(() => import('./pages/ToolsPage'))
 const ShareTargetModal = lazy(() => import('./components/ShareTargetModal'))
+
+// Pestañas principales que se mantienen montadas en caché para que el cambio
+// entre ellas sea instantáneo y nunca pase por un contenedor vacío.
+const MAIN_TABS = ['chats', 'status', 'stores', 'tools']
+const WARM_TABS = MAIN_TABS.filter((tab) => tab !== 'chats')
 
 function App() {
   const {
@@ -78,18 +83,63 @@ function App() {
     notifyAppReady()
   }, [])
 
-  // Tras el primer pintado se adelantan en tiempo libre las vistas que aún no
-  // están en memoria. El cambio de pestaña deja de esperar a la red.
-  useEffect(
-    () =>
-      scheduleIdle(
-        () => {
-          preloadMainTabs()
-        },
-        { delay: 0, timeout: 800 },
-      ),
-    [],
-  )
+  // Caché de vistas por área: cada pestaña se monta una sola vez y se queda
+  // en memoria (oculta con `hidden`) para conservar su estado, su scroll y su
+  // pintado. La pestaña activa entra siempre en el mismo render (sin huecos);
+  // las demás se descargan y pre-montan en tiempo libre tras el primer frame,
+  // una por turno, para no bloquear el hilo principal en gama baja.
+  const [mountedTabs, setMountedTabs] = useState(() => new Set(['chats']))
+
+  useEffect(() => {
+    if (mountedTabs.has(activeTab)) return undefined
+
+    const timer = window.setTimeout(() => {
+      setMountedTabs((previous) => {
+        if (previous.has(activeTab)) return previous
+
+        const next = new Set(previous)
+        next.add(activeTab)
+        return next
+      })
+    }, 0)
+
+    return () => window.clearTimeout(timer)
+  }, [activeTab, mountedTabs])
+
+  useEffect(() => {
+    let cancelled = false
+    const cancels = []
+
+    // Los chunks de las pestañas se piden en paralelo tras el primer pintado;
+    // el montaje de cada vista oculta se reparte en turnos de tiempo libre.
+    WARM_TABS.forEach((tab) => {
+      preloadTabPage(tab)
+    })
+
+    let index = 0
+
+    function warmNextTab() {
+      if (cancelled || index >= WARM_TABS.length) return
+
+      const tab = WARM_TABS[index]
+      index += 1
+      setMountedTabs((previous) => {
+        if (previous.has(tab)) return previous
+
+        const next = new Set(previous)
+        next.add(tab)
+        return next
+      })
+      cancels.push(scheduleIdle(warmNextTab, { delay: 160, timeout: 800 }))
+    }
+
+    cancels.push(scheduleIdle(warmNextTab, { delay: 140, timeout: 900 }))
+
+    return () => {
+      cancelled = true
+      cancels.forEach((cancel) => cancel())
+    }
+  }, [])
 
   useEffect(
     () => subscribeToIncomingShares((share) => setIncomingShare(share)),
@@ -318,25 +368,40 @@ function App() {
           {showSignature && <SignatureBanner />}
 
           <main className="app-main">
-            <Suspense
-              fallback={
+            {MAIN_TABS.map((tab) => {
+              const isActive = activeTab === tab
+
+              if (!isActive && !mountedTabs.has(tab)) return null
+
+              return (
                 <div
-                  className="page-loading"
-                  role="status"
-                  aria-label="Cargando vista"
-                />
-              }
-            >
-              {activeTab === 'chats' ? (
-                <ChatsPage />
-              ) : activeTab === 'stores' ? (
-                <StoresPage />
-              ) : activeTab === 'tools' ? (
-                <ToolsPage />
-              ) : (
-                <StatusPage />
-              )}
-            </Suspense>
+                  key={tab}
+                  className="app-page"
+                  data-page={tab}
+                  hidden={!isActive}
+                >
+                  <Suspense
+                    fallback={
+                      <div
+                        className="page-loading"
+                        role="status"
+                        aria-label="Cargando vista"
+                      />
+                    }
+                  >
+                    {tab === 'chats' ? (
+                      <ChatsPage active={isActive} />
+                    ) : tab === 'status' ? (
+                      <StatusPage active={isActive} />
+                    ) : tab === 'stores' ? (
+                      <StoresPage />
+                    ) : (
+                      <ToolsPage />
+                    )}
+                  </Suspense>
+                </div>
+              )
+            })}
           </main>
 
           {showDock && <MainDock />}

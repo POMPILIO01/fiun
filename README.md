@@ -19,6 +19,12 @@ Supabase guarda la sesión en `localStorage` (`persistSession` + `autoRefreshTok
 
 La WebView es el **único cliente que renueva el refresh token**. El plugin nativo guarda una copia de la sesión solo para recuperarla si el WebView pierde su almacenamiento, pero nunca llama a `/auth/v1/token`: Supabase rota el refresh token en cada renovación y, si dos clientes usan el mismo, lo marca como reutilizado y revoca la sesión (la app volvería al login sola). Por eso la sesión solo puede terminar con el cierre manual. Al arrancar, la app lee la sesión guardada y el perfil en caché al instante, y valida/renueva en segundo plano.
 
+## Arranque y caché de vistas
+
+La entrada autenticada de la app va incluida en el bundle principal: el primer render ya tiene la interfaz, los estilos y la caché local (localStorage + IndexedDB) sin esperar a un chunk dinámico ni mostrar un contenedor vacío.
+
+Las pestañas principales (**Chat**, **Estados**, **Tiendas** y **Herramientas**) se montan una sola vez y se conservan en memoria, ocultas con `hidden`, para que al cambiar entre ellas se pinten al instante conservando su estado y su scroll. Los chunks de las pestañas que aún no están en memoria se descargan en paralelo tras el primer pintado y su montaje oculto se reparte en turnos de tiempo libre; las animaciones, vídeos y temporizadores de la pestaña oculta se pausan. El contenedor base (`.app-shell` / `.app-main`) usa siempre el fondo de la app y la ventana nativa del WebView se pinta con el color del splash (claro u oscuro) para evitar destellos blancos al abrir desde cero.
+
 ## Funcionamiento sin conexión
 
 Fiun guarda una copia local por cuenta para que la pantalla principal siga
