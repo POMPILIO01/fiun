@@ -83,9 +83,19 @@ function rgbToHex({ r, g, b }) {
     .join('')}`
 }
 
+function mixRgb(rgb, channel, weight) {
+  return {
+    r: mixChannel(rgb.r, channel, weight),
+    g: mixChannel(rgb.g, channel, weight),
+    b: mixChannel(rgb.b, channel, weight),
+  }
+}
+
 /**
- * Tema del anillo a partir del color de perfil del contacto. Devuelve `null`
- * cuando no hay color personalizado para conservar el azul Neo-Aero de CSS.
+ * Tema del anillo y de la insignia de tipo a partir del color de perfil del
+ * contacto. Devuelve `null` cuando no hay color personalizado para conservar
+ * el azul Neo-Aero de CSS. Las variantes oscuras aclaran el color para que
+ * siga destacando sobre los fondos profundos del modo oscuro.
  */
 function ringPaletteForAccent(accent) {
   const rgb = parseHexColor(accent)
@@ -96,18 +106,18 @@ function ringPaletteForAccent(accent) {
   if (mid === DEFAULT_RING_ACCENT) return null
 
   return {
-    '--ring-hi': rgbToHex({
-      r: mixChannel(rgb.r, 255, 0.68),
-      g: mixChannel(rgb.g, 255, 0.68),
-      b: mixChannel(rgb.b, 255, 0.68),
-    }),
+    '--ring-hi': rgbToHex(mixRgb(rgb, 255, 0.68)),
     '--ring-mid': mid,
-    '--ring-deep': rgbToHex({
-      r: mixChannel(rgb.r, 0, 0.3),
-      g: mixChannel(rgb.g, 0, 0.3),
-      b: mixChannel(rgb.b, 0, 0.3),
-    }),
+    '--ring-deep': rgbToHex(mixRgb(rgb, 0, 0.3)),
     '--ring-glow': `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.5)`,
+    '--badge-hi': rgbToHex(mixRgb(rgb, 255, 0.28)),
+    '--badge-mid': mid,
+    '--badge-lo': rgbToHex(mixRgb(rgb, 0, 0.18)),
+    '--badge-glow': `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.55)`,
+    '--badge-hi-dark': rgbToHex(mixRgb(rgb, 255, 0.28)),
+    '--badge-mid-dark': rgbToHex(mixRgb(rgb, 255, 0.08)),
+    '--badge-lo-dark': rgbToHex(mixRgb(rgb, 0, 0.04)),
+    '--badge-glow-dark': `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.62)`,
   }
 }
 

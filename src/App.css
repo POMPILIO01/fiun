@@ -2960,6 +2960,15 @@
   --ring-deep: #0f6ec2;
   --ring-glow: rgba(50, 160, 235, 0.56);
   --ring-seen: #a9bdd2;
+  /* Insignia de tipo: azul por defecto, luego el color del contacto. */
+  --badge-hi: #74c2f7;
+  --badge-mid: #2f96e8;
+  --badge-lo: #0b6fd1;
+  --badge-glow: rgba(11, 111, 209, 0.55);
+  --badge-hi-dark: #85caf9;
+  --badge-mid-dark: #3ca2ee;
+  --badge-lo-dark: #0d76d8;
+  --badge-glow-dark: rgba(47, 150, 232, 0.62);
   position: relative;
   display: flex;
   align-items: center;
@@ -3220,15 +3229,25 @@
   height: 29px;
   border: 2px solid #ffffff;
   border-radius: 50%;
-  background: linear-gradient(180deg, #48aef4 0%, #0b6fd1 100%);
+  background: linear-gradient(
+    180deg,
+    var(--badge-hi) 0%,
+    var(--badge-mid) 55%,
+    var(--badge-lo) 100%
+  );
   color: #ffffff;
   box-shadow:
     0 4px 9px -4px rgba(6, 40, 85, 0.7),
+    0 0 10px -3px var(--badge-glow),
     inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
 .status-bubble.is-seen .status-bubble__type {
-  background: linear-gradient(180deg, #9fb6cc 0%, #6f8ca8 100%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--badge-hi) 68%, var(--ring-seen)) 0%,
+    color-mix(in srgb, var(--badge-mid) 68%, var(--ring-seen)) 100%
+  );
   box-shadow:
     0 3px 8px -4px rgba(6, 40, 85, 0.45),
     inset 0 1px 0 rgba(255, 255, 255, 0.42);
@@ -3289,6 +3308,7 @@
 .status-bubble__type svg {
   width: 13px;
   height: 13px;
+  filter: drop-shadow(0 1px 1px rgba(2, 12, 28, 0.28));
 }
 
 .status-bubble__info {
