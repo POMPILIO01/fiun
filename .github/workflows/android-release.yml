@@ -120,12 +120,11 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Arranque y pantalla de desbloqueo más rápidos en Android y web: el login y el PIN aparecen antes y la app pesada se carga después.
-            - Carga diferida (code-splitting) de vistas, chats, modales y paneles secundarios.
-            - Ventana visible inicial en chats, contactos y mensajes para pintar listas largas con menos trabajo.
-            - Animaciones y efectos visuales más ligeros en gama baja, manteniendo la estética Neo-Aero / MSN.
-            - Sincronización en segundo plano diferida al tiempo libre y protegida contra solapamientos.
-            - Se mantienen intactas la autenticación, el bloqueo/desbloqueo, la caché local, las notificaciones y los chats.
+            - Nuevo carrusel "Estados de tus contactos" con anillo circular SVG segmentado por cada estado activo: brillante en los no vistos y gris en los ya vistos.
+            - Sin burbujas numeradas: el círculo muestra la vista previa real del estado (foto, fotograma congelado de vídeo o texto).
+            - Orden automático: primero los contactos con estados sin ver por su publicación más reciente; al completar todos sus estados pasan al final y vuelven al inicio si publican algo nuevo.
+            - Transiciones de vista previa con transform/opacity acelerados por GPU y un único intervalo pausado fuera de pantalla, con pestaña oculta o visor abierto.
+            - Optimizado para gama baja: sin backdrop-filter ni filtros pesados en el carrusel y renders aislados por globo.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

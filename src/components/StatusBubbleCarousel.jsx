@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -6,98 +14,458 @@ import {
   Play,
   Type,
 } from 'lucide-react'
+import { getStatusBackground } from '../config/statusPalettes'
+import { STATUS_PREVIEW_INTERVAL_MS } from '../config/statusConfig'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
+import useVideoPoster from '../hooks/useVideoPoster'
 import { formatChatListTime } from '../utils/format'
 import { afterPaint } from '../utils/scheduling'
 import {
   formatStatusRelativeTime,
   groupStatusesByAuthor,
 } from '../utils/status'
-import ContactAvatar from './ContactAvatar'
 
 const RING_THEMES = ['gold', 'blue', 'green', 'violet', 'rose', 'teal']
-
 const DECO_BUBBLES = ['a', 'b', 'c', 'd', 'e']
+const EMPTY_SEEN_STATUS_IDS = new Set()
+const RING_RADIUS = 44.5
+const RING_STROKE = 5.2
 
-function BubbleTypeIcon({ status }) {
-  if (status.mediaType === 'video' || status.video) {
-    return <Play size={13} fill="currentColor" aria-hidden="true" />
-  }
-
-  if (status.mediaType === 'image' || status.image) {
-    return <ImageIcon size={13} aria-hidden="true" />
-  }
-
-  return <Type size={13} aria-hidden="true" />
+function statusTime(status) {
+  const time = new Date(status?.createdAt ?? 0).getTime()
+  return Number.isFinite(time) ? time : 0
 }
 
 function isVideoStatus(status) {
   return status.mediaType === 'video' || Boolean(status.video)
 }
 
-/**
- * Retrato del círculo: primero la foto de perfil del autor, luego la foto de
- * la tienda (modo de prueba) y, si no existe, la imagen del propio estado. Así
- * los círculos muestran una foto real como en el diseño de referencia.
- */
-function BubblePortrait({ status, storePhoto }) {
-  // Solo se consulta la caché del estado si de verdad hace falta: la foto del
-  // contacto o de la tienda ya pinta el retrato al instante.
-  const statusImage = useStatusMediaUrl(
-    status,
-    'image',
-    !status.photo && !storePhoto,
-  )
-  const photo = status.photo || storePhoto || statusImage || status.image || ''
-
+function isImageStatus(status) {
   return (
-    <ContactAvatar
-      contact={{
-        name: status.author,
-        photo,
-        emoji: status.emoji,
-        accent: status.accent,
-      }}
-      size="lg"
-      className="status-bubble__avatar"
-    />
+    !isVideoStatus(status) &&
+    (status.mediaType === 'image' || Boolean(status.image))
   )
 }
 
-const EMPTY_SEEN_STATUS_IDS = new Set()
+function themeForId(id) {
+  const text = String(id ?? '')
+  let hash = 0
+
+  for (let index = 0; index < text.length; index += 1) {
+    hash = (hash * 31 + text.charCodeAt(index)) >>> 0
+  }
+
+  return RING_THEMES[hash % RING_THEMES.length]
+}
+
+function polarPoint(angleDeg, radius = RING_RADIUS) {
+  const radians = ((angleDeg - 90) * Math.PI) / 180
+
+  return {
+    x: (50 + Math.cos(radians) * radius).toFixed(2),
+    y: (50 + Math.sin(radians) * radius).toFixed(2),
+  }
+}
+
+/**
+ * Convierte la circunferencia en arcos separados (uno por estado). Cada arco
+ * empieza arriba y avanza en sentido horario, de modo que el estado más
+ * reciente ocupa siempre el primer segmento.
+ */
+function buildRingSegments(count) {
+  if (count <= 1) return [{ full: true, d: '' }]
+
+  const step = 360 / count
+  const gap = Math.min(14, step * 0.4)
+  const segments = []
+
+  for (let index = 0; index < count; index += 1) {
+    const start = index * step + gap / 2
+    const end = (index + 1) * step - gap / 2
+    const from = polarPoint(start)
+    const to = polarPoint(end)
+    const largeArc = end - start > 180 ? 1 : 0
+
+    segments.push({
+      full: false,
+      d: `M ${from.x} ${from.y} A ${RING_RADIUS} ${RING_RADIUS} 0 ${largeArc} 1 ${to.x} ${to.y}`,
+    })
+  }
+
+  return segments
+}
+
+function BubbleTypeIcon({ status }) {
+  if (isVideoStatus(status)) {
+    return <Play size={13} fill="currentColor" aria-hidden="true" />
+  }
+
+  if (isImageStatus(status)) {
+    return <ImageIcon size={13} aria-hidden="true" />
+  }
+
+  return <Type size={13} aria-hidden="true" />
+}
+
+/**
+ * Anillo SVG segmentado: cada estado del contacto pinta su propio arco.
+ * Los no vistos usan el degradado brillante Neo-Aero y los ya vistos quedan
+ * apagados en gris azulado. No usa filtros ni backdrop-filter.
+ */
+const StatusRing = memo(function StatusRing({ statuses, seenStatusIds }) {
+  const rawId = useId()
+  const gradientId = `fiun-ring-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const segments = useMemo(
+    () => buildRingSegments(statuses.length),
+    [statuses.length],
+  )
+  const lineCap = statuses.length > 12 ? 'butt' : 'round'
+
+  return (
+    <svg
+      className="status-bubble__ring-svg"
+      viewBox="0 0 100 100"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <defs>
+        <linearGradient
+          id={gradientId}
+          gradientUnits="userSpaceOnUse"
+          x1="8"
+          y1="4"
+          x2="92"
+          y2="96"
+        >
+          <stop offset="0%" style={{ stopColor: 'var(--ring-hi)' }} />
+          <stop offset="48%" style={{ stopColor: 'var(--ring-mid)' }} />
+          <stop offset="100%" style={{ stopColor: 'var(--ring-deep)' }} />
+        </linearGradient>
+      </defs>
+
+      {statuses.map((status, index) => {
+        const unseen = !seenStatusIds.has(status.id)
+        const segment = segments[index]
+        const stroke = unseen ? `url(#${gradientId})` : 'var(--ring-seen)'
+        const common = {
+          fill: 'none',
+          strokeLinecap: lineCap,
+        }
+
+        if (segment.full) {
+          return (
+            <g key={status.id}>
+              {unseen && (
+                <circle
+                  cx="50"
+                  cy="50"
+                  r={RING_RADIUS}
+                  {...common}
+                  stroke="var(--ring-glow)"
+                  strokeWidth="9"
+                  opacity="0.34"
+                />
+              )}
+              <circle
+                cx="50"
+                cy="50"
+                r={RING_RADIUS}
+                {...common}
+                stroke={stroke}
+                strokeWidth={RING_STROKE}
+              />
+            </g>
+          )
+        }
+
+        return (
+          <g key={status.id}>
+            {unseen && (
+              <path
+                d={segment.d}
+                {...common}
+                stroke="var(--ring-glow)"
+                strokeWidth="9"
+                opacity="0.34"
+              />
+            )}
+            <path
+              d={segment.d}
+              {...common}
+              stroke={stroke}
+              strokeWidth={RING_STROKE}
+            />
+          </g>
+        )
+      })}
+    </svg>
+  )
+})
+
+/**
+ * Vista previa real de un estado dentro del círculo. Las capas se apilan y
+ * solo la activa tiene opacidad completa; el cambio se anima con transform y
+ * opacity (acelerado por GPU). Los vídeos nunca pintan el cuadro gris nativo:
+ * se usa el fotograma congelado extraído por canvas o un respaldo degradado.
+ */
+const BubblePreviewLayer = memo(function BubblePreviewLayer({
+  status,
+  isCurrent,
+}) {
+  const video = isVideoStatus(status)
+  const image = isImageStatus(status)
+  const imageSrc = useStatusMediaUrl(status, 'image', image)
+  const videoSrc = useStatusMediaUrl(status, 'video', video)
+  const videoPoster = useVideoPoster(status.id ?? '', videoSrc, video)
+  let content = null
+
+  if (video) {
+    if (videoPoster) {
+      content = (
+        <img
+          className="status-bubble__preview-media"
+          src={videoPoster}
+          alt=""
+          aria-hidden="true"
+          draggable="false"
+          decoding="async"
+        />
+      )
+    } else {
+      content = (
+        <span
+          className="status-bubble__preview-video-pending"
+          style={{ background: getStatusBackground(status) }}
+        >
+          <span className="status-bubble__preview-face">
+            {status.emoji ||
+              String(status.author ?? '').trim().charAt(0).toUpperCase() ||
+              '▶'}
+          </span>
+          <span className="status-bubble__preview-play" aria-hidden="true">
+            <Play size={14} fill="currentColor" />
+          </span>
+        </span>
+      )
+    }
+  } else if (image) {
+    content = (
+      <>
+        <span
+          className="status-bubble__preview-base"
+          style={{ background: getStatusBackground(status) }}
+          aria-hidden="true"
+        />
+        <img
+          className="status-bubble__preview-media"
+          src={imageSrc ?? undefined}
+          alt=""
+          aria-hidden="true"
+          draggable="false"
+          decoding="async"
+          loading="lazy"
+          onError={(event) => {
+            event.currentTarget.style.opacity = '0'
+          }}
+        />
+      </>
+    )
+  } else {
+    const rawText = String(status.text ?? '').trim()
+    const quote =
+      rawText.length > 64
+        ? `${rawText.slice(0, 64).trim()}…`
+        : rawText || status.author || 'Estado'
+
+    content = (
+      <span
+        className="status-bubble__preview-text"
+        style={{ background: getStatusBackground(status) }}
+      >
+        <span className="status-bubble__preview-quote">{quote}</span>
+      </span>
+    )
+  }
+
+  return (
+    <span
+      className={`status-bubble__preview-layer ${
+        isCurrent ? 'is-current' : ''
+      }`.trim()}
+      aria-hidden="true"
+    >
+      {content}
+    </span>
+  )
+})
+
+const StatusBubble = memo(function StatusBubble({
+  group,
+  isActive,
+  previewIndex,
+  theme,
+  seenStatusIds,
+  registerItem,
+  onPick,
+}) {
+  const status = group.latest
+  const total = group.statuses.length
+  const place = String(status.location ?? '').trim()
+  const music = String(status.music ?? '').trim()
+  const timeLabel = isActive
+    ? `${total > 1 ? `${total} estados · ` : ''}${formatChatListTime(
+        status.createdAt,
+      )}`
+    : formatStatusRelativeTime(status.createdAt)
+  const setRef = useCallback(
+    (element) => {
+      registerItem(group.id, element)
+    },
+    [group.id, registerItem],
+  )
+
+  return (
+    <button
+      type="button"
+      ref={setRef}
+      className={`status-bubble status-bubble--${theme} ${
+        isActive ? 'is-active' : ''
+      } ${group.seen ? 'is-seen' : ''} ${
+        isVideoStatus(status) ? 'is-video' : ''
+      }`.trim()}
+      style={{ '--bubble-accent': status.accent ?? '#0b6fd1' }}
+      onClick={() => onPick(group)}
+      aria-current={isActive ? 'true' : undefined}
+      aria-label={`Ver ${total === 1 ? 'el estado' : `los ${total} estados`} de ${
+        status.author
+      }${isVideoStatus(status) ? ', vídeo' : ''}${
+        group.unseenCount > 0 && group.unseenCount < total
+          ? `, ${group.unseenCount} sin ver`
+          : ''
+      }${group.seen ? ', ya visto' : ''}`}
+    >
+      <span className="status-bubble__lift" aria-hidden="true">
+        <span className="status-bubble__orb">
+          <span className="status-bubble__aura" />
+          <span className="status-bubble__ring">
+            <StatusRing
+              statuses={group.statuses}
+              seenStatusIds={seenStatusIds}
+            />
+            <span className="status-bubble__preview">
+              {group.statuses.map((item, index) => (
+                <BubblePreviewLayer
+                  key={item.id}
+                  status={item}
+                  isCurrent={index === previewIndex}
+                />
+              ))}
+            </span>
+            <span className="status-bubble__shine" />
+            <span className="status-bubble__rim" />
+          </span>
+
+          <span className="status-bubble__type">
+            <BubbleTypeIcon status={status} />
+          </span>
+        </span>
+      </span>
+
+      <span className="status-bubble__info">
+        <span className="status-bubble__name">{status.author}</span>
+        <span className="status-bubble__time">{timeLabel}</span>
+
+        {place && (
+          <span className="status-bubble__extra">
+            <span className="status-bubble__extra-icon" aria-hidden="true">
+              🌤️
+            </span>
+            <span>{place}</span>
+          </span>
+        )}
+
+        {music && (isActive || !place) && (
+          <span className="status-bubble__extra">
+            <span className="status-bubble__extra-icon" aria-hidden="true">
+              🎵
+            </span>
+            <span>
+              {isActive ? `Escuchando: ${music}` : music}
+            </span>
+          </span>
+        )}
+      </span>
+    </button>
+  )
+})
 
 export default function StatusBubbleCarousel({
   statuses,
-  stores = [],
   seenStatusIds = EMPTY_SEEN_STATUS_IDS,
   onOpen,
+  paused = false,
 }) {
-  const storePhotos = useMemo(() => {
-    const photos = new Map()
-
-    for (const store of stores ?? []) {
-      if (store?.id && store.photo) photos.set(store.id, store.photo)
-    }
-
-    return photos
-  }, [stores])
-
+  // Nuevos primero (por su estado más reciente) y vistos al final. El orden se
+  // recalcula solo cuando cambian los estados o los vistos, nunca por el tick
+  // de las vistas previas.
   const groups = useMemo(() => {
     const allGroups = groupStatusesByAuthor(statuses)
 
     return allGroups
-      .map((group, index) => ({
-        ...group,
-        seen: group.statuses.every((status) => seenStatusIds.has(status.id)),
-        order: index,
-      }))
-      .sort(
-        (first, second) =>
-          Number(first.seen) - Number(second.seen) ||
-          first.order - second.order,
-      )
+      .map((group, order) => {
+        const statusList = group.statuses
+        const seenCount = statusList.reduce(
+          (total, status) => total + (seenStatusIds.has(status.id) ? 1 : 0),
+          0,
+        )
+        const unseenCount = statusList.length - seenCount
+        const firstUnseen = statusList.findIndex(
+          (status) => !seenStatusIds.has(status.id),
+        )
+
+        return {
+          ...group,
+          order,
+          seen: unseenCount === 0,
+          unseenCount,
+          firstUnseenIndex: firstUnseen >= 0 ? firstUnseen : 0,
+          latestTime: statusTime(statusList[0]),
+        }
+      })
+      .sort((first, second) => {
+        if (first.seen !== second.seen) {
+          return Number(first.seen) - Number(second.seen)
+        }
+
+        return (
+          second.latestTime - first.latestTime || first.order - second.order
+        )
+      })
   }, [seenStatusIds, statuses])
+
+  const hasMultiple = useMemo(
+    () => groups.some((group) => group.statuses.length > 1),
+    [groups],
+  )
+  const orderSignature = useMemo(
+    () => groups.map((group) => group.id).join('|'),
+    [groups],
+  )
+  // Firma independiente del orden: cambiar un visto no reinicia la animación.
+  const statusSignature = useMemo(
+    () =>
+      groups
+        .map(
+          (group) =>
+            `${group.id}:${group.statuses.map((status) => status.id).join(',')}`,
+        )
+        .sort()
+        .join('|'),
+    [groups],
+  )
+
   const scrollerRef = useRef(null)
+  const sectionRef = useRef(null)
   const itemRefs = useRef(new Map())
   const scrollFrameRef = useRef(0)
   const settleTimerRef = useRef(0)
@@ -105,15 +473,38 @@ export default function StatusBubbleCarousel({
   const currentIdRef = useRef(groups[0]?.id ?? null)
   const [activeId, setActiveId] = useState(groups[0]?.id ?? null)
   const [isReady, setIsReady] = useState(false)
+  const [previewCycle, setPreviewCycle] = useState(() => ({
+    signature: statusSignature,
+    tick: 0,
+  }))
+  const [inView, setInView] = useState(true)
+  const [pageVisible, setPageVisible] = useState(
+    () =>
+      typeof document === 'undefined' || document.visibilityState !== 'hidden',
+  )
+  const [reduceMotion, setReduceMotion] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  )
   const count = groups.length
 
-  // Si la lista cambió y el círculo elegido ya no existe, el primero (el más
-  // reciente) pasa a ser el del frente.
   const activeGroup =
     groups.find((group) => group.id === activeId) ?? groups[0] ?? null
   const currentId = activeGroup?.id ?? null
+  const orderSigRef = useRef(orderSignature)
 
-  function scrollToItem(id, behavior = 'smooth') {
+  // Si aparece o desaparece un estado de cualquier contacto reiniciamos el
+  // ciclo de vistas previas sin un efecto aparte (patrón de estado derivado).
+  if (previewCycle.signature !== statusSignature) {
+    setPreviewCycle({ signature: statusSignature, tick: 0 })
+  }
+
+  const previewTick =
+    previewCycle.signature === statusSignature ? previewCycle.tick : 0
+
+  const scrollToItem = useCallback((id, behavior = 'smooth') => {
     const scroller = scrollerRef.current
     const item = itemRefs.current.get(id)
 
@@ -131,7 +522,7 @@ export default function StatusBubbleCarousel({
     }, 780)
 
     scroller.scrollTo({ left: Math.max(0, left), behavior })
-  }
+  }, [])
 
   /**
    * Escala continua: cada círculo crece según su cercanía al centro visible.
@@ -139,15 +530,13 @@ export default function StatusBubbleCarousel({
    * una variable CSS directamente en cada nodo para que el movimiento sea
    * fluido incluso en Android.
    */
-  function updateBubbleScales() {
+  const updateBubbleScales = useCallback(() => {
     const scroller = scrollerRef.current
     if (!scroller) return null
 
     const center = scroller.scrollLeft + scroller.clientWidth / 2
-
-    // Primero se leen todas las medidas y después se escriben los estilos:
-    // así el navegador hace un solo cálculo de layout en vez de uno por globo.
     const nodes = []
+
     itemRefs.current.forEach((element, id) => {
       nodes.push({
         element,
@@ -158,8 +547,6 @@ export default function StatusBubbleCarousel({
     })
 
     const spacing = nodes[0]?.width || 126
-    // Un círculo vecino queda a una separación completa y debe verse pequeño;
-    // el rango ligeramente mayor que la separación mantiene la transición suave.
     const range = Math.max(110, spacing * 1.1)
     let nearestId = null
     let nearestDistance = Number.POSITIVE_INFINITY
@@ -183,7 +570,25 @@ export default function StatusBubbleCarousel({
     }
 
     return nearestId
-  }
+  }, [])
+
+  const registerItem = useCallback((id, element) => {
+    if (element) itemRefs.current.set(id, element)
+    else itemRefs.current.delete(id)
+  }, [])
+
+  const handlePick = useCallback(
+    (group) => {
+      setActiveId(group.id)
+      scrollToItem(group.id)
+      const target =
+        group.unseenCount > 0
+          ? group.statuses[group.firstUnseenIndex] ?? group.latest
+          : group.latest
+      onOpen?.(target)
+    },
+    [onOpen, scrollToItem],
+  )
 
   useEffect(() => {
     currentIdRef.current = currentId
@@ -209,7 +614,24 @@ export default function StatusBubbleCarousel({
       window.cancelAnimationFrame(readyFrame)
       window.clearTimeout(settleTimerRef.current)
     }
-  }, [])
+  }, [scrollToItem, updateBubbleScales])
+
+  // Al reordenarse la lista (por ejemplo, al completar los estados de un
+  // contacto) mantenemos centrado el círculo activo en su nueva posición.
+  useEffect(() => {
+    if (orderSigRef.current === orderSignature) return undefined
+    orderSigRef.current = orderSignature
+    if (!isReady) return undefined
+
+    const frame = window.requestAnimationFrame(() => {
+      if (currentIdRef.current) {
+        scrollToItem(currentIdRef.current, 'auto')
+      }
+      updateBubbleScales()
+    })
+
+    return () => window.cancelAnimationFrame(frame)
+  }, [isReady, orderSignature, scrollToItem, updateBubbleScales])
 
   // Al girar el teléfono o cambiar el tamaño de la ventana, vuelve a centrar
   // el círculo activo para que nunca quede fuera de vista. El observador se
@@ -243,7 +665,74 @@ export default function StatusBubbleCarousel({
       observer?.disconnect()
       window.clearTimeout(timer)
     }
+  }, [scrollToItem, updateBubbleScales])
+
+  // Un solo intervalo controlado para alternar las vistas previas. Se detiene
+  // si la sección sale de pantalla, la pestaña se oculta, hay un visor abierto
+  // o el usuario prefiere movimiento reducido.
+  useEffect(() => {
+    function handleVisibility() {
+      setPageVisible(document.visibilityState !== 'hidden')
+    }
+
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () =>
+      document.removeEventListener('visibilitychange', handleVisibility)
   }, [])
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined
+
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const handleChange = () => setReduceMotion(media.matches)
+
+    handleChange()
+    media.addEventListener?.('change', handleChange)
+
+    return () => media.removeEventListener?.('change', handleChange)
+  }, [])
+
+  useEffect(() => {
+    const node = sectionRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') return undefined
+
+    let observer = null
+    const cancel = afterPaint(
+      () => {
+        observer = new IntersectionObserver(
+          (entries) => {
+            const entry = entries[entries.length - 1]
+            const next = Boolean(entry?.isIntersecting)
+            setInView((previous) => (previous === next ? previous : next))
+          },
+          { threshold: 0.05 },
+        )
+        observer.observe(node)
+      },
+      { delay: 120, timeout: 1200 },
+    )
+
+    return () => {
+      cancel()
+      observer?.disconnect()
+    }
+  }, [])
+
+  const cycleEnabled =
+    hasMultiple && isReady && inView && pageVisible && !paused && !reduceMotion
+
+  useEffect(() => {
+    if (!cycleEnabled) return undefined
+
+    const timer = window.setInterval(() => {
+      setPreviewCycle((previous) => ({
+        ...previous,
+        tick: previous.tick + 1,
+      }))
+    }, STATUS_PREVIEW_INTERVAL_MS)
+
+    return () => window.clearInterval(timer)
+  }, [cycleEnabled])
 
   useEffect(
     () => () => {
@@ -268,12 +757,6 @@ export default function StatusBubbleCarousel({
     })
   }
 
-  function handlePick(group) {
-    setActiveId(group.id)
-    scrollToItem(group.id)
-    onOpen(group.latest)
-  }
-
   function moveBy(direction) {
     if (count < 2) return
 
@@ -292,6 +775,7 @@ export default function StatusBubbleCarousel({
 
   return (
     <section
+      ref={sectionRef}
       className={`status-bubbles ${isReady ? 'is-ready' : ''}`.trim()}
       aria-label="Carrusel de estados"
     >
@@ -311,87 +795,23 @@ export default function StatusBubbleCarousel({
           ref={scrollerRef}
           onScroll={handleScroll}
         >
-          {groups.map((group, index) => {
-            const status = group.latest
+          {groups.map((group) => {
             const isActive = group.id === currentId
             const total = group.statuses.length
-            const theme = RING_THEMES[index % RING_THEMES.length]
-            const place = String(status.location ?? '').trim()
-            const music = String(status.music ?? '').trim()
-            const timeLabel = isActive
-              ? `${total > 1 ? `${total} estados · ` : ''}${formatChatListTime(
-                  status.createdAt,
-                )}`
-              : formatStatusRelativeTime(status.createdAt)
+            const previewIndex =
+              total > 1 ? previewTick % total : 0
 
             return (
-              <button
+              <StatusBubble
                 key={group.id}
-                type="button"
-                ref={(element) => {
-                  if (element) itemRefs.current.set(group.id, element)
-                  else itemRefs.current.delete(group.id)
-                }}
-                className={`status-bubble status-bubble--${theme} ${
-                  isActive ? 'is-active' : ''
-                } ${group.seen ? 'is-seen' : ''} ${
-                  isVideoStatus(status) ? 'is-video' : ''
-                }`.trim()}
-                style={{ '--bubble-accent': status.accent ?? '#0b6fd1' }}
-                onClick={() => handlePick(group)}
-                aria-current={isActive ? 'true' : undefined}
-                aria-label={`Ver ${total === 1 ? 'el estado' : `los ${total} estados`} de ${
-                  status.author
-                }${isVideoStatus(status) ? ', vídeo' : ''}${
-                  group.seen ? ', ya visto' : ''
-                }`}
-              >
-                <span className="status-bubble__lift" aria-hidden="true">
-                  <span className="status-bubble__orb">
-                    <span className="status-bubble__aura" />
-                    <span className="status-bubble__ring">
-                      <BubblePortrait
-                        status={status}
-                        storePhoto={storePhotos.get(group.id)}
-                      />
-
-                      <span className="status-bubble__rim" />
-                      <span className="status-bubble__shine" />
-                    </span>
-
-                    <span className="status-bubble__index">{index + 1}</span>
-
-                    <span className="status-bubble__type">
-                      <BubbleTypeIcon status={status} />
-                    </span>
-                  </span>
-                </span>
-
-                <span className="status-bubble__info">
-                  <span className="status-bubble__name">{status.author}</span>
-                  <span className="status-bubble__time">{timeLabel}</span>
-
-                  {place && (
-                    <span className="status-bubble__extra">
-                      <span className="status-bubble__extra-icon" aria-hidden="true">
-                        🌤️
-                      </span>
-                      <span>{place}</span>
-                    </span>
-                  )}
-
-                  {music && (isActive || !place) && (
-                    <span className="status-bubble__extra">
-                      <span className="status-bubble__extra-icon" aria-hidden="true">
-                        🎵
-                      </span>
-                      <span>
-                        {isActive ? `Escuchando: ${music}` : music}
-                      </span>
-                    </span>
-                  )}
-                </span>
-              </button>
+                group={group}
+                isActive={isActive}
+                previewIndex={previewIndex}
+                theme={themeForId(group.id)}
+                seenStatusIds={seenStatusIds}
+                registerItem={registerItem}
+                onPick={handlePick}
+              />
             )
           })}
         </div>
@@ -424,7 +844,7 @@ export default function StatusBubbleCarousel({
                 key={group.id}
                 className={`status-bubbles__dot ${
                   group.id === currentId ? 'is-active' : ''
-                }`}
+                } ${group.seen ? 'is-seen' : ''}`.trim()}
               />
             ))}
           </div>

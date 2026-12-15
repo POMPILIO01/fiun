@@ -2914,13 +2914,11 @@
 
 .status-bubble {
   --bubble-orb: 148px;
-  --ring-hi: #ffe8a4;
-  --ring-mid: #f6b53a;
-  --ring-deep: #d9830f;
-  --ring-glow: rgba(245, 166, 40, 0.5);
-  --badge-bg: linear-gradient(180deg, #fff7de 0%, #ffe2a1 100%);
-  --badge-ink: #8a5808;
-  --badge-bd: #efbd52;
+  --ring-hi: #fff0bd;
+  --ring-mid: #ffc44d;
+  --ring-deep: #e89212;
+  --ring-glow: rgba(245, 166, 40, 0.55);
+  --ring-seen: #a9bdd2;
   position: relative;
   display: flex;
   align-items: center;
@@ -2937,53 +2935,38 @@
 }
 
 .status-bubble--blue {
-  --ring-hi: #c9f0ff;
-  --ring-mid: #4db4ee;
-  --ring-deep: #1170c4;
-  --ring-glow: rgba(50, 160, 235, 0.55);
-  --badge-bg: linear-gradient(180deg, #f2fbff 0%, #c7e7fd 100%);
-  --badge-ink: #165a96;
-  --badge-bd: #6fc0f0;
+  --ring-hi: #d6f3ff;
+  --ring-mid: #57b9f2;
+  --ring-deep: #0f6ec2;
+  --ring-glow: rgba(50, 160, 235, 0.56);
 }
 
 .status-bubble--green {
-  --ring-hi: #d9fbe3;
-  --ring-mid: #4ac47c;
-  --ring-deep: #1a8a52;
-  --ring-glow: rgba(52, 178, 108, 0.5);
-  --badge-bg: linear-gradient(180deg, #f2fdf4 0%, #c4f1cf 100%);
-  --badge-ink: #1b7645;
-  --badge-bd: #70d596;
+  --ring-hi: #e0fde8;
+  --ring-mid: #55ca86;
+  --ring-deep: #188754;
+  --ring-glow: rgba(52, 178, 108, 0.52);
 }
 
 .status-bubble--violet {
-  --ring-hi: #e9deff;
-  --ring-mid: #a184f2;
-  --ring-deep: #5f3bc6;
-  --ring-glow: rgba(122, 86, 224, 0.5);
-  --badge-bg: linear-gradient(180deg, #f6f1ff 0%, #e0d2ff 100%);
-  --badge-ink: #4f2fa8;
-  --badge-bd: #b49df2;
+  --ring-hi: #f0e7ff;
+  --ring-mid: #a98cf4;
+  --ring-deep: #5c38c2;
+  --ring-glow: rgba(122, 86, 224, 0.52);
 }
 
 .status-bubble--rose {
-  --ring-hi: #ffe0ec;
-  --ring-mid: #f27aa8;
-  --ring-deep: #c43a72;
-  --ring-glow: rgba(228, 96, 150, 0.48);
-  --badge-bg: linear-gradient(180deg, #fff1f7 0%, #ffd3e3 100%);
-  --badge-ink: #a02a5e;
-  --badge-bd: #f39bbb;
+  --ring-hi: #ffe4ef;
+  --ring-mid: #f47fac;
+  --ring-deep: #c13870;
+  --ring-glow: rgba(228, 96, 150, 0.5);
 }
 
 .status-bubble--teal {
-  --ring-hi: #d4fbf7;
-  --ring-mid: #3fc4bd;
-  --ring-deep: #12838e;
-  --ring-glow: rgba(46, 178, 176, 0.48);
-  --badge-bg: linear-gradient(180deg, #effdfc 0%, #c3eff0 100%);
-  --badge-ink: #106b76;
-  --badge-bd: #6fcfd2;
+  --ring-hi: #dbfcf8;
+  --ring-mid: #45c8c0;
+  --ring-deep: #10808c;
+  --ring-glow: rgba(46, 178, 176, 0.5);
 }
 
 .status-bubble__lift {
@@ -3020,148 +3003,210 @@
 
 .status-bubble__aura {
   position: absolute;
-  inset: -9px;
+  inset: -8px;
   border-radius: 50%;
   background: radial-gradient(
     circle,
     var(--ring-glow, rgba(60, 160, 235, 0.5)) 0%,
     transparent 68%
   );
-  filter: blur(9px);
   opacity: 0.42;
   pointer-events: none;
   transition: opacity 200ms ease;
 }
 
 .status-bubble.is-active .status-bubble__aura {
-  opacity: 0.9;
+  opacity: 0.86;
   animation: status-bubble-aura 3.6s ease-in-out infinite;
 }
 
 .status-bubble__ring {
   position: relative;
-  display: grid;
-  place-items: center;
+  display: block;
   width: 100%;
   height: 100%;
-  padding: 7px;
   border-radius: 50%;
-  background:
-    radial-gradient(
-      circle at 30% 20%,
-      rgba(255, 255, 255, 0.98) 0%,
-      rgba(255, 255, 255, 0.32) 28%,
-      transparent 56%
-    ),
-    conic-gradient(
-      from 205deg,
-      var(--ring-hi) 0deg,
-      var(--ring-mid) 70deg,
-      var(--ring-deep) 138deg,
-      var(--ring-hi) 196deg,
-      var(--ring-mid) 262deg,
-      var(--ring-deep) 326deg,
-      var(--ring-hi) 360deg
-    );
+  background: transparent;
   box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.9),
-    0 14px 24px -12px rgba(12, 58, 110, 0.55),
-    0 0 22px var(--ring-glow),
-    inset 0 2px 3px rgba(255, 255, 255, 0.94),
-    inset 0 -3px 6px rgba(8, 50, 100, 0.28);
+    0 14px 24px -14px rgba(12, 58, 110, 0.55),
+    0 0 18px -4px var(--ring-glow);
   transition: box-shadow 200ms ease;
 }
 
 .status-bubble.is-active .status-bubble__ring {
   box-shadow:
-    0 0 0 1.5px rgba(255, 255, 255, 0.95),
-    0 18px 28px -12px rgba(12, 58, 110, 0.62),
-    0 0 30px var(--ring-glow),
-    inset 0 2px 3px rgba(255, 255, 255, 0.98),
-    inset 0 -3px 6px rgba(8, 50, 100, 0.3);
+    0 18px 28px -14px rgba(12, 58, 110, 0.62),
+    0 0 26px -4px var(--ring-glow);
 }
 
 .status-bubble.is-seen .status-bubble__ring {
-  filter: saturate(0.42) brightness(1.02);
   box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.85),
-    0 10px 20px -14px rgba(20, 60, 100, 0.4),
-    inset 0 2px 3px rgba(255, 255, 255, 0.9);
+    0 10px 18px -14px rgba(20, 60, 100, 0.4);
 }
 
-.status-bubble.is-seen .status-bubble__aura {
-  opacity: 0.22;
-  animation: none;
-}
-
-.status-bubble.is-seen .status-bubble__avatar.contact-avatar {
-  filter: grayscale(0.35) saturate(0.72);
-}
-
-.status-bubble__avatar.contact-avatar {
-  --avatar-size: 148px;
-  position: relative;
-  z-index: 1;
+.status-bubble__ring-svg {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: block;
   width: 100%;
   height: 100%;
-  border: 2px solid rgba(255, 255, 255, 0.95);
-  box-shadow:
-    0 3px 8px -4px rgba(8, 45, 90, 0.55),
-    inset 0 1px 2px rgba(255, 255, 255, 0.9);
+  overflow: visible;
+  pointer-events: none;
 }
 
-.status-bubble__rim {
+/* Círculo con la vista previa real del estado publicado. */
+.status-bubble__preview {
   position: absolute;
-  inset: 3px;
-  z-index: 2;
-  border: 2px solid rgba(255, 255, 255, 0.6);
+  inset: 9.5%;
+  z-index: 1;
+  display: block;
+  overflow: hidden;
   border-radius: 50%;
-  box-shadow:
-    inset 0 0 8px rgba(255, 255, 255, 0.55),
-    0 0 0 1px rgba(10, 55, 105, 0.14);
+  background: linear-gradient(
+    160deg,
+    #cfeaff 0%,
+    #7db8e8 46%,
+    #2f74b8 100%
+  );
+  box-shadow: inset 0 2px 5px rgba(255, 255, 255, 0.45);
+  isolation: isolate;
+}
+
+.status-bubble__preview-layer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+  opacity: 0;
+  transform: translate3d(12%, 0, 0) scale(1.08);
+  transition:
+    opacity 420ms ease,
+    transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
+  backface-visibility: hidden;
+}
+
+.status-bubble__preview-layer.is-current {
+  z-index: 1;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.status-bubble.is-seen .status-bubble__preview-layer.is-current {
+  opacity: 0.86;
+}
+
+.status-bubble__preview-media,
+.status-bubble__preview-base,
+.status-bubble__preview-text,
+.status-bubble__preview-video-pending {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.status-bubble__preview-media {
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  object-position: 50% 35%;
+  user-select: none;
+  pointer-events: none;
+}
+
+.status-bubble__preview-text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16%;
+  color: #ffffff;
+  text-align: center;
+}
+
+.status-bubble__preview-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-shadow:
+    0 2px 8px rgba(2, 10, 24, 0.45),
+    0 1px 2px rgba(2, 10, 24, 0.35);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.status-bubble__preview-video-pending {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+}
+
+.status-bubble__preview-face {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+  text-shadow: 0 2px 8px rgba(2, 10, 24, 0.45);
+}
+
+.status-bubble__preview-play {
+  position: absolute;
+  right: 16%;
+  bottom: 16%;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  border-radius: 50%;
+  background: rgba(8, 28, 52, 0.55);
+  color: #ffffff;
 }
 
 .status-bubble__shine {
   position: absolute;
-  inset: 8px;
+  inset: 9.5%;
   z-index: 2;
   border-radius: 50%;
   background: linear-gradient(
     148deg,
-    rgba(255, 255, 255, 0.5) 0%,
-    rgba(255, 255, 255, 0.12) 30%,
-    transparent 52%
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(255, 255, 255, 0.12) 28%,
+    transparent 50%
   );
   pointer-events: none;
 }
 
-.status-bubble__index {
+.status-bubble.is-seen .status-bubble__shine {
+  opacity: 0.55;
+}
+
+.status-bubble__rim {
   position: absolute;
-  top: 7px;
-  right: -3px;
-  z-index: 4;
-  display: grid;
-  place-items: center;
-  min-width: 30px;
-  height: 30px;
-  padding: 0 8px;
-  border: 2px solid var(--badge-bd, #efbd52);
-  border-radius: 999px;
-  background: var(--badge-bg, linear-gradient(180deg, #fff7de 0%, #ffe2a1 100%));
-  color: var(--badge-ink, #8a5808);
-  font-size: 14px;
-  font-weight: 850;
-  line-height: 1;
+  inset: 9.5%;
+  z-index: 3;
+  border: 2px solid rgba(255, 255, 255, 0.86);
+  border-radius: 50%;
   box-shadow:
-    0 4px 10px -4px rgba(10, 50, 100, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    inset 0 0 8px rgba(255, 255, 255, 0.32),
+    inset 0 -5px 10px rgba(8, 50, 100, 0.25);
+  pointer-events: none;
+}
+
+.status-bubble.is-seen .status-bubble__rim {
+  border-color: rgba(255, 255, 255, 0.68);
 }
 
 .status-bubble__type {
   position: absolute;
-  right: 14px;
-  bottom: -2px;
+  right: 5%;
+  bottom: 3%;
   z-index: 4;
   display: grid;
   place-items: center;
@@ -3174,6 +3219,13 @@
   box-shadow:
     0 4px 9px -4px rgba(6, 40, 85, 0.7),
     inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.status-bubble.is-seen .status-bubble__type {
+  background: linear-gradient(180deg, #9fb6cc 0%, #6f8ca8 100%);
+  box-shadow:
+    0 3px 8px -4px rgba(6, 40, 85, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
 }
 
 .status-bubble__type svg {
@@ -3291,12 +3343,11 @@
   height: 38px;
   border: 1px solid rgba(255, 255, 255, 0.92);
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.92);
   color: #1b5f9e;
   box-shadow:
     0 10px 20px -12px rgba(10, 55, 110, 0.55),
     inset 0 1px 0 #ffffff;
-  backdrop-filter: blur(8px);
   transform: translateY(-50%);
   transition: background 160ms ease, transform 160ms ease;
 }
@@ -3336,11 +3387,19 @@
   transition: width 220ms ease, background 220ms ease;
 }
 
+.status-bubbles__dot.is-seen {
+  background: #c4d5e5;
+}
+
 .status-bubbles__dot.is-active {
   width: 26px;
   background: #76a4cd;
   opacity: 1;
   box-shadow: inset 0 1px 2px rgba(20, 60, 100, 0.25);
+}
+
+.status-bubbles__dot.is-active.is-seen {
+  background: #9db7cf;
 }
 
 .status-bubbles__hint {
@@ -3459,26 +3518,17 @@
     width: 154px;
   }
 
-  .status-bubble__ring {
-    padding: 8px;
+  .status-bubble__preview-quote {
+    font-size: 12.5px;
   }
 
-  .status-bubble__avatar.contact-avatar {
-    --avatar-size: 156px;
-  }
-
-  .status-bubble__index {
-    top: 9px;
-    right: -2px;
-    min-width: 34px;
-    height: 34px;
-    padding: 0 9px;
-    font-size: 15.5px;
+  .status-bubble__preview-face {
+    font-size: 30px;
   }
 
   .status-bubble__type {
-    right: 14px;
-    bottom: -2px;
+    right: 5%;
+    bottom: 3%;
     width: 32px;
     height: 32px;
   }
@@ -3583,7 +3633,8 @@
   }
 
   .status-bubble__orb,
-  .status-bubble__info {
+  .status-bubble__info,
+  .status-bubble__preview-layer {
     transition: none;
   }
 }

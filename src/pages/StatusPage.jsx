@@ -20,7 +20,6 @@ export default function StatusPage() {
     quickStatusId,
     seenStatusIds,
     statuses,
-    stores,
   } = useApp()
   const [composerOpen, setComposerOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
@@ -96,15 +95,13 @@ export default function StatusPage() {
 
           <h3 className="status-contacts__title">Estados de tus contactos</h3>
 
+
           {otherStatuses.length > 0 ? (
             <StatusBubbleCarousel
-              key={`${otherStatuses[0]?.id ?? 'status-bubbles'}-${
-                seenStatusIds.size
-              }`}
               statuses={otherStatuses}
-              stores={stores}
               seenStatusIds={seenStatusIds}
               onOpen={openQuickStatus}
+              paused={Boolean(quickStatus) || composerOpen}
             />
           ) : (
             <div className="status-empty">

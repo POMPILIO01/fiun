@@ -73,6 +73,7 @@ export default function StatusQuickView({
     deleteStatus,
     getStatusReactions,
     getStatusViewers,
+    markStatusSeen,
     markStatusViewed,
     reactToStatus,
     remoteChatsEnabled,
@@ -186,10 +187,13 @@ export default function StatusQuickView({
     closeButtonRef.current?.focus()
   }, [])
 
-  // Cuenta la vista del estado que se está mostrando (solo para otras cuentas).
+  // Marca como visto el estado que se está mostrando (para mover al contacto
+  // al final solo cuando se completan todos sus estados) y cuenta la vista.
   useEffect(() => {
-    if (activeStatus?.id) markStatusViewed(activeStatus.id)
-  }, [activeStatus?.id, markStatusViewed])
+    if (!activeStatus?.id) return
+    if (!isOwn) markStatusSeen([activeStatus.id])
+    markStatusViewed(activeStatus.id)
+  }, [activeStatus?.id, isOwn, markStatusSeen, markStatusViewed])
 
   // Carga las reacciones del estado y las mantiene sincronizadas en tiempo real.
   useEffect(() => {

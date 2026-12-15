@@ -1306,9 +1306,29 @@
 }
 
 
+[data-mode=dark] .status-bubble {
+  --ring-seen:#5f7a96
+}
+
+
 [data-mode=dark] .status-bubble__rim {
-  border-color:#ffffff52;
-  box-shadow:inset 0 0 8px #ffffff3d,0 0 0 1px #0000002e
+  border-color:#ffffff66;
+  box-shadow:inset 0 0 8px #ffffff3d,inset 0 -5px 10px #00000047
+}
+
+
+[data-mode=dark] .status-bubble.is-seen .status-bubble__rim {
+  border-color:#ffffff45
+}
+
+
+[data-mode=dark] .status-bubble__preview-quote {
+  color:#ffffff
+}
+
+
+[data-mode=dark] .status-bubble__preview-text {
+  box-shadow:inset 0 0 0 1px #ffffff1f
 }
 
 
@@ -1317,8 +1337,18 @@
 }
 
 
+[data-mode=dark] .status-bubbles__dot.is-seen {
+  background:#38526e
+}
+
+
 [data-mode=dark] .status-bubbles__dot.is-active {
   background:#7fb2e0
+}
+
+
+[data-mode=dark] .status-bubbles__dot.is-active.is-seen {
+  background:#5f7f9e
 }
 
 

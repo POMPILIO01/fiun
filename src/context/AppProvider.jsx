@@ -2349,24 +2349,12 @@ export function AppProvider({ children, authUser = null }) {
       const statusId = typeof status === 'string' ? status : status?.id
       if (!statusId) return
 
-      const record =
-        typeof status === 'string'
-          ? statuses.find((item) => item.id === statusId)
-          : status
-      const authorId = getStatusAuthorId(record)
-      const authorStatusIds = authorId
-        ? statuses
-            .filter((item) => getStatusAuthorId(item) === authorId)
-            .map((item) => item.id)
-        : [statusId]
-
-      markStatusSeen(authorStatusIds)
       navigateTo({
         ...currentNavigationRef.current,
         quickStatusId: statusId,
       })
     },
-    [markStatusSeen, navigateTo, statuses],
+    [navigateTo],
   )
 
   const closeQuickStatus = useCallback(() => {
@@ -5336,6 +5324,7 @@ export function AppProvider({ children, authUser = null }) {
     isBlocked,
     markAllChatsRead,
     markChatRead,
+    markStatusSeen,
     markStatusViewed,
     mutedConversationIds,
     nudgeNotice,
