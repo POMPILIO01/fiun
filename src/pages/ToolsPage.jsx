@@ -31,6 +31,7 @@ import {
   getNudgeSoundPresetId,
   setNudgeSoundPresetId,
 } from '../utils/nudgeSound'
+import '../styles/tools.css'
 
 export default function ToolsPage() {
   const {

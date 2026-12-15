@@ -19,11 +19,15 @@ import {
 /** Vuelve a bloquear la app si estuvo en segundo plano al menos este tiempo. */
 const RESUME_LOCK_DELAY_MS = 30_000
 
-export default function AppLockGate({ userId, children }) {
+export default function AppLockGate({ userId, children, deferChildren = false }) {
   const [config, setConfig] = useState(() => readAppLock(userId))
   const [locked, setLocked] = useState(() =>
     Boolean(userId && hasAppLock(readAppLock(userId))),
   )
+  // En el arranque bloqueado no montamos la app pesada detrás del candado.
+  // Si ya se desbloqueó una vez, al volver a bloquearse conservamos su estado
+  // montado (igual que antes) para no perder navegación ni borradores.
+  const [hasMountedChildren, setHasMountedChildren] = useState(() => !locked)
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -76,6 +80,7 @@ export default function AppLockGate({ userId, children }) {
     try {
       await verifyAppLockBiometric('Usa tu huella para entrar en Fiun.')
       setPin('')
+      setHasMountedChildren(true)
       setLocked(false)
     } catch (unlockError) {
       if (isAppLockBiometricCancel(unlockError)) {
@@ -218,6 +223,7 @@ export default function AppLockGate({ userId, children }) {
 
       if (valid) {
         setPin('')
+        setHasMountedChildren(true)
         setLocked(false)
       } else {
         setPin('')
@@ -262,11 +268,15 @@ export default function AppLockGate({ userId, children }) {
   const biometricUnavailable =
     config.biometric && biometry.checked && !biometry.available
 
+  const showChildrenBehindLock = !deferChildren || hasMountedChildren
+
   return (
     <>
-      <div className="app-lock-gate" inert>
-        {children}
-      </div>
+      {showChildrenBehindLock && (
+        <div className="app-lock-gate" inert>
+          {children}
+        </div>
+      )}
 
       <div
         className="app-lock"

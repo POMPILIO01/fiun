@@ -5,6 +5,7 @@ import {
 } from '../config/statusPalettes'
 import { STATUS_TTL_HOURS } from '../config/statusConfig'
 import { STATUS_REACTION_KEYS } from '../config/statusReactions'
+import { statusAllowsDownload } from '../utils/status'
 
 const STATUS_COLUMNS = `
   id,
@@ -17,6 +18,7 @@ const STATUS_COLUMNS = `
   bg_color,
   location,
   music,
+  allow_download,
   views,
   created_at,
   expires_at,
@@ -120,6 +122,7 @@ export function mapStatusRow(row) {
     text: row.body ?? '',
     location: String(row.location ?? '').trim(),
     music: String(row.music ?? '').trim(),
+    allowDownload: statusAllowsDownload(row),
     views: Math.max(0, Number(row.views) || 0),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
@@ -295,6 +298,29 @@ export async function saveStatusReaction(statusId, userId, reaction) {
   if (error) throw error
 }
 
+/** Escucha cambios en las reacciones de un estado concreto en tiempo real. */
+export function subscribeToStatusReactions(statusId, onChange, onStatus) {
+  if (!supabase || !statusId) return null
+
+  return supabase
+    .channel(`fiun-status-reactions-${statusId}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'status_reactions',
+        filter: `status_id=eq.${statusId}`,
+      },
+      () => onChange?.(),
+    )
+    .subscribe((status, error) => onStatus?.(status, error))
+}
+
+export function unsubscribeFromStatusReactions(channel) {
+  if (supabase && channel) supabase.removeChannel(channel)
+}
+
 function mapStatusCommentRow(row) {
   if (!row?.id) return null
 
@@ -402,6 +428,7 @@ export async function createStatus(
     accent = '#0b6fd1',
     location = '',
     music = '',
+    allowDownload = true,
   } = {},
 ) {
   if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
@@ -439,6 +466,7 @@ export async function createStatus(
       bg_color: normalizeStatusBackground(bgColor),
       location: place || null,
       music: soundtrack || null,
+      allow_download: allowDownload !== false,
     })
     .select(STATUS_COLUMNS)
     .single()

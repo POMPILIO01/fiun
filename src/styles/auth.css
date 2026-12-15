@@ -672,9 +672,8 @@
   gap: 10px;
   padding: 34px 40px;
   border-radius: 22px;
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.92);
   box-shadow: 0 30px 70px -38px hsla(calc(var(--ui-h, 210) + 1), 90%, 18%, 0.6);
-  backdrop-filter: blur(10px);
 }
 
 .auth-splash__logo {

@@ -24,6 +24,7 @@ import {
 } from '../services/admin'
 import Sheet from './Sheet'
 import UserAvatar from './UserAvatar'
+import '../styles/admin.css'
 
 const STATUS_OPTIONS = [
   { value: 'online', label: 'En línea' },

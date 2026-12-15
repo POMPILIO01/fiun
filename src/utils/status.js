@@ -6,23 +6,104 @@ export function getStatusAuthorId(status) {
 }
 
 /**
+ * Indica si un estado permite descarga. Acepta el modelo local
+ * (`allowDownload`) y el remoto (`allow_download`). Los estados anteriores a
+ * este campo se consideran descargables para mantener la compatibilidad.
+ */
+export function statusAllowsDownload(status) {
+  if (!status || typeof status !== 'object') return false
+  if (typeof status.allowDownload === 'boolean') return status.allowDownload
+  if (typeof status.allow_download === 'boolean') return status.allow_download
+  return true
+}
+
+/**
  * Datos de una reacción a un estado guardada como mensaje del chat.
  * Acepta tanto el formato de la interfaz (`statusMeta`) como el de Supabase.
  */
-export function getStatusReactionMeta(message) {
+export function getStatusMessageMeta(message) {
   const raw =
     message?.statusMeta && typeof message.statusMeta === 'object'
       ? message.statusMeta
       : message?.status_meta && typeof message.status_meta === 'object'
         ? message.status_meta
         : {}
-  const option = getStatusReactionOption(raw.reaction)
+  const option = raw.reaction ? getStatusReactionOption(raw.reaction) : null
 
   return {
     ...raw,
+    reaction: option?.key ?? raw.reaction ?? null,
+    emoji: raw.emoji || option?.emoji || '',
+    label: raw.label || option?.label || '',
+  }
+}
+
+/**
+ * Datos de una reacción a un estado guardada como mensaje del chat.
+ * Acepta tanto el formato de la interfaz (`statusMeta`) como el de Supabase.
+ */
+export function getStatusReactionMeta(message) {
+  const meta = getStatusMessageMeta(message)
+  const option = getStatusReactionOption(meta.reaction)
+
+  return {
+    ...meta,
     reaction: option.key,
-    emoji: raw.emoji || option.emoji,
-    label: raw.label || option.label,
+    emoji: meta.emoji || option.emoji,
+    label: meta.label || option.label,
+  }
+}
+
+/**
+ * Instantánea ligera del estado que se guarda en `messages.status_meta` para
+ * que el chat muestre la vista previa de la publicación (reacción o respuesta)
+ * aunque el estado original haya caducado o se haya eliminado.
+ */
+export function buildStatusMessageMeta(
+  status,
+  {
+    actorId = '',
+    actorName = '',
+    ownerId = '',
+    ownerName = '',
+    reaction = null,
+    emoji = '',
+    label = '',
+  } = {},
+) {
+  if (!status?.id) return null
+
+  const mediaType =
+    status.mediaType ||
+    (status.video ? 'video' : status.image ? 'image' : 'text')
+  const mediaUrl =
+    mediaType === 'video'
+      ? status.video ?? ''
+      : mediaType === 'image'
+        ? status.image ?? ''
+        : ''
+  const base = {
+    statusId: status.id,
+    ownerId: ownerId || getStatusAuthorId(status),
+    ownerName: ownerName || status.author || '',
+    actorId,
+    actorName,
+    statusBody: String(status.text ?? '').slice(0, 500),
+    statusMediaType: mediaType,
+    statusMediaUrl: mediaUrl || '',
+    statusBackground: status.accent || status.background || '#0b6fd1',
+    statusBgColor: status.bgColor || status.accent || '#0b6fd1',
+    statusCreatedAt: status.createdAt ?? null,
+  }
+
+  if (!reaction) return base
+
+  const option = getStatusReactionOption(reaction)
+  return {
+    ...base,
+    reaction: option.key,
+    emoji: emoji || option.emoji,
+    label: label || option.label,
   }
 }
 

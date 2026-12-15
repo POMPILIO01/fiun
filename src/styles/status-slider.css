@@ -85,7 +85,7 @@
   height: 100%;
   object-fit: cover;
   object-position: center;
-  filter: blur(22px) saturate(1.18) brightness(0.58);
+  filter: brightness(0.58) saturate(1.18);
   transform: scale(1.15);
   transform-origin: center;
   pointer-events: none;
@@ -93,7 +93,7 @@
 }
 
 .status-slide.is-active .status-slide__backdrop {
-  animation: status-ken-burns 16s ease-in-out infinite alternate;
+  animation: none;
 }
 
 .status-slide__image,
@@ -113,6 +113,20 @@
 
 .status-slide__video {
   object-fit: contain;
+}
+
+.status-slide__video-poster {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  object-position: center;
+  pointer-events: none;
 }
 
 @keyframes status-ken-burns {
@@ -198,13 +212,8 @@
   animation: status-aero-sheen 7.5s ease-in-out infinite;
 }
 
-.status-slide.is-active .status-slide__label {
-  animation: status-slide-halo 3.8s ease-in-out infinite;
-}
-
-.status-slide.is-active .status-slide__avatar.contact-avatar {
-  animation: status-avatar-pulse 3.8s ease-in-out infinite;
-}
+/* La etiqueta y el avatar mantienen su brillo estático: animar box-shadow
+   obliga a repintar toda la tarjeta en cada frame. */
 
 @keyframes status-aero-drift {
   from {
@@ -375,13 +384,12 @@
   padding: 3px 8px;
   border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 999px;
-  background: hsla(calc(var(--carousel-h, 210) + 1), 91.2%, 13.3%, 0.52);
+  background: hsla(calc(var(--carousel-h, 210) + 1), 91.2%, 13.3%, 0.68);
   color: hsl(calc(var(--carousel-h, 210) - 4.3), 100%, 95.9%);
   font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  backdrop-filter: blur(6px);
 }
 
 .status-slider__badge.is-seen {
@@ -415,9 +423,8 @@
   padding: 4px 10px 4px 5px;
   border: 1px solid rgba(255, 255, 255, 0.32);
   border-radius: 999px;
-  background: hsla(calc(var(--carousel-h, 210) + 1.5), 91%, 13.1%, 0.42);
+  background: hsla(calc(var(--carousel-h, 210) + 1.5), 91%, 13.1%, 0.66);
   box-shadow: 0 5px 14px -8px hsla(calc(var(--carousel-h, 210) + 6), 100%, 5.9%, 0.9);
-  backdrop-filter: blur(8px);
   pointer-events: none;
 }
 
@@ -491,8 +498,7 @@
   gap: 1px;
   padding: 2px 5px;
   border-radius: 999px;
-  background: hsla(calc(var(--carousel-h, 210) + 1.5), 91%, 13.1%, 0.42);
-  backdrop-filter: blur(6px);
+  background: hsla(calc(var(--carousel-h, 210) + 1.5), 91%, 13.1%, 0.66);
 }
 
 .status-slider__sound {
@@ -506,15 +512,13 @@
   height: 34px;
   border: 1px solid rgba(255, 255, 255, 0.48);
   border-radius: 50%;
-  background: hsla(calc(var(--carousel-h, 210) + 1.5), 91%, 13.1%, 0.5);
+  background: hsla(calc(var(--carousel-h, 210) + 1.5), 91%, 13.1%, 0.72);
   color: #ffffff;
   box-shadow: 0 6px 14px -10px rgba(2, 15, 36, 0.95);
-  backdrop-filter: blur(9px);
   transition:
     background 160ms ease,
     color 160ms ease,
-    transform 160ms ease,
-    box-shadow 160ms ease;
+    transform 160ms ease;
 }
 
 .status-slider__sound:hover {
@@ -650,7 +654,8 @@
   overflow: hidden;
 }
 
-.status-viewer__media {
+.status-viewer__media,
+.status-viewer__media-poster {
   position: absolute;
   inset: 0;
   display: block;
@@ -2263,6 +2268,13 @@ button.status-viewer__hint:hover {
 
   .status-viewer__reply-form input {
     font-size: 12px;
+  }
+}
+
+@media (max-width: 900px), (hover: none) {
+  .status-slide.is-active .status-slide__aero::before,
+  .status-slide.is-active .status-slide__aero::after {
+    animation: none;
   }
 }
 

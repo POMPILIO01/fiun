@@ -2,7 +2,7 @@ import { BellOff } from 'lucide-react'
 import ContactAvatar from './ContactAvatar'
 import { getChatColor, getChatSticker } from '../config/chatDecorations'
 import { formatChatListTime } from '../utils/format'
-import { getLastMessage } from '../utils/chat'
+import { getLastMessage, isVideoMessage } from '../utils/chat'
 import { statusReactionSentence } from '../utils/status'
 import { useLongPress } from '../hooks/useLongPress'
 
@@ -29,6 +29,7 @@ export default function ConversationListItem({
   const isNudge = lastMessage?.kind === 'nudge'
   const isAudio = lastMessage?.kind === 'audio'
   const isImage = lastMessage?.kind === 'image'
+  const isVideo = isVideoMessage(lastMessage)
   const isStatusReaction = lastMessage?.kind === 'status_reaction'
   const statusReactionPreview = isStatusReaction
     ? statusReactionSentence(lastMessage, {
@@ -44,7 +45,13 @@ export default function ConversationListItem({
       : isStatusReaction
         ? statusReactionPreview
         : `${isOwnLastMessage ? 'Tú: ' : ''}${
-            isAudio ? 'Nota de voz' : isImage ? 'Foto' : lastMessage.text
+            isAudio
+              ? 'Nota de voz'
+              : isImage
+                ? 'Foto'
+                : isVideo
+                  ? 'Vídeo'
+                  : lastMessage.text
           }`
     : 'Inicia la conversación'
 

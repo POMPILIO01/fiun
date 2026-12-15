@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Check,
+  Download,
   EyeOff,
   Image as ImageIcon,
+  Info,
   Loader2,
   LocateFixed,
   MapPin,
@@ -27,16 +29,9 @@ import {
   STATUS_VIDEO_MAX_SECONDS,
   STATUS_VIDEO_SOURCE_MAX_BYTES,
 } from '../utils/video'
+import SafeVideo from './SafeVideo'
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024
-
-function formatDuration(durationMs) {
-  const totalSeconds = Math.max(1, Math.round(Number(durationMs) / 1000))
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-
-  return `${minutes}:${String(seconds).padStart(2, '0')}`
-}
 
 /** Convierte coordenadas en un nombre legible; si falla, devuelve cadena vacía. */
 async function reverseGeocode(latitude, longitude) {
@@ -98,6 +93,8 @@ export default function StatusComposer({ onClose }) {
   const [palette, setPalette] = useState(STATUS_BG_PALETTES[0])
   const [location, setLocation] = useState('')
   const [music, setMusic] = useState('')
+  const [allowDownload, setAllowDownload] = useState(true)
+  const [mediaNotice, setMediaNotice] = useState('')
   const [locating, setLocating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [busyLabel, setBusyLabel] = useState('')
@@ -113,7 +110,7 @@ export default function StatusComposer({ onClose }) {
     if (!editor) return
 
     editor.style.height = 'auto'
-    const maxHeight = media ? 118 : 228
+    const maxHeight = media ? 92 : 228
     editor.style.height = `${Math.min(editor.scrollHeight, maxHeight)}px`
   }, [draft, media, palette])
 
@@ -139,6 +136,7 @@ export default function StatusComposer({ onClose }) {
   }, [onClose])
 
   function resetMedia() {
+    setMediaNotice('')
     setMedia((previous) => {
       if (previous?.url) URL.revokeObjectURL(previous.url)
       return null
@@ -188,13 +186,14 @@ export default function StatusComposer({ onClose }) {
           trimStartMs: 0,
           durationUnknown: true,
         })
-        showToast(
+        setMediaNotice(
           'Vídeo listo con su audio original. No se pudo calcular la duración para recortarlo.',
         )
         return
       }
 
       resetMedia()
+      setMediaNotice('')
       setMedia({
         file,
         type: 'video',
@@ -210,6 +209,7 @@ export default function StatusComposer({ onClose }) {
     }
 
     resetMedia()
+    setMediaNotice('')
     let imageFile = file
 
     try {
@@ -334,6 +334,7 @@ export default function StatusComposer({ onClose }) {
         accent: palette.accent,
         location,
         music,
+        allowDownload,
       })
 
       if (published) onClose()
@@ -368,10 +369,18 @@ export default function StatusComposer({ onClose }) {
     0,
     Math.min(trimMaxSeconds, (media?.trimStartMs ?? 0) / 1000),
   )
-  const clipDurationMs = Math.min(
-    media?.durationMs ?? 0,
-    STATUS_VIDEO_MAX_SECONDS * 1000,
-  )
+  const videoSizeMb = media?.file
+    ? Math.max(1, Math.round(media.file.size / (1024 * 1024)))
+    : 0
+  const videoNotice =
+    media?.type === 'video'
+      ? mediaNotice ||
+        (videoNeedsShrink
+          ? `El vídeo pesa ${videoSizeMb} MB. Al publicar se reduce la resolución y el bitrate para que suba ligero.`
+          : videoNeedsTrim
+            ? 'Al publicar se recorta al minuto seleccionado antes de subirlo.'
+            : '')
+      : ''
 
   return (
     <div
@@ -410,7 +419,10 @@ export default function StatusComposer({ onClose }) {
               background: media ? '#05111f' : palette.background,
             }}
             onClick={(event) => {
-              if (event.target.closest?.('button, video, input, textarea')) {
+              if (
+                media ||
+                event.target.closest?.('button, video, input, textarea')
+              ) {
                 return
               }
               textareaRef.current?.focus()
@@ -433,12 +445,16 @@ export default function StatusComposer({ onClose }) {
             )}
 
             {media?.type === 'video' && (
-              <video
-                className="status-composer__preview-media"
+              <SafeVideo
+                key={media.url}
+                posterKey={`composer:${media.url}`}
                 src={media.url}
+                className="status-composer__preview-media"
+                posterClassName="status-composer__preview-poster video-guard-poster"
                 controls
                 playsInline
-                preload="metadata"
+                preload="auto"
+                revealOn="data"
                 onLoadedMetadata={(event) => {
                   const video = event.currentTarget
                   video.muted = false
@@ -447,31 +463,20 @@ export default function StatusComposer({ onClose }) {
               />
             )}
 
-            {media && (
-              <span
-                className="status-composer__preview-scrim"
-                aria-hidden="true"
+            {!media && (
+              <textarea
+                ref={textareaRef}
+                id="status-composer-text"
+                className="status-composer__preview-editor"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder="¿Qué estás pensando?"
+                maxLength={280}
+                aria-label="Escribe tu estado"
+                spellCheck="true"
+                style={{ fontSize: previewSize }}
               />
             )}
-
-            <textarea
-              ref={textareaRef}
-              id="status-composer-text"
-              className="status-composer__preview-editor"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              placeholder={
-                media ? 'Escribe un pie de foto…' : '¿Qué estás pensando?'
-              }
-              maxLength={280}
-              aria-label="Escribe tu estado"
-              spellCheck="true"
-              style={{
-                fontSize: media
-                  ? 'clamp(15px, 3.6vw, 22px)'
-                  : previewSize,
-              }}
-            />
 
             {media && (
               <>
@@ -484,15 +489,25 @@ export default function StatusComposer({ onClose }) {
                   <X size={15} aria-hidden="true" />
                 </button>
                 <span className="status-composer__preview-meta">
-                  {media.type === 'video'
-                    ? media.durationMs
-                      ? `Vídeo · ${formatDuration(clipDurationMs)} / 1:00`
-                      : 'Vídeo · audio original'
-                    : 'Foto'}
+                  {media.type === 'video' ? (
+                    <>
+                      <span className="status-composer__preview-dot" />
+                      Vídeo · audio original
+                    </>
+                  ) : (
+                    'Foto'
+                  )}
                 </span>
               </>
             )}
           </div>
+
+          {videoNotice && (
+            <p className="status-composer__notice" role="status">
+              <Info size={14} aria-hidden="true" />
+              <span>{videoNotice}</span>
+            </p>
+          )}
 
           <div className="status-composer__media-bar">
             <button
@@ -515,12 +530,37 @@ export default function StatusComposer({ onClose }) {
               Vídeo
             </button>
 
-            <span className="status-composer__media-hint">
-              {media
-                ? 'El pie de foto se escribe en el recuadro sobre el archivo.'
-                : 'Vídeo de 1 minuto máximo · conserva su audio'}
-            </span>
+            {!media && (
+              <span className="status-composer__media-hint">
+                Vídeo de 1 minuto máximo · conserva su audio
+              </span>
+            )}
           </div>
+
+          {media && (
+            <div className="status-composer__caption">
+              <textarea
+                ref={textareaRef}
+                id="status-composer-text"
+                className="status-composer__caption-input"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder="Escribe un pie de foto o comentario..."
+                maxLength={280}
+                rows={1}
+                aria-label="Escribe tu estado"
+                spellCheck="true"
+              />
+              <span
+                className={`status-composer__caption-count ${
+                  draft.length >= 280 ? 'is-limit' : ''
+                }`}
+                aria-label={`${draft.length} de 280 caracteres`}
+              >
+                {draft.length}/280
+              </span>
+            </div>
+          )}
 
           <section
             className="status-composer__extras"
@@ -575,6 +615,33 @@ export default function StatusComposer({ onClose }) {
             </div>
           </section>
 
+          <button
+            type="button"
+            role="switch"
+            aria-checked={allowDownload}
+            aria-label="Permitir que mis contactos descarguen este estado"
+            className={`status-composer__download-toggle ${
+              allowDownload ? 'is-on' : ''
+            }`}
+            onClick={() => setAllowDownload((previous) => !previous)}
+            disabled={busy}
+          >
+            <span className="status-composer__download-icon" aria-hidden="true">
+              <Download size={15} />
+            </span>
+            <span className="status-composer__download-copy">
+              <strong>Permitir que mis contactos descarguen este estado</strong>
+              <small>
+                {allowDownload
+                  ? 'La opción Descargar aparecerá en el visor del estado.'
+                  : 'Solo tú podrás descargar este estado.'}
+              </small>
+            </span>
+            <span className="status-composer__switch" aria-hidden="true">
+              <span />
+            </span>
+          </button>
+
           {media?.type === 'video' && (videoNeedsTrim || videoNeedsShrink) && (
             <div className="status-composer__trim">
               {videoNeedsTrim && (
@@ -606,14 +673,6 @@ export default function StatusComposer({ onClose }) {
                   />
                 </>
               )}
-
-              <p className="status-composer__trim-note">
-                {videoNeedsShrink
-                  ? `El vídeo pesa ${Math.round(
-                      media.file.size / (1024 * 1024),
-                    )} MB. Al publicar se reduce la resolución y el bitrate para que suba ligero.`
-                  : 'Al publicar se recorta al minuto seleccionado antes de subirlo.'}
-              </p>
             </div>
           )}
 
@@ -673,7 +732,11 @@ export default function StatusComposer({ onClose }) {
 
         <footer className="status-composer__foot">
           <span className="status-composer__count">
-            {draft.length}/280 · {media ? (media.type === 'video' ? 'Vídeo' : 'Foto') : currentUser.nombre}
+            {media
+              ? media.type === 'video'
+                ? 'Vídeo'
+                : 'Foto'
+              : `${draft.length}/280 · ${currentUser.nombre}`}
           </span>
 
           <div className="status-composer__actions">

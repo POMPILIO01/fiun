@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import {
   Ban,
   CheckCheck,
@@ -11,17 +11,10 @@ import {
   UserSearch,
   X,
 } from 'lucide-react'
-import ChatDecorSheet from '../components/ChatDecorSheet'
-import ChatThread from '../components/ChatThread'
-import ContactActionsSheet from '../components/ContactActionsSheet'
 import ContactAvatar from '../components/ContactAvatar'
-import ContactPickerPanel from '../components/ContactPickerPanel'
 import ConversationListItem from '../components/ConversationListItem'
 import Sheet from '../components/Sheet'
-import StatusCarouselRestrictions from '../components/StatusCarouselRestrictions'
-import StatusQuickView from '../components/StatusQuickView'
 import StatusSlider from '../components/StatusSlider'
-import VetoedPanel from '../components/VetoedPanel'
 import { useApp } from '../context/AppContext'
 import { useLongPress } from '../hooks/useLongPress'
 import { CONNECTION } from '../services/follows'
@@ -31,7 +24,23 @@ import {
   sortConversationsByRecent,
 } from '../utils/chat'
 import { formatLastSeen } from '../utils/format'
+import { scheduleIdle } from '../utils/scheduling'
 import { getStatusAuthorId, groupStatusesByAuthor, isStatusActive } from '../utils/status'
+
+const ChatDecorSheet = lazy(() => import('../components/ChatDecorSheet'))
+const ChatThread = lazy(() => import('../components/ChatThread'))
+const ContactActionsSheet = lazy(() => import('../components/ContactActionsSheet'))
+const ContactPickerPanel = lazy(() => import('../components/ContactPickerPanel'))
+const StatusCarouselRestrictions = lazy(
+  () => import('../components/StatusCarouselRestrictions'),
+)
+const StatusQuickView = lazy(() => import('../components/StatusQuickView'))
+const VetoedPanel = lazy(() => import('../components/VetoedPanel'))
+
+// Ventana visible inicial: el resto de la lista se añade al pedirlo, sin
+// tocar los datos ni la caché local.
+const CONVERSATIONS_PAGE_SIZE = 20
+const CONTACTS_PAGE_SIZE = 30
 
 function ActiveContactButton({ store, isActive, onSelect, onLongPress }) {
   const { isPressing, shouldSuppressClick, handlers } = useLongPress(() =>
@@ -119,23 +128,47 @@ export default function ChatsPage() {
   const [decoratingChat, setDecoratingChat] = useState(null)
   const [pendingContact, setPendingContact] = useState(null)
   const [vetoedOpen, setVetoedOpen] = useState(false)
+  const [visibleConversationCount, setVisibleConversationCount] = useState(
+    CONVERSATIONS_PAGE_SIZE,
+  )
+  const [visibleContactCount, setVisibleContactCount] = useState(
+    CONTACTS_PAGE_SIZE,
+  )
 
   useEffect(() => {
     const timer = window.setInterval(() => setStatusNow(Date.now()), 60000)
     return () => window.clearInterval(timer)
   }, [])
 
+  // El hilo del chat es el componente más pesado de la lista: se adelanta en
+  // tiempo libre para que el primer toque en una conversación sea inmediato.
+  useEffect(
+    () =>
+      scheduleIdle(
+        () => {
+          import('../components/ChatThread').catch(() => {})
+        },
+        { delay: 700, timeout: 2200 },
+      ),
+    [],
+  )
+
+  const storesById = useMemo(
+    () => new Map(stores.map((store) => [store.id, store])),
+    [stores],
+  )
+
   const sortedConversations = useMemo(
     () =>
       sortConversationsByRecent(conversations).filter((conversation) => {
         if (blockedUserIds.has(conversation.storeId)) return false
 
-        const store = stores.find((item) => item.id === conversation.storeId)
+        const store = storesById.get(conversation.storeId)
         if (!store) return false
 
         return !isVetoedConnection(connectionForStore(store, followStates))
       }),
-    [blockedUserIds, conversations, followStates, stores],
+    [blockedUserIds, conversations, followStates, storesById],
   )
 
   const carouselStatuses = useMemo(
@@ -199,6 +232,15 @@ export default function ChatsPage() {
 
   const onlineCount = sortedContacts.filter((store) => store.online).length
 
+  const visibleContacts = sortedContacts.slice(0, visibleContactCount)
+  const remainingContacts = sortedContacts.length - visibleContacts.length
+  const visibleConversations = sortedConversations.slice(
+    0,
+    visibleConversationCount,
+  )
+  const remainingConversations =
+    sortedConversations.length - visibleConversations.length
+
   const unreadMessageCount = useMemo(
     () =>
       sortedConversations.reduce(
@@ -226,7 +268,7 @@ export default function ChatsPage() {
     for (const conversation of conversations) {
       if (blockedUserIds.has(conversation.storeId)) continue
 
-      const store = stores.find((item) => item.id === conversation.storeId)
+      const store = storesById.get(conversation.storeId)
       if (!store) continue
 
       const connection =
@@ -248,7 +290,7 @@ export default function ChatsPage() {
     currentUser.id,
     followRequests,
     followStates,
-    stores,
+    storesById,
   ])
 
   const activeConversation =
@@ -257,7 +299,7 @@ export default function ChatsPage() {
     ) ?? null
 
   const activeStore = activeConversation
-    ? stores.find((store) => store.id === activeConversation.storeId) ?? null
+    ? storesById.get(activeConversation.storeId) ?? null
     : null
 
   const hasActiveThread = Boolean(activeConversation && activeStore)
@@ -268,15 +310,15 @@ export default function ChatsPage() {
     statuses.find((status) => status.id === quickStatusId) ?? null
 
   const pendingDeletionStore = pendingDeletion
-    ? stores.find((store) => store.id === pendingDeletion.storeId) ?? null
+    ? storesById.get(pendingDeletion.storeId) ?? null
     : null
 
   const pendingChatStore = pendingChat
-    ? stores.find((store) => store.id === pendingChat.storeId) ?? null
+    ? storesById.get(pendingChat.storeId) ?? null
     : null
 
   const decoratingStore = decoratingChat
-    ? stores.find((store) => store.id === decoratingChat.storeId) ?? null
+    ? storesById.get(decoratingChat.storeId) ?? null
     : null
 
   function pickContact(storeId) {
@@ -338,7 +380,7 @@ export default function ChatsPage() {
 
             <div className="actives-scroll">
               <ul className="actives-list">
-                {sortedContacts.map((store) => {
+                {visibleContacts.map((store) => {
                   const isActive = activeStore?.id === store.id
 
                   return (
@@ -352,6 +394,21 @@ export default function ChatsPage() {
                     </li>
                   )
                 })}
+                {remainingContacts > 0 && (
+                  <li>
+                    <button
+                      type="button"
+                      className="list-load-more list-load-more--compact"
+                      onClick={() =>
+                        setVisibleContactCount(
+                          (count) => count + CONTACTS_PAGE_SIZE,
+                        )
+                      }
+                    >
+                      Ver más ({remainingContacts})
+                    </button>
+                  </li>
+                )}
               </ul>
             </div>
 
@@ -371,12 +428,20 @@ export default function ChatsPage() {
 
         <section className="chat-pane" aria-label="Chats">
           {hasActiveThread ? (
-            <ChatThread
-              key={activeConversation.id}
-              conversation={activeConversation}
-              store={activeStore}
-              onBack={() => selectConversation(null)}
-            />
+            <Suspense
+              fallback={
+                <div className="chat-thread-loading" role="status">
+                  Cargando chat…
+                </div>
+              }
+            >
+              <ChatThread
+                key={activeConversation.id}
+                conversation={activeConversation}
+                store={activeStore}
+                onBack={() => selectConversation(null)}
+              />
+            </Suspense>
           ) : (
             <>
               <header className="chat-pane__head">
@@ -456,10 +521,8 @@ export default function ChatsPage() {
                   )
                 ) : (
                   <ul className="chats-list">
-                    {sortedConversations.map((conversation) => {
-                      const store = stores.find(
-                        (item) => item.id === conversation.storeId,
-                      )
+                    {visibleConversations.map((conversation) => {
+                      const store = storesById.get(conversation.storeId)
 
                       if (!store) return null
 
@@ -477,6 +540,21 @@ export default function ChatsPage() {
                         />
                       )
                     })}
+                    {remainingConversations > 0 && (
+                      <li>
+                        <button
+                          type="button"
+                          className="list-load-more"
+                          onClick={() =>
+                            setVisibleConversationCount(
+                              (count) => count + CONVERSATIONS_PAGE_SIZE,
+                            )
+                          }
+                        >
+                          Mostrar más chats ({remainingConversations})
+                        </button>
+                      </li>
+                    )}
                   </ul>
                 )}
               </div>
@@ -501,15 +579,19 @@ export default function ChatsPage() {
         </section>
 
         {panel === 'contacts' && (
-          <ContactPickerPanel
-            onClose={closePanel}
-            onPick={pickContact}
-            onContactLongPress={setPendingContact}
-          />
+          <Suspense fallback={null}>
+            <ContactPickerPanel
+              onClose={closePanel}
+              onPick={pickContact}
+              onContactLongPress={setPendingContact}
+            />
+          </Suspense>
         )}
 
         {panel === 'statusRestrictions' && (
-          <StatusCarouselRestrictions onClose={closePanel} />
+          <Suspense fallback={null}>
+            <StatusCarouselRestrictions onClose={closePanel} />
+          </Suspense>
         )}
       </div>
 
@@ -622,33 +704,41 @@ export default function ChatsPage() {
       )}
 
       {decoratingStore && (
-        <ChatDecorSheet
-          store={decoratingStore}
-          onClose={() => setDecoratingChat(null)}
-        />
+        <Suspense fallback={null}>
+          <ChatDecorSheet
+            store={decoratingStore}
+            onClose={() => setDecoratingChat(null)}
+          />
+        </Suspense>
       )}
 
       {pendingContact && (
-        <ContactActionsSheet
-          contact={pendingContact}
-          onClose={() => setPendingContact(null)}
-        />
+        <Suspense fallback={null}>
+          <ContactActionsSheet
+            contact={pendingContact}
+            onClose={() => setPendingContact(null)}
+          />
+        </Suspense>
       )}
 
       {vetoedOpen && (
-        <VetoedPanel onClose={() => setVetoedOpen(false)} />
+        <Suspense fallback={null}>
+          <VetoedPanel onClose={() => setVetoedOpen(false)} />
+        </Suspense>
       )}
 
       {quickStatus && (
-        <StatusQuickView
-          key={quickStatus.id}
-          status={quickStatus}
-          statuses={carouselStatuses}
-          onClose={closeQuickStatus}
-          onOpenChat={(storeId) => {
-            openChatForStore(storeId)
-          }}
-        />
+        <Suspense fallback={null}>
+          <StatusQuickView
+            key={quickStatus.id}
+            status={quickStatus}
+            statuses={carouselStatuses}
+            onClose={closeQuickStatus}
+            onOpenChat={(storeId) => {
+              openChatForStore(storeId)
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )

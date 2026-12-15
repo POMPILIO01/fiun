@@ -4,6 +4,8 @@ import { Capacitor } from '@capacitor/core'
 import './index.css'
 import './styles/auth.css'
 import './styles/splash.css'
+import './styles/app-lock.css'
+import './styles/dark.css'
 import Root from './Root'
 import BootSplash from './components/BootSplash'
 import { AuthProvider } from './context/AuthContext'
@@ -36,3 +38,12 @@ createRoot(document.getElementById('root')).render(
     <BootSplash />
   </StrictMode>,
 )
+
+// Avisa a la splash estática de index.html en cuanto React pinta su primer
+// frame: el fundido hacia la interfaz (o hacia la splash de React) arranca al
+// instante, sin esperas artificiales ni parpadeos.
+window.requestAnimationFrame(() => {
+  window.requestAnimationFrame(() => {
+    window.dispatchEvent(new Event('fiun:app-ready'))
+  })
+})

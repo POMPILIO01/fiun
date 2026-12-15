@@ -93,6 +93,13 @@ export default function MessageReactionPicker({
     event.stopPropagation()
   }
 
+  function handleReactionClick(event, emoji) {
+    event.preventDefault()
+    event.stopPropagation()
+    window.getSelection?.()?.removeAllRanges?.()
+    onPick?.(emoji)
+  }
+
   return createPortal(
     <div
       className="message-reaction-picker"
@@ -100,6 +107,8 @@ export default function MessageReactionPicker({
       onPointerMove={stopPortalPointer}
       onPointerUp={stopPortalPointer}
       onPointerCancel={stopPortalPointer}
+      onMouseDown={(event) => event.preventDefault()}
+      onSelect={(event) => event.preventDefault()}
       onContextMenu={(event) => {
         event.preventDefault()
         event.stopPropagation()
@@ -130,7 +139,7 @@ export default function MessageReactionPicker({
                 active ? 'is-active' : ''
               }`.trim()}
               style={{ '--reaction-index': index }}
-              onClick={() => onPick?.(reaction.emoji)}
+              onClick={(event) => handleReactionClick(event, reaction.emoji)}
               aria-label={
                 active
                   ? `Quitar reacción: ${reaction.label}`

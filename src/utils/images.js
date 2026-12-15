@@ -2,6 +2,7 @@ export const PROFILE_PHOTO_SIZE = 360
 export const BANNER_IMAGE_WIDTH = 1200
 export const BANNER_IMAGE_HEIGHT = 400
 const PREVIEW_IMAGE_MAX_SIZE = 1600
+const ORIGINAL_IMAGE_MAX_SIZE = 2048
 
 function loadImage(source) {
   return new Promise((resolve, reject) => {
@@ -44,6 +45,28 @@ function createPreviewDataUrl(image) {
   context.drawImage(image, 0, 0, width, height)
 
   return canvas.toDataURL('image/jpeg', 0.9)
+}
+
+/**
+ * Genera la imagen original completa (sin recortar) para el visor a pantalla
+ * completa. Solo limita el lado mayor para que el archivo siga siendo ligero.
+ */
+export function createOriginalDataUrl(image) {
+  const naturalWidth = image.naturalWidth || image.width
+  const naturalHeight = image.naturalHeight || image.height
+  const scale = Math.min(
+    1,
+    ORIGINAL_IMAGE_MAX_SIZE / Math.max(naturalWidth, naturalHeight),
+  )
+  const width = Math.max(1, Math.round(naturalWidth * scale))
+  const height = Math.max(1, Math.round(naturalHeight * scale))
+  const { canvas, context } = createCanvas(width, height)
+
+  context.fillStyle = '#ffffff'
+  context.fillRect(0, 0, width, height)
+  context.drawImage(image, 0, 0, width, height)
+
+  return canvas.toDataURL('image/jpeg', 0.92)
 }
 
 function drawCover(context, image, width, height) {

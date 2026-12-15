@@ -29,6 +29,7 @@ import {
   stopPushNotifications,
 } from '../services/pushNotifications'
 import { clearOfflineCache } from '../services/offlineCache'
+import { scheduleIdle } from '../utils/scheduling'
 import { AuthContext } from './auth'
 
 const FORCE_AUTH_KEY = 'fiun-force-auth'
@@ -267,7 +268,7 @@ export function AuthProvider({ children }) {
       const { data, error } = await supabase
         .from('profiles')
         .select(
-          'id, username, full_name, avatar_url, banner_url, status, status_message, last_seen_at',
+          'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at',
         )
         .eq('id', userId)
         .maybeSingle()
@@ -372,31 +373,46 @@ export function AuthProvider({ children }) {
   }, [initialSession, loadProfile])
 
   // Mantiene el vigilante nativo sincronizado con la sesión de Supabase.
+  // Se difiere al tiempo libre para no competir con el primer render ni con
+  // el toque en la pantalla de desbloqueo.
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || !SUPABASE_CONFIGURED || loading) {
-      return
+      return undefined
     }
 
     if (!session?.user?.id || !session.access_token) {
       clearNudgeWatcher()
-      return
+      return undefined
     }
 
-    setNudgeWatcher({
-      userId: session.user.id,
-      accessToken: session.access_token,
-      refreshToken: session.refresh_token,
-      supabaseUrl: SUPABASE_URL,
-      anonKey: SUPABASE_ANON_KEY,
-    })
+    return scheduleIdle(
+      () => {
+        setNudgeWatcher({
+          userId: session.user.id,
+          accessToken: session.access_token,
+          refreshToken: session.refresh_token,
+          supabaseUrl: SUPABASE_URL,
+          anonKey: SUPABASE_ANON_KEY,
+        })
+      },
+      { delay: 1200, timeout: 2500 },
+    )
   }, [loading, session])
 
   // Registra el token FCM del dispositivo al iniciar sesión o abrir la app.
   // En Android lo usa la Edge Function para despertar el teléfono al instante.
+  // Se lanza tras el primer render: no es necesario para pintar la interfaz.
   useEffect(() => {
-    if (loading || !SUPABASE_CONFIGURED || !session?.user?.id) return
+    if (loading || !SUPABASE_CONFIGURED || !session?.user?.id) return undefined
 
-    startPushNotifications(session.user.id).catch(() => {})
+    const userId = session.user.id
+
+    return scheduleIdle(
+      () => {
+        startPushNotifications(userId).catch(() => {})
+      },
+      { delay: 2200, timeout: 4000 },
+    )
   }, [loading, session?.user?.id])
 
   const signOut = useCallback(async () => {

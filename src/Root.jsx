@@ -1,13 +1,30 @@
-import App from './App'
+import { lazy, Suspense, useEffect } from 'react'
 import AppLockGate from './components/AppLockGate'
 import AuthScreen from './components/AuthScreen'
 import AuthSplash from './components/AuthSplash'
 import UsernameScreen from './components/UsernameScreen'
-import { AppProvider } from './context/AppProvider'
 import { useAuth } from './context/auth'
+import { scheduleIdle } from './utils/scheduling'
+
+// El proveedor de datos y la interfaz principal se cargan aparte: el login y
+// el desbloqueo aparecen al instante sin evaluar chats, estados ni modales.
+const AppEntry = lazy(() => import('./AppEntry'))
 
 export default function Root() {
   const auth = useAuth()
+
+  // Mientras se muestra el login o el bloqueo, adelantamos el chunk principal
+  // en tiempo libre para que entrar o desbloquear sea casi instantáneo.
+  useEffect(() => {
+    if (auth.loading) return undefined
+
+    return scheduleIdle(
+      () => {
+        import('./AppEntry').catch(() => {})
+      },
+      { delay: auth.user && !auth.isDev ? 700 : 1800, timeout: 3500 },
+    )
+  }, [auth.isDev, auth.loading, auth.user])
 
   if (auth.loading) {
     return <AuthSplash />
@@ -48,10 +65,14 @@ export default function Root() {
   }
 
   return (
-    <AppProvider authUser={auth.user}>
-      <AppLockGate key={auth.user.id} userId={auth.user.id}>
-        <App />
-      </AppLockGate>
-    </AppProvider>
+    <AppLockGate
+      key={auth.user.id}
+      userId={auth.user.id}
+      deferChildren={!auth.isDev}
+    >
+      <Suspense fallback={<AuthSplash message="Abriendo Fiun…" />}>
+        <AppEntry authUser={auth.user} />
+      </Suspense>
+    </AppLockGate>
   )
 }

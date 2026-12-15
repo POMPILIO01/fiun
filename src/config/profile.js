@@ -19,7 +19,9 @@ export const DEFAULT_PROFILE = Object.freeze({
   email: CURRENT_USER?.email ?? '',
   phrase: '',
   photo: '',
+  photoOriginal: '',
   banner: '',
+  bannerOriginal: '',
 })
 
 function normalizeImage(value) {
@@ -34,6 +36,8 @@ export function normalizeProfile(rawProfile, authUser = null) {
   const raw = rawProfile ?? {}
   const authName =
     authUser?.user_metadata?.full_name || authUser?.user_metadata?.name
+  const photo = normalizeImage(raw.photo)
+  const banner = normalizeImage(raw.banner)
 
   return {
     id: authUser?.id ?? DEFAULT_PROFILE.id,
@@ -48,8 +52,11 @@ export function normalizeProfile(rawProfile, authUser = null) {
       .trim()
       .replace(/\s+/g, ' ')
       .slice(0, PROFILE_PHRASE_MAX_LENGTH),
-    photo: normalizeImage(raw.photo),
-    banner: normalizeImage(raw.banner),
+    photo,
+    // Compatibilidad con perfiles antiguos que solo guardaban el recorte.
+    photoOriginal: normalizeImage(raw.photoOriginal) || photo,
+    banner,
+    bannerOriginal: normalizeImage(raw.bannerOriginal) || banner,
   }
 }
 

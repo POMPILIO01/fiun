@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext'
 import { normalizeText } from '../utils/format'
 import StoreCard from '../components/StoreCard'
 import StoreProfile from '../components/StoreProfile'
+import '../styles/stores.css'
 
 export default function StoresPage() {
   const {

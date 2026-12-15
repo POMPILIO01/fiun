@@ -18,7 +18,7 @@ import {
 import { useApp } from '../context/AppContext'
 import { mapProfileToContact } from '../services/messaging'
 import { CONNECTION } from '../services/follows'
-import { connectionForStore } from '../utils/chat'
+import { connectionForStore, isVideoMessage } from '../utils/chat'
 import { formatChatListTime } from '../utils/format'
 import ContactAvatar from './ContactAvatar'
 import Sheet from './Sheet'
@@ -56,6 +56,7 @@ function messagePreview(message) {
   if (message.kind === 'audio') return 'Nota de voz'
   if (message.kind === 'image') return 'Foto'
   if (message.kind === 'nudge') return 'Zumbido'
+  if (isVideoMessage(message)) return 'Vídeo'
   return message.text || 'Mensaje'
 }
 

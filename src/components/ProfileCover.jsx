@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Maximize2 } from 'lucide-react'
 import { getInitials } from '../utils/format'
-import ImageLightbox from './ImageLightbox'
+
+const ImageLightbox = lazy(() => import('./ImageLightbox'))
 
 export default function ProfileCover({
   profile,
@@ -45,7 +46,7 @@ export default function ProfileCover({
               className="profile-cover__zoom profile-cover__zoom--banner"
               onClick={() =>
                 setPreview({
-                  src: profile.banner,
+                  src: profile.bannerOriginal || profile.banner,
                   alt: `Banner de ${name}`,
                 })
               }
@@ -86,7 +87,7 @@ export default function ProfileCover({
                   className="profile-cover__avatar-open"
                   onClick={() =>
                     setPreview({
-                      src: profile.photo,
+                      src: profile.photoOriginal || profile.photo,
                       alt: `Foto de perfil de ${name}`,
                     })
                   }
@@ -140,11 +141,13 @@ export default function ProfileCover({
       </section>
 
       {preview && (
-        <ImageLightbox
-          image={preview.src}
-          alt={preview.alt}
-          onClose={() => setPreview(null)}
-        />
+        <Suspense fallback={null}>
+          <ImageLightbox
+            image={preview.src}
+            alt={preview.alt}
+            onClose={() => setPreview(null)}
+          />
+        </Suspense>
       )}
     </>
   )

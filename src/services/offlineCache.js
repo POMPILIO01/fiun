@@ -1,4 +1,4 @@
-import { isStatusActive } from '../utils/status'
+import { isStatusActive, statusAllowsDownload } from '../utils/status'
 
 /**
  * Caché local persistente de Fiun.
@@ -227,7 +227,10 @@ function normalizeConversations(conversations, messageLimit, conversationLimit) 
 function normalizeStatuses(statuses, limit, now = Date.now()) {
   return cleanList(statuses)
     .filter((status) => status?.id && isStatusActive(status, now))
-    .map((status) => ({ ...status }))
+    .map((status) => ({
+      ...status,
+      allowDownload: statusAllowsDownload(status),
+    }))
     .sort((first, second) => messageTime(second) - messageTime(first))
     .slice(0, limit)
 }
@@ -329,10 +332,14 @@ export async function readCachedSnapshot(userId) {
 }
 
 /** Guarda el estado actual. IndexedDB completo + espejo compacto local. */
-export async function writeCachedSnapshot(userId, snapshot) {
+export async function writeCachedSnapshot(
+  userId,
+  snapshot,
+  { normalized = false } = {},
+) {
   if (!userId || !snapshot || clearedUsers.has(userId)) return
 
-  const full = normalizeSnapshot(snapshot, userId)
+  const full = normalized ? snapshot : normalizeSnapshot(snapshot, userId)
 
   await runStore(SNAPSHOT_STORE, 'readwrite', (store) => store.put(full))
 

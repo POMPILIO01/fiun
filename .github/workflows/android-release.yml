@@ -120,10 +120,12 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - La pantalla principal de chats ya no muestra el bloque «Actividad de estados» como si fuera una conversación más.
-            - Las reacciones a los estados aparecen únicamente dentro del chat directo con la persona que reaccionó.
-            - Se eliminó la bandeja de avisos de actividad duplicada y el contador de esa sección.
-            - Los comentarios y las solicitudes de seguimiento mantienen su aviso habitual.
+            - Arranque y pantalla de desbloqueo más rápidos en Android y web: el login y el PIN aparecen antes y la app pesada se carga después.
+            - Carga diferida (code-splitting) de vistas, chats, modales y paneles secundarios.
+            - Ventana visible inicial en chats, contactos y mensajes para pintar listas largas con menos trabajo.
+            - Animaciones y efectos visuales más ligeros en gama baja, manteniendo la estética Neo-Aero / MSN.
+            - Sincronización en segundo plano diferida al tiempo libre y protegida contra solapamientos.
+            - Se mantienen intactas la autenticación, el bloqueo/desbloqueo, la caché local, las notificaciones y los chats.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

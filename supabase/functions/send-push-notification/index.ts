@@ -296,7 +296,11 @@ async function senderNameFor(senderId: string) {
   )
 }
 
-function messagePreview(kind: unknown, body: unknown) {
+function messagePreview(
+  kind: unknown,
+  body: unknown,
+  statusMeta?: Record<string, unknown> | null,
+) {
   if (kind === 'audio') return '🎤 Nota de voz'
   if (kind === 'nudge') return 'Te ha enviado un zumbido'
 
@@ -304,11 +308,23 @@ function messagePreview(kind: unknown, body: unknown) {
     .replace(/\s+/g, ' ')
     .trim()
 
-  if (!text) {
-    return kind === 'status_reaction'
-      ? 'Reaccionó a tu publicación'
-      : 'Nuevo mensaje'
+  if (kind === 'status_reaction') {
+    if (text) return text.length > 160 ? `${text.slice(0, 157)}…` : text
+
+    const emoji = String(statusMeta?.emoji ?? '').trim()
+    const label = String(statusMeta?.label ?? '').trim()
+    return `Reaccionó a tu publicación${
+      emoji ? ` con ${emoji}${label ? ` ${label}` : ''}` : ''
+    }`
   }
+
+  if (kind === 'status_reply') {
+    if (!text) return '💬 Respondió a tu estado'
+    const trimmed = text.length > 140 ? `${text.slice(0, 137)}…` : text
+    return `💬 Respondió a tu estado: ${trimmed}`
+  }
+
+  if (!text) return 'Nuevo mensaje'
   return text.length > 160 ? `${text.slice(0, 157)}…` : text
 }
 
@@ -537,8 +553,12 @@ Deno.serve(async (request) => {
         ? isFollowRequest
           ? 'Te envió una solicitud de seguimiento'
           : statusActivityPreview(record.kind, record.body)
-        : messagePreview(record.kind, record.body)
+        : messagePreview(record.kind, record.body, statusMeta)
 
+    const reactionKey =
+      !isActivity && record.kind === 'status_reaction'
+        ? String(statusMeta?.reaction ?? '')
+        : ''
     const data: Record<string, string> = {
       type: notificationType,
       sender_id: senderId,
@@ -546,7 +566,11 @@ Deno.serve(async (request) => {
       conversation_id: conversationId,
       // En actividad se usa el id del aviso también como message_id para que
       // las versiones antiguas de Fiun lo traten como un mensaje normal.
-      message_id: String(record.id ?? ''),
+      // En reacciones a estados se incluye el emoji para que un cambio de
+      // reacción genere un aviso nuevo y no se descarte como duplicado.
+      message_id: reactionKey
+        ? `${String(record.id ?? '')}:${reactionKey}`
+        : String(record.id ?? ''),
       nudge_id: isNudge ? String(record.id ?? '') : '',
       status_id: isActivity
         ? String(record.status_id ?? '')

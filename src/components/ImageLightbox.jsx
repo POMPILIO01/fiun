@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { downloadImage, shareImage } from '../utils/media'
+import '../styles/media-viewer.css'
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '⚡']
 

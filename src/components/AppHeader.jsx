@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   LogIn,
   LogOut,
@@ -15,11 +15,13 @@ import { APP_CONFIG } from '../config/appConfig'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
 import { useUpdate } from '../context/update'
-import AdminPanel from './AdminPanel'
-import ContactActionsSheet from './ContactActionsSheet'
-import ContactPickerPanel from './ContactPickerPanel'
-import PersonalizationPanel from './PersonalizationPanel'
-import SettingsPanel from './SettingsPanel'
+import { scheduleIdle } from '../utils/scheduling'
+
+const AdminPanel = lazy(() => import('./AdminPanel'))
+const ContactActionsSheet = lazy(() => import('./ContactActionsSheet'))
+const ContactPickerPanel = lazy(() => import('./ContactPickerPanel'))
+const PersonalizationPanel = lazy(() => import('./PersonalizationPanel'))
+const SettingsPanel = lazy(() => import('./SettingsPanel'))
 
 function HeaderActions({
   onAdmin,
@@ -44,6 +46,16 @@ function HeaderActions({
   useEffect(() => {
     if (!menuOpen) return undefined
 
+    // Al abrir el menú adelantamos los paneles en tiempo libre: el toque en
+    // Configuración o Personalizar responde sin esperar a descargar el chunk.
+    const cancelPreload = scheduleIdle(
+      () => {
+        import('./PersonalizationPanel').catch(() => {})
+        import('./SettingsPanel').catch(() => {})
+      },
+      { delay: 40, timeout: 600 },
+    )
+
     function handlePointerDown(event) {
       if (!menuRef.current?.contains(event.target)) {
         setMenuOpen(false)
@@ -65,6 +77,7 @@ function HeaderActions({
     window.addEventListener('popstate', handlePopState)
 
     return () => {
+      cancelPreload()
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('popstate', handlePopState)
@@ -317,33 +330,45 @@ export default function AppHeader() {
         />
       )}
 
-      {adminOpen && <AdminPanel onClose={() => setAdminOpen(false)} />}
+      {adminOpen && (
+        <Suspense fallback={null}>
+          <AdminPanel onClose={() => setAdminOpen(false)} />
+        </Suspense>
+      )}
 
       {personalizationOpen && (
-        <PersonalizationPanel
-          onClose={() => setPersonalizationOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <PersonalizationPanel
+            onClose={() => setPersonalizationOpen(false)}
+          />
+        </Suspense>
       )}
 
       {settingsOpen && (
-        <SettingsPanel onClose={() => setSettingsOpen(false)} />
+        <Suspense fallback={null}>
+          <SettingsPanel onClose={() => setSettingsOpen(false)} />
+        </Suspense>
       )}
 
       {searchOpen && (
-        <ContactPickerPanel
-          title="Buscar"
-          subtitle="Encuentra un contacto y abre su chat"
-          onClose={closeSearch}
-          onPick={handlePickContact}
-          onContactLongPress={setContactOptions}
-        />
+        <Suspense fallback={null}>
+          <ContactPickerPanel
+            title="Buscar"
+            subtitle="Encuentra un contacto y abre su chat"
+            onClose={closeSearch}
+            onPick={handlePickContact}
+            onContactLongPress={setContactOptions}
+          />
+        </Suspense>
       )}
 
       {contactOptions && (
-        <ContactActionsSheet
-          contact={contactOptions}
-          onClose={() => setContactOptions(null)}
-        />
+        <Suspense fallback={null}>
+          <ContactActionsSheet
+            contact={contactOptions}
+            onClose={() => setContactOptions(null)}
+          />
+        </Suspense>
       )}
     </header>
   )

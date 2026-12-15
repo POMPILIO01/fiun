@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import StatusBubbleCarousel from '../components/StatusBubbleCarousel'
-import StatusComposer from '../components/StatusComposer'
 import StatusOwnSpotlight from '../components/StatusOwnSpotlight'
 import StatusPencilIcon from '../components/StatusPencilIcon'
-import StatusQuickView from '../components/StatusQuickView'
 import { useApp } from '../context/AppContext'
 import {
   getStatusAuthorId,
   isStatusActive,
 } from '../utils/status'
+
+const StatusComposer = lazy(() => import('../components/StatusComposer'))
+const StatusQuickView = lazy(() => import('../components/StatusQuickView'))
 
 export default function StatusPage() {
   const {
@@ -125,19 +126,23 @@ export default function StatusPage() {
       </div>
 
       {composerOpen && (
-        <StatusComposer onClose={() => setComposerOpen(false)} />
+        <Suspense fallback={null}>
+          <StatusComposer onClose={() => setComposerOpen(false)} />
+        </Suspense>
       )}
 
       {quickStatus && (
-        <StatusQuickView
-          key={quickStatus.id}
-          status={quickStatus}
-          statuses={activeStatuses}
-          onClose={closeQuickStatus}
-          onOpenChat={(storeId) => {
-            openChatForStore(storeId)
-          }}
-        />
+        <Suspense fallback={null}>
+          <StatusQuickView
+            key={quickStatus.id}
+            status={quickStatus}
+            statuses={activeStatuses}
+            onClose={closeQuickStatus}
+            onOpenChat={(storeId) => {
+              openChatForStore(storeId)
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )

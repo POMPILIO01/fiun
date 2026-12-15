@@ -10,7 +10,6 @@ import {
   Hourglass,
   Loader2,
   MapPin,
-  MessageCircle,
   MoreVertical,
   Music2,
   Send,
@@ -23,8 +22,13 @@ import {
 } from 'lucide-react'
 import { getStatusBackground } from '../config/statusPalettes'
 import { STATUS_REACTIONS } from '../config/statusReactions'
+import SafeVideo from './SafeVideo'
 import { useApp } from '../context/AppContext'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
+import {
+  subscribeToStatusReactions,
+  unsubscribeFromStatusReactions,
+} from '../services/statuses'
 import { formatChatListTime } from '../utils/format'
 import { downloadMedia, downloadTextFile } from '../utils/media'
 import {
@@ -32,6 +36,7 @@ import {
   formatStatusRelativeTime,
   getStatusAuthorId,
   getStatusTextFontSize,
+  statusAllowsDownload,
 } from '../utils/status'
 import ContactAvatar from './ContactAvatar'
 import StatusShareSheet from './StatusShareSheet'
@@ -52,15 +57,6 @@ function getCommentEmoji(name) {
   return String(name ?? '').trim().charAt(0).toUpperCase() || '💬'
 }
 
-function commentContact(comment) {
-  return {
-    name: comment.author,
-    photo: comment.photo,
-    emoji: getCommentEmoji(comment.author),
-    accent: '#0b6fd1',
-  }
-}
-
 function getFirstName(name) {
   return String(name ?? '').trim().split(/\s+/)[0] || 'esta persona'
 }
@@ -72,14 +68,14 @@ export default function StatusQuickView({
   onOpenChat,
 }) {
   const {
-    addStatusComment,
     currentUser,
     deleteStatus,
-    getStatusComments,
     getStatusReactions,
     getStatusViewers,
     markStatusViewed,
     reactToStatus,
+    remoteChatsEnabled,
+    replyToStatus,
     sendNudgeToStore,
     showToast,
   } = useApp()
@@ -106,10 +102,8 @@ export default function StatusQuickView({
   )
   const [index, setIndex] = useState(initialIndex)
   const [reactions, setReactions] = useState(EMPTY_REACTIONS)
-  const [comments, setComments] = useState([])
-  const [commentDraft, setCommentDraft] = useState('')
-  const [commentsOpen, setCommentsOpen] = useState(false)
-  const [postingComment, setPostingComment] = useState(false)
+  const [replyDraft, setReplyDraft] = useState('')
+  const [postingReply, setPostingReply] = useState(false)
   const [viewersOpen, setViewersOpen] = useState(false)
   const [viewers, setViewers] = useState([])
   const [viewersLoading, setViewersLoading] = useState(false)
@@ -127,12 +121,14 @@ export default function StatusQuickView({
   const closeButtonRef = useRef(null)
   const surfaceRef = useRef(null)
   const videoRef = useRef(null)
+  const registerVideoElement = useCallback((node) => {
+    videoRef.current = node
+  }, [])
   const replyInputRef = useRef(null)
   const emojiButtonRef = useRef(null)
   const emojiPopRef = useRef(null)
   const touchRef = useRef(null)
   const suppressClickRef = useRef(0)
-  const commentsListRef = useRef(null)
   const holdTimerRef = useRef(0)
   const holdPointerIdRef = useRef(null)
   const holdTriggeredRef = useRef(false)
@@ -145,22 +141,22 @@ export default function StatusQuickView({
   const activeIndex = Math.min(index, viewerList.length - 1)
   const activeStatus = viewerList[activeIndex] ?? status
   const isOwn = activeStatus.userId === currentUser.id
+  const canDownload = isOwn || statusAllowsDownload(activeStatus)
   const isVideo = Boolean(activeStatus.video)
   const isImage = Boolean(activeStatus.image)
   const isTextOnly = !isVideo && !isImage
   const hasCaption = !isTextOnly && Boolean(activeStatus.text)
   const views = Math.max(0, Number(activeStatus.views) || 0)
-  const isTypingReply = replyFocused || Boolean(commentDraft.trim())
+  const isTypingReply = replyFocused || Boolean(replyDraft.trim())
   const canReply = !isOwn && Boolean(activeStatus.storeId)
   const interactionPaused =
     menuOpen ||
-    commentsOpen ||
     viewersOpen ||
     deleteOpen ||
     shareOpen ||
     emojiPickerOpen ||
     replyFocused ||
-    Boolean(commentDraft.trim())
+    Boolean(replyDraft.trim())
   // Mantener presionado el estado pausa el tiempo y el vídeo hasta soltarlo.
   const playbackPaused = interactionPaused || holding
   // Primero se intenta el archivo cacheado localmente; si aún no está, se usa
@@ -189,35 +185,30 @@ export default function StatusQuickView({
     if (activeStatus?.id) markStatusViewed(activeStatus.id)
   }, [activeStatus?.id, markStatusViewed])
 
-  // Carga las interacciones del estado que se está mostrando.
+  // Carga las reacciones del estado y las mantiene sincronizadas en tiempo real.
   useEffect(() => {
     let active = true
+    const statusId = activeStatus?.id
 
-    if (!activeStatus?.id) return undefined
+    if (!statusId) return undefined
 
-    getStatusReactions(activeStatus.id).then((next) => {
-      if (active) setReactions(next ?? EMPTY_REACTIONS)
-    })
-    getStatusComments(activeStatus.id).then((next) => {
-      if (active) setComments(Array.isArray(next) ? next : [])
-    })
+    function loadReactions() {
+      getStatusReactions(statusId).then((next) => {
+        if (active) setReactions(next ?? EMPTY_REACTIONS)
+      })
+    }
+
+    loadReactions()
+
+    const channel = remoteChatsEnabled
+      ? subscribeToStatusReactions(statusId, loadReactions)
+      : null
 
     return () => {
       active = false
+      if (channel) unsubscribeFromStatusReactions(channel)
     }
-  }, [activeStatus?.id, getStatusComments, getStatusReactions])
-
-  useEffect(() => {
-    if (!commentsOpen) return
-    const list = commentsListRef.current
-    if (!list) return
-
-    const frame = window.requestAnimationFrame(() => {
-      list.scrollTop = list.scrollHeight
-    })
-
-    return () => window.cancelAnimationFrame(frame)
-  }, [comments.length, commentsOpen])
+  }, [activeStatus?.id, getStatusReactions, remoteChatsEnabled])
 
   // Cierra el selector de emojis al tocar fuera de él.
   useEffect(() => {
@@ -245,16 +236,14 @@ export default function StatusQuickView({
     holdTriggeredRef.current = false
     setHolding(false)
     setMenuOpen(false)
-    setCommentsOpen(false)
     setViewersOpen(false)
     setDeleteOpen(false)
     setShareOpen(false)
     setEmojiPickerOpen(false)
     setReplyFocused(false)
     replyInputRef.current?.blur()
-    setCommentDraft('')
+    setReplyDraft('')
     setReactions(EMPTY_REACTIONS)
-    setComments([])
   }, [])
 
   const goNext = useCallback(() => {
@@ -414,11 +403,6 @@ export default function StatusQuickView({
           return
         }
 
-        if (commentsOpen) {
-          setCommentsOpen(false)
-          return
-        }
-
         onClose()
         return
       }
@@ -439,7 +423,6 @@ export default function StatusQuickView({
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [
-    commentsOpen,
     deleteOpen,
     emojiPickerOpen,
     goNext,
@@ -501,7 +484,6 @@ export default function StatusQuickView({
   async function handleOpenViewers() {
     setMenuOpen(false)
     setViewersOpen(true)
-    setCommentsOpen(false)
     setViewersLoading(true)
 
     const list = await getStatusViewers(activeStatus.id)
@@ -509,31 +491,35 @@ export default function StatusQuickView({
     setViewersLoading(false)
   }
 
-  function handleOpenComments() {
-    setMenuOpen(false)
-    setCommentsOpen(true)
-    setViewersOpen(false)
-
-    getStatusComments(activeStatus.id).then((next) => {
-      setComments(Array.isArray(next) ? next : [])
-    })
-  }
-
   async function handleReaction(reaction) {
     if (isOwn || reactionBusy) return
 
-    setReactionBusy(true)
-    const next = await reactToStatus(activeStatus.id, reaction)
-    if (next) {
-      setReactions(next)
-      const option = STATUS_REACTIONS.find((item) => item.key === reaction)
+    const option = STATUS_REACTIONS.find((item) => item.key === reaction)
+
+    // Repetir el mismo gesto no vuelve a enviar ni acumula reacciones.
+    if (reactions.mine === reaction) {
       showToast(
-        next.mine === reaction
-          ? `${option?.label ?? 'Reacción'} enviada.`
-          : 'Reacción quitada.',
+        `Ya reaccionaste con ${option?.emoji ?? ''} ${
+          option?.label ?? 'esta reacción'
+        }.`,
       )
+      return
     }
-    setReactionBusy(false)
+
+    setReactionBusy(true)
+    try {
+      const next = await reactToStatus(activeStatus.id, reaction)
+      if (next) {
+        setReactions(next)
+        showToast(
+          `Reaccionaste con ${option?.emoji ?? ''} ${
+            option?.label ?? 'esta reacción'
+          }.`,
+        )
+      }
+    } finally {
+      setReactionBusy(false)
+    }
   }
 
   async function handleNudge() {
@@ -548,29 +534,31 @@ export default function StatusQuickView({
   }
 
   function handlePickEmoji(emoji) {
-    setCommentDraft((previous) => `${previous}${emoji}`.slice(0, 280))
+    setReplyDraft((previous) => `${previous}${emoji}`.slice(0, 280))
     setEmojiPickerOpen(false)
     setReplyFocused(true)
     window.requestAnimationFrame(() => replyInputRef.current?.focus())
   }
 
-  async function handleCommentSubmit(event) {
+  async function handleReplySubmit(event) {
     event.preventDefault()
 
-    const body = commentDraft.trim()
-    if (!body || postingComment) return
+    const body = replyDraft.trim()
+    if (!body || postingReply || !canReply) return
 
-    setPostingComment(true)
-    const comment = await addStatusComment(activeStatus.id, body)
-    if (comment) {
-      setComments((previous) => [...previous, comment])
-      setCommentDraft('')
-      setEmojiPickerOpen(false)
-      setReplyFocused(false)
-      replyInputRef.current?.blur()
-      showToast('Respuesta enviada.')
+    setPostingReply(true)
+    try {
+      const message = await replyToStatus(activeStatus, body)
+      if (message) {
+        setReplyDraft('')
+        setEmojiPickerOpen(false)
+        setReplyFocused(false)
+        replyInputRef.current?.blur()
+        showToast(`Respuesta enviada a ${getFirstName(activeStatus.author)}.`)
+      }
+    } finally {
+      setPostingReply(false)
     }
-    setPostingComment(false)
   }
 
   async function handleDownloadStatus() {
@@ -815,10 +803,13 @@ export default function StatusQuickView({
             {activeStatus.text}
           </p>
         ) : isVideo ? (
-          <video
+          <SafeVideo
             key={activeStatus.id}
-            ref={videoRef}
+            videoRef={registerVideoElement}
+            posterKey={activeStatus.id}
+            posterSrc={videoSrc}
             className="status-viewer__media"
+            posterClassName="status-viewer__media-poster video-guard-poster"
             src={videoSrc ?? undefined}
             autoPlay
             playsInline
@@ -1071,7 +1062,7 @@ export default function StatusQuickView({
 
               <form
                 className="status-viewer__reply-form"
-                onSubmit={handleCommentSubmit}
+                onSubmit={handleReplySubmit}
               >
                 <label className="sr-only" htmlFor="status-reply-input">
                   Responder al estado de {activeStatus.author}
@@ -1080,8 +1071,8 @@ export default function StatusQuickView({
                   ref={replyInputRef}
                   id="status-reply-input"
                   type="text"
-                  value={commentDraft}
-                  onChange={(event) => setCommentDraft(event.target.value)}
+                  value={replyDraft}
+                  onChange={(event) => setReplyDraft(event.target.value)}
                   onFocus={() => setReplyFocused(true)}
                   onBlur={() => setReplyFocused(false)}
                   placeholder={`Responder a ${getFirstName(activeStatus.author)}…`}
@@ -1094,10 +1085,10 @@ export default function StatusQuickView({
                   <button
                     type="submit"
                     className="status-viewer__reply-send"
-                    disabled={!commentDraft.trim() || postingComment}
+                    disabled={!replyDraft.trim() || postingReply}
                     aria-label="Enviar respuesta"
                   >
-                    {postingComment ? (
+                    {postingReply ? (
                       <Loader2
                         size={17}
                         className="status-viewer__spin"
@@ -1208,47 +1199,33 @@ export default function StatusQuickView({
               </span>
             </div>
 
-            <button
-              type="button"
-              role="menuitem"
-              className="status-viewer__menu-item"
-              onClick={handleDownloadStatus}
-              disabled={downloading}
-              aria-label={
-                isVideo
-                  ? 'Descargar el vídeo de este estado'
-                  : isImage
-                    ? 'Descargar la foto de este estado'
-                    : 'Descargar el texto de este estado'
-              }
-            >
-              {downloading ? (
-                <Loader2
-                  size={17}
-                  className="status-viewer__spin"
-                  aria-hidden="true"
-                />
-              ) : (
-                <Download size={17} aria-hidden="true" />
-              )}
-              <span>{downloading ? 'Descargando…' : 'Descargar'}</span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              className={`status-viewer__menu-item ${
-                commentsOpen ? 'is-active' : ''
-              }`.trim()}
-              onClick={handleOpenComments}
-              aria-label={`Ver y escribir comentarios, ${comments.length} ${
-                comments.length === 1 ? 'comentario' : 'comentarios'
-              }`}
-            >
-              <MessageCircle size={17} aria-hidden="true" />
-              <span>Comentarios</span>
-              <em>{comments.length}</em>
-            </button>
+            {canDownload && (
+              <button
+                type="button"
+                role="menuitem"
+                className="status-viewer__menu-item"
+                onClick={handleDownloadStatus}
+                disabled={downloading}
+                aria-label={
+                  isVideo
+                    ? 'Descargar el vídeo de este estado'
+                    : isImage
+                      ? 'Descargar la foto de este estado'
+                      : 'Descargar el texto de este estado'
+                }
+              >
+                {downloading ? (
+                  <Loader2
+                    size={17}
+                    className="status-viewer__spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Download size={17} aria-hidden="true" />
+                )}
+                <span>{downloading ? 'Descargando…' : 'Descargar'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1259,7 +1236,6 @@ export default function StatusQuickView({
               onClick={() => {
                 setMenuOpen(false)
                 setShareOpen(true)
-                setCommentsOpen(false)
                 setViewersOpen(false)
               }}
               aria-label="Compartir este estado en Facebook, TikTok, Instagram u otras apps"
@@ -1289,108 +1265,6 @@ export default function StatusQuickView({
               Toca para avanzar · Desliza para cambiar · Abajo para cerrar
             </span>
           </div>
-        </div>
-      )}
-
-      {commentsOpen && (
-        <div
-          className="status-viewer__sheet-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setCommentsOpen(false)
-          }}
-        >
-          <section
-            className="status-viewer__sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Comentarios del estado de ${activeStatus.author}`}
-          >
-            <header className="status-viewer__sheet-head">
-              <div>
-                <h3>Comentarios</h3>
-                <p>
-                  {comments.length === 0
-                    ? `Sé la primera persona en comentar a ${activeStatus.author}`
-                    : `${comments.length} ${
-                        comments.length === 1 ? 'comentario' : 'comentarios'
-                      } en este estado`}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="status-viewer__sheet-close"
-                onClick={() => setCommentsOpen(false)}
-                aria-label="Cerrar comentarios"
-              >
-                <X size={20} aria-hidden="true" />
-              </button>
-            </header>
-
-            <div className="status-viewer__sheet-body" ref={commentsListRef}>
-              {comments.length === 0 ? (
-                <div className="status-viewer__sheet-empty">
-                  <MessageCircle size={26} aria-hidden="true" />
-                  <strong>Aún no hay comentarios</strong>
-                  <span>Escribe el primero aquí abajo.</span>
-                </div>
-              ) : (
-                <div className="status-viewer__comment-list">
-                  {comments.map((comment) => (
-                    <article className="status-comment" key={comment.id}>
-                      <ContactAvatar
-                        contact={commentContact(comment)}
-                        size="sm"
-                      />
-                      <div className="status-comment__body">
-                        <header>
-                          <strong>{comment.author}</strong>
-                          <time dateTime={comment.createdAt}>
-                            {formatChatListTime(comment.createdAt)}
-                          </time>
-                        </header>
-                        <p>{comment.body}</p>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <form
-              className="status-viewer__comment-form"
-              onSubmit={handleCommentSubmit}
-            >
-              <label className="sr-only" htmlFor="status-comment-input">
-                Comentar el estado de {activeStatus.author}
-              </label>
-              <input
-                id="status-comment-input"
-                type="text"
-                value={commentDraft}
-                onChange={(event) => setCommentDraft(event.target.value)}
-                placeholder={`Comenta el estado de ${activeStatus.author}…`}
-                maxLength={280}
-                autoComplete="off"
-                enterKeyHint="send"
-              />
-              <button
-                type="submit"
-                className="status-viewer__comment-send"
-                disabled={!commentDraft.trim() || postingComment}
-                aria-label="Enviar comentario"
-              >
-                {postingComment ? (
-                  <Loader2
-                    size={18}
-                    className="status-viewer__spin"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Send size={18} aria-hidden="true" />
-                )}
-              </button>
-            </form>
-          </section>
         </div>
       )}
 

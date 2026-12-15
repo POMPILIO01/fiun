@@ -3,12 +3,14 @@ import { Check, Eye, Images, Volume2, VolumeX } from 'lucide-react'
 import { STATUS_SLIDER_INTERVAL_MS } from '../config/statusConfig'
 import { getStatusBackground } from '../config/statusPalettes'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
+import useVideoPoster from '../hooks/useVideoPoster'
 import { formatChatListTime } from '../utils/format'
 import {
   formatStatusExpiry,
   getStatusTextFontSize,
 } from '../utils/status'
 import ContactAvatar from './ContactAvatar'
+import SafeVideo from './SafeVideo'
 
 function formatStatusAge(isoDate) {
   if (!isoDate) return ''
@@ -41,30 +43,29 @@ function StatusSlideMedia({
 }) {
   const videoSrc = useStatusMediaUrl(status, 'video')
   const imageSrc = useStatusMediaUrl(status, 'image')
+  const videoPoster = useVideoPoster(status?.id ?? '', videoSrc)
 
   if (status.video) {
     const videoKey = isClone ? `clone-${status.id}` : status.id
 
     return (
       <>
-        <video
-          ref={(element) => registerVideo(`${videoKey}__bg`, element)}
-          className="status-slide__backdrop"
-          src={videoSrc ?? undefined}
-          loop
-          playsInline
-          muted
-          preload="auto"
-          aria-hidden="true"
-          tabIndex={-1}
-          onCanPlay={(event) => {
-            if (!active || paused) return
-            event.currentTarget.play?.().catch(() => {})
-          }}
-        />
-        <video
-          ref={(element) => registerVideo(videoKey, element)}
+        {videoPoster && (
+          <img
+            className="status-slide__backdrop"
+            src={videoPoster}
+            alt=""
+            aria-hidden="true"
+            draggable="false"
+          />
+        )}
+        <SafeVideo
+          videoRef={(element) => registerVideo(videoKey, element)}
+          poster={videoPoster}
+          posterKey={status.id}
+          posterSrc={videoSrc}
           className="status-slide__video"
+          posterClassName="status-slide__video-poster video-guard-poster"
           src={videoSrc ?? undefined}
           loop
           playsInline
@@ -139,13 +140,9 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
   // silenciado y se activa únicamente cuando la persona toca el altavoz.
   useEffect(() => {
     videoRefs.current.forEach((video, key) => {
-      const isBackdrop = key.endsWith('__bg')
-      video.muted = isBackdrop ? true : !soundEnabled
+      video.muted = !soundEnabled
 
-      if (
-        paused ||
-        (key !== activeTrackKey && key !== `${activeTrackKey}__bg`)
-      ) {
+      if (paused || key !== activeTrackKey) {
         video.pause()
         return
       }

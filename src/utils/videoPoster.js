@@ -1,19 +1,94 @@
 /**
  * Miniaturas reales para los vídeos de los estados.
  *
- * En el WebView de Android un `<video>` pequeño y pausado puede quedarse en
- * gris porque el fotograma no llega a pintarse. Para evitarlo extraemos un
- * fotograma con canvas (normalmente desde el archivo ya cacheado) y lo
- * devolvemos como imagen JPEG en data URL. Si el navegador no permite
- * capturarlo, la interfaz puede mostrar el vídeo en reproducción silenciada.
+ * En el WebView de Android un `<video>` sin póster muestra el póster nativo
+ * gris con un triángulo de play mientras decodifica el primer fotograma. Para
+ * evitarlo extraemos un fotograma real con canvas (normalmente desde el
+ * archivo ya cacheado) y lo devolvemos como imagen JPEG en data URL. La
+ * miniatura se guarda en memoria y en localStorage para que aparezca al
+ * instante incluso después de cerrar y volver a abrir la app.
  */
 
 const POSTER_CACHE_LIMIT = 80
+const STORED_POSTER_LIMIT = 24
+const STORED_POSTER_MAX_CHARS = 1_800_000
+const POSTER_STORAGE_KEY = 'fiun-video-posters-v1'
 const CAPTURE_TIMEOUT_MS = 6000
+const CAPTURE_CONCURRENCY = 2
 const POSTER_MAX_SIDE = 400
+
+/** Póster oscuro mínimo: sustituye al póster nativo gris de Android. */
+export const VIDEO_PLACEHOLDER_POSTER = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#12324e"/><stop offset="1" stop-color="#04101c"/></linearGradient></defs><rect width="16" height="9" fill="url(#g)"/></svg>',
+)}`
 
 const posters = new Map()
 const pendingCaptures = new Map()
+const captureQueue = []
+let activeCaptures = 0
+let storageLoaded = false
+
+function shouldPersistPoster(key) {
+  return Boolean(
+    key && !String(key).startsWith('composer:') && !String(key).startsWith('local:'),
+  )
+}
+
+function loadStoredPosters() {
+  if (storageLoaded || typeof window === 'undefined') return
+  storageLoaded = true
+
+  try {
+    const raw = window.localStorage.getItem(POSTER_STORAGE_KEY)
+    if (!raw) return
+
+    const stored = JSON.parse(raw)
+    if (!Array.isArray(stored)) return
+
+    for (const item of stored) {
+      if (
+        item &&
+        typeof item.key === 'string' &&
+        typeof item.poster === 'string' &&
+        item.poster.startsWith('data:image/')
+      ) {
+        posters.set(item.key, item.poster)
+      }
+    }
+  } catch {
+    // Sin almacenamiento o con datos corruptos: se regenera la miniatura.
+  }
+}
+
+function persistPosters() {
+  if (typeof window === 'undefined') return
+
+  try {
+    const entries = [...posters.entries()].filter(([key]) =>
+      shouldPersistPoster(key),
+    )
+    const kept = []
+    let total = 0
+
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const [key, poster] = entries[index]
+      if (kept.length >= STORED_POSTER_LIMIT) break
+      if (total + poster.length > STORED_POSTER_MAX_CHARS && kept.length > 0) {
+        continue
+      }
+
+      kept.unshift([key, poster])
+      total += poster.length
+    }
+
+    window.localStorage.setItem(
+      POSTER_STORAGE_KEY,
+      JSON.stringify(kept.map(([key, poster]) => ({ key, poster }))),
+    )
+  } catch {
+    // Cuota llena o almacenamiento restringido: la miniatura sigue en memoria.
+  }
+}
 
 function rememberPoster(key, poster) {
   if (!key || !poster) return
@@ -25,10 +100,13 @@ function rememberPoster(key, poster) {
     const oldestKey = posters.keys().next().value
     posters.delete(oldestKey)
   }
+
+  if (shouldPersistPoster(key)) persistPosters()
 }
 
 /** Devuelve la miniatura ya generada para un estado, si existe. */
 export function getCachedVideoPoster(key) {
+  loadStoredPosters()
   return (key && posters.get(key)) || ''
 }
 
@@ -190,7 +268,14 @@ function captureVideoPoster(src) {
     }
     video.onerror = () => finish('')
 
-    video.crossOrigin = 'anonymous'
+    if (
+      /^https?:/i.test(src) &&
+      typeof location !== 'undefined' &&
+      !src.startsWith(location.origin)
+    ) {
+      video.crossOrigin = 'anonymous'
+    }
+
     video.muted = true
     video.defaultMuted = true
     video.playsInline = true
@@ -214,6 +299,28 @@ function captureVideoPoster(src) {
   })
 }
 
+function drainCaptureQueue() {
+  while (activeCaptures < CAPTURE_CONCURRENCY && captureQueue.length > 0) {
+    const task = captureQueue.shift()
+    activeCaptures += 1
+
+    captureVideoPoster(task.src)
+      .catch(() => '')
+      .then((poster) => task.resolve(poster))
+      .finally(() => {
+        activeCaptures -= 1
+        drainCaptureQueue()
+      })
+  }
+}
+
+function scheduleCapture(src) {
+  return new Promise((resolve) => {
+    captureQueue.push({ src, resolve })
+    drainCaptureQueue()
+  })
+}
+
 /**
  * Obtiene (o genera una sola vez) la miniatura de un vídeo de estado.
  * `key` debe identificar al estado para poder reutilizarla al volver a pintar.
@@ -221,14 +328,14 @@ function captureVideoPoster(src) {
 export function getStatusVideoPoster(key, src) {
   if (!key || !src) return Promise.resolve('')
 
-  const cached = posters.get(key)
+  const cached = getCachedVideoPoster(key)
   if (cached) return Promise.resolve(cached)
 
   const captureKey = `${key}|${src}`
   const inFlight = pendingCaptures.get(captureKey)
   if (inFlight) return inFlight
 
-  const job = captureVideoPoster(src)
+  const job = scheduleCapture(src)
     .then((poster) => {
       if (poster) rememberPoster(key, poster)
       return poster
@@ -240,4 +347,16 @@ export function getStatusVideoPoster(key, src) {
 
   pendingCaptures.set(captureKey, job)
   return job
+}
+
+/**
+ * Genera en segundo plano las miniaturas de todos los estados de vídeo para
+ * que, al abrir la app o el visor, el primer fotograma ya esté disponible.
+ */
+export function prefetchStatusVideoPosters(statuses = []) {
+  for (const status of statuses ?? []) {
+    if (!status?.id || !status.video) continue
+    if (getCachedVideoPoster(status.id)) continue
+    getStatusVideoPoster(status.id, status.video).catch(() => {})
+  }
 }

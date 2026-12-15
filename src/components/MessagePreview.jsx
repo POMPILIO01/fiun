@@ -1,6 +1,10 @@
-import { BellRing, Image as ImageIcon, MapPin, Mic } from 'lucide-react'
+import { BellRing, Image as ImageIcon, MapPin, Mic, Video } from 'lucide-react'
 import { formatAudioTime } from '../utils/audio'
-import { locationUrlFromText, messagePreview } from '../utils/chat'
+import {
+  isVideoMessage,
+  locationUrlFromText,
+  messagePreview,
+} from '../utils/chat'
 
 /** Texto corto de la cita que se conserva al reenviar una respuesta. */
 function quotePreview(quote) {
@@ -8,6 +12,9 @@ function quotePreview(quote) {
 
   if (quote.kind === 'audio') return 'Nota de voz'
   if (quote.kind === 'image') return 'Foto'
+  if (quote.kind === 'video' || quote.kind === 'file') {
+    return quote.body && quote.body !== 'Vídeo' ? quote.body : 'Vídeo'
+  }
   if (quote.kind === 'status_reaction') {
     return String(quote.body ?? '').trim() || 'Reacción a una publicación'
   }
@@ -49,6 +56,15 @@ export default function MessagePreview({ message, variant = 'inline' }) {
           </span>
         )}
         <span className="message-preview__label">Foto</span>
+      </>
+    )
+  } else if (kind === 'video' || (kind === 'file' && isVideoMessage(message))) {
+    content = (
+      <>
+        <span className="message-preview__icon" aria-hidden="true">
+          <Video size={15} />
+        </span>
+        <span className="message-preview__label">Vídeo</span>
       </>
     )
   } else if (kind === 'audio') {

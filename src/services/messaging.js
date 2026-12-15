@@ -16,7 +16,7 @@ export const CONVERSATION_COLUMNS = `
   updated_at,
   participants:conversation_participants(
     profile:profiles!conversation_participants_profile_id_fkey(
-      id, username, full_name, avatar_url, banner_url, status, status_message, last_seen_at
+      id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at
     )
   )
 `
@@ -61,6 +61,7 @@ export function mapMessage(row, reactions = []) {
     reactions: Array.isArray(reactions) ? reactions : [],
     sentAt: row.created_at,
     status: messageStatus(row),
+    deletedAt: row.deleted_at ?? null,
   }
 }
 
@@ -85,7 +86,9 @@ export function mapProfileToContact(profile) {
     name,
     username: profile.username ?? null,
     photo: profile.avatar_url ?? '',
+    photoOriginal: profile.avatar_original_url || profile.avatar_url || '',
     banner: profile.banner_url ?? '',
+    bannerOriginal: profile.banner_original_url || profile.banner_url || '',
     emoji: name.charAt(0).toUpperCase(),
     accent: '#0b6fd1',
     online: status === 'online',
@@ -220,6 +223,33 @@ export async function sendTextMessage(
       ...(replyToId ? { reply_to_id: replyToId } : {}),
       ...(forwarded ? { forwarded: true } : {}),
       ...(forwardQuote ? { forward_quote: forwardQuote } : {}),
+    })
+    .select(MESSAGE_COLUMNS)
+    .single()
+
+  if (error) throw error
+  return data
+}
+
+/**
+ * Envía una respuesta a un estado como mensaje de chat con la vista previa de
+ * la publicación original. El trigger de `messages` avisa al dueño del estado.
+ */
+export async function createStatusReplyMessage(
+  conversationId,
+  senderId,
+  body,
+  statusMeta,
+) {
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from('messages')
+    .insert({
+      conversation_id: conversationId,
+      sender_id: senderId,
+      kind: 'status_reply',
+      body,
+      status_meta: statusMeta,
     })
     .select(MESSAGE_COLUMNS)
     .single()
@@ -484,6 +514,147 @@ export async function createImageMessage(
   return data
 }
 
+const CHAT_VIDEO_MAX_BYTES = 50 * 1024 * 1024
+const CHAT_VIDEO_MIME_TYPES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
+  'video/quicktime',
+  'video/3gpp',
+  'video/x-matroska',
+  'video/x-m4v',
+])
+
+function chatVideoExtension(mimeType, fileName) {
+  const base = String(mimeType ?? '').toLowerCase().split(';')[0].trim()
+
+  if (base.includes('quicktime')) return 'mov'
+  if (base.includes('webm')) return 'webm'
+  if (base.includes('matroska')) return 'mkv'
+  if (base.includes('3gpp')) return '3gp'
+  if (base.includes('ogg')) return 'ogv'
+  if (base.includes('mp4') || base.includes('m4v')) return 'mp4'
+
+  const fromName = String(fileName ?? '').includes('.')
+    ? String(fileName).split('.').pop().toLowerCase()
+    : ''
+  if (/^[a-z0-9]{2,5}$/.test(fromName)) return fromName
+
+  return 'mp4'
+}
+
+/** Sube un vídeo del chat al bucket público `chat_media`. */
+export async function uploadChatVideo(userId, conversationId, file) {
+  if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
+  if (!file) throw new Error('No hay vídeo para enviar.')
+
+  const mimeType = String(file.type ?? '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim()
+
+  if (!CHAT_VIDEO_MIME_TYPES.has(mimeType)) {
+    throw new Error(
+      'Este formato de vídeo no es compatible. Usa MP4, WEBM, MOV o 3GP.',
+    )
+  }
+
+  if (file.size > CHAT_VIDEO_MAX_BYTES) {
+    throw new Error('El vídeo supera los 50 MB. Elige un vídeo más ligero.')
+  }
+
+  const extension = chatVideoExtension(mimeType, file.name)
+  let lastError = null
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await wait(600 * attempt)
+
+    const path = `${userId}/${conversationId}/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}.${extension}`
+
+    const { error } = await supabase.storage
+      .from('chat_media')
+      .upload(path, file, {
+        contentType: mimeType,
+        cacheControl: '3600',
+        upsert: false,
+      })
+
+    if (!error) {
+      const { data } = supabase.storage.from('chat_media').getPublicUrl(path)
+      return data.publicUrl
+    }
+
+    lastError = error
+    if (!isNetworkError(error)) break
+  }
+
+  if (isNetworkError(lastError)) {
+    throw new Error(
+      'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.',
+    )
+  }
+
+  const storageMessage = String(lastError?.message ?? '')
+  const storageCode = String(lastError?.errorCode ?? '')
+
+  if (
+    storageCode === 'InvalidMimeType' ||
+    /mime type|invalid_mime_type/i.test(storageMessage)
+  ) {
+    throw new Error('El servidor no aceptó el formato de ese vídeo.')
+  }
+
+  if (/exceeded the maximum allowed size|payload too large/i.test(storageMessage)) {
+    throw new Error('El vídeo es demasiado grande. Elige uno más ligero.')
+  }
+
+  throw lastError ?? new Error('No se pudo subir el vídeo.')
+}
+
+/** Guarda un archivo (por ejemplo un vídeo) ya subido y devuelve la fila real. */
+export async function createFileMessage(
+  conversationId,
+  senderId,
+  {
+    attachmentUrl,
+    body = 'Archivo',
+    fileName = '',
+    mimeType = '',
+    mediaType = 'file',
+    replyToId = null,
+    forwarded = false,
+    forwardQuote = null,
+  } = {},
+) {
+  if (!attachmentUrl) throw new Error('Falta el archivo adjunto.')
+
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from('messages')
+    .insert({
+      conversation_id: conversationId,
+      sender_id: senderId,
+      kind: 'file',
+      body,
+      attachment_url: attachmentUrl,
+      status_meta: {
+        mediaType,
+        fileName,
+        mimeType,
+      },
+      ...(replyToId ? { reply_to_id: replyToId } : {}),
+      ...(forwarded ? { forwarded: true } : {}),
+      ...(forwardQuote ? { forward_quote: forwardQuote } : {}),
+    })
+    .select(MESSAGE_COLUMNS)
+    .single()
+
+  if (error) throw error
+  return data
+}
+
 /** Envía un zumbido (nudge) que hace vibrar y sonar la app de la otra persona. */
 export async function sendNudgeMessage(conversationId, senderId) {
   const client = requireSupabase()
@@ -557,6 +728,28 @@ export async function markConversationRead(conversationId) {
   })
 
   if (error) throw error
+}
+
+/**
+ * Marca como eliminados para todos los mensajes propios indicados. La RLS de
+ * `messages` solo permite actualizar filas cuyo `sender_id` coincide con la
+ * cuenta autenticada, así que nunca se pueden borrar mensajes ajenos.
+ */
+export async function deleteMessagesForEveryone(senderId, messageIds) {
+  const ids = [...new Set(messageIds ?? [])].filter(Boolean)
+  if (!senderId || ids.length === 0) return []
+
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from('messages')
+    .update({ deleted_at: new Date().toISOString() })
+    .in('id', ids)
+    .eq('sender_id', senderId)
+    .is('deleted_at', null)
+    .select('id')
+
+  if (error) throw error
+  return (data ?? []).map((row) => row.id)
 }
 
 /** Elimina una conversación directa y sus mensajes (solo su creador). */

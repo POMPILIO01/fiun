@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   BellRing,
@@ -13,16 +13,18 @@ import {
   Type,
 } from 'lucide-react'
 import { normalizeStatusBackground } from '../config/statusPalettes'
-import { locationUrlFromText } from '../utils/chat'
+import useVideoPoster from '../hooks/useVideoPoster'
+import { isVideoMessage, locationUrlFromText } from '../utils/chat'
 import { formatTime } from '../utils/format'
 import {
-  getStatusReactionMeta,
+  getStatusMessageMeta,
   statusReactionSentence,
 } from '../utils/status'
 import AudioMessagePlayer from './AudioMessagePlayer'
-import ImageLightbox from './ImageLightbox'
 import MessagePreview from './MessagePreview'
 import MessageReactionPicker from './MessageReactionPicker'
+
+const ImageLightbox = lazy(() => import('./ImageLightbox'))
 
 const SWIPE_SLOP = 8
 const SWIPE_TRIGGER = 64
@@ -31,6 +33,7 @@ const SWIPE_HARD_LIMIT = 120
 const LONG_PRESS_MS = 480
 const LONG_PRESS_TOLERANCE = 12
 const CLICK_SUPPRESS_MS = 700
+const AUDIO_SEEK_GUARD_MS = 360
 
 function resistSwipe(dx) {
   const distance = Math.abs(dx)
@@ -60,6 +63,28 @@ function StatusIcon({ status }) {
   if (status === 'pending') return <Clock3 size={12} aria-hidden="true" />
   if (status === 'failed') return <AlertCircle size={12} aria-hidden="true" />
   return <Check size={12} strokeWidth={2.6} aria-hidden="true" />
+}
+
+/** Miniatura real del estado de vídeo reaccionado; nunca usa el póster nativo. */
+function StatusReactionVideoThumb({ statusId, src }) {
+  const poster = useVideoPoster(statusId || src || '', src)
+
+  if (poster) {
+    return (
+      <img
+        className="status-reaction__thumb-image"
+        src={poster}
+        alt=""
+        draggable={false}
+      />
+    )
+  }
+
+  return (
+    <span className="status-reaction__thumb-fallback status-reaction__thumb-fallback--video">
+      <Play size={17} fill="currentColor" />
+    </span>
+  )
 }
 
 function renderText(text) {
@@ -104,6 +129,8 @@ export default function MessageBubble({
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const [imageFailed, setImageFailed] = useState(false)
   const [reactionAnchor, setReactionAnchor] = useState(null)
+  const [isPressing, setIsPressing] = useState(false)
+  const [isSeekingAudio, setIsSeekingAudio] = useState(false)
   const [swipe, setSwipe] = useState({
     offset: 0,
     side: null,
@@ -115,14 +142,19 @@ export default function MessageBubble({
   const readyRef = useRef(false)
   const suppressClickUntilRef = useRef(0)
   const longPressTimerRef = useRef(0)
+  const isSeekingAudioRef = useRef(false)
+  const seekGuardUntilRef = useRef(0)
   const bubbleRef = useRef(null)
   const status = STATUS_META[message.status] ?? STATUS_META.sent
   const isNudge = message.kind === 'nudge'
   const isAudio = message.kind === 'audio'
   const isImage = message.kind === 'image' && Boolean(message.attachmentUrl)
+  const isVideo = isVideoMessage(message)
   const isStatusReaction = message.kind === 'status_reaction'
-  const statusReactionMeta = isStatusReaction
-    ? getStatusReactionMeta(message)
+  const isStatusReply = message.kind === 'status_reply'
+  const hasStatusContext = isStatusReaction || isStatusReply
+  const statusReactionMeta = hasStatusContext
+    ? getStatusMessageMeta(message)
     : null
   const statusReactionText = isStatusReaction
     ? statusReactionSentence(message, {
@@ -165,7 +197,7 @@ export default function MessageBubble({
   }
   const isWaiting = message.status === 'pending'
   const locationUrl =
-    isNudge || isAudio || isImage || isStatusReaction
+    isNudge || isAudio || isImage || isVideo || hasStatusContext
       ? null
       : locationUrlFromText(message.text)
   const nudgeText = isOwn
@@ -201,7 +233,46 @@ export default function MessageBubble({
     }
   }
 
+  function clearNativeSelection() {
+    try {
+      window.getSelection?.()?.removeAllRanges?.()
+    } catch {
+      // Algunos WebView no exponen la selección.
+    }
+  }
+
   useEffect(() => () => clearLongPressTimer(), [])
+
+  function isAudioSeekGuarded() {
+    return (
+      isSeekingAudioRef.current ||
+      Date.now() < seekGuardUntilRef.current
+    )
+  }
+
+  function handleAudioSeekingChange(seeking) {
+    isSeekingAudioRef.current = seeking
+    setIsSeekingAudio(seeking)
+    clearLongPressTimer()
+
+    if (gestureRef.current) {
+      gestureRef.current.dragging = false
+      gestureRef.current.cancelled = true
+      gestureRef.current = null
+    }
+    readyRef.current = false
+    setIsPressing(false)
+
+    if (seeking) {
+      updateSwipe({ offset: 0, side: null, ready: false, dragging: false })
+      suppressClickUntilRef.current = Date.now() + CLICK_SUPPRESS_MS
+      return
+    }
+
+    seekGuardUntilRef.current = Date.now() + AUDIO_SEEK_GUARD_MS
+    suppressClickUntilRef.current = Date.now() + AUDIO_SEEK_GUARD_MS
+    updateSwipe({ offset: 0, side: null, ready: false, dragging: false })
+  }
 
   function openReactionPicker(pressY) {
     if (!onReact) return
@@ -222,7 +293,11 @@ export default function MessageBubble({
       )
     }
 
-    window.getSelection?.()?.removeAllRanges?.()
+    // En Android WebView el long-press puede dejar una selección nativa
+    // azul/turquesa sobre el texto o los emojis: la limpiamos antes y después
+    // de montar la barra de reacciones.
+    clearNativeSelection()
+    window.requestAnimationFrame(clearNativeSelection)
     setReactionAnchor({
       top: bandTop,
       bottom: bandTop + bandHeight,
@@ -234,7 +309,9 @@ export default function MessageBubble({
   }
 
   function handleReactionPick(emoji) {
+    clearNativeSelection()
     setReactionAnchor(null)
+    setIsPressing(false)
     if (emoji) onReact?.(message, emoji)
   }
 
@@ -242,12 +319,24 @@ export default function MessageBubble({
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if (event.isPrimary === false) return
 
+    if (isAudioSeekGuarded()) {
+      clearLongPressTimer()
+      gestureRef.current = null
+      readyRef.current = false
+      setIsPressing(false)
+      return
+    }
+
     if (selectionMode) {
       clearLongPressTimer()
       gestureRef.current = null
       readyRef.current = false
+      setIsPressing(false)
       return
     }
+
+    clearNativeSelection()
+    setIsPressing(true)
 
     // Un pointerdown primario siempre inicia un gesto limpio. Así un clic que
     // terminó fuera de la burbuja nunca deja bloqueado el siguiente arrastre.
@@ -274,7 +363,9 @@ export default function MessageBubble({
 
       gesture.longPressed = true
       suppressClickUntilRef.current = Date.now() + CLICK_SUPPRESS_MS
+      setIsPressing(false)
       updateSwipe({ offset: 0, side: null, ready: false, dragging: false })
+      clearNativeSelection()
 
       if (gesture.pointerType !== 'mouse') {
         try {
@@ -289,6 +380,11 @@ export default function MessageBubble({
   }
 
   function handlePointerMove(event) {
+    if (isAudioSeekGuarded()) {
+      if (event.cancelable) event.preventDefault()
+      return
+    }
+
     const gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
 
@@ -317,6 +413,7 @@ export default function MessageBubble({
       // Si el primer movimiento es vertical, dejamos que la lista se desplace.
       if (absY >= absX) {
         gesture.cancelled = true
+        setIsPressing(false)
         return
       }
 
@@ -352,6 +449,24 @@ export default function MessageBubble({
 
   function finishSwipe(event, cancelled) {
     clearLongPressTimer()
+    setIsPressing(false)
+
+    if (isAudioSeekGuarded()) {
+      const gesture = gestureRef.current
+      if (
+        gesture &&
+        event?.pointerId !== undefined &&
+        gesture.pointerId !== event.pointerId
+      ) {
+        return
+      }
+      gestureRef.current = null
+      readyRef.current = false
+      suppressClickUntilRef.current = Date.now() + AUDIO_SEEK_GUARD_MS
+      updateSwipe({ offset: 0, side: null, ready: false, dragging: false })
+      return
+    }
+
     const gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
 
@@ -387,6 +502,7 @@ export default function MessageBubble({
     if (event.target !== event.currentTarget) return
 
     clearLongPressTimer()
+    setIsPressing(false)
     const gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
 
@@ -401,6 +517,11 @@ export default function MessageBubble({
       return
     }
 
+    if (isAudioSeekGuarded()) {
+      event.preventDefault()
+      return
+    }
+
     const gesture = gestureRef.current
     if (gesture?.dragging) {
       event.preventDefault()
@@ -411,6 +532,8 @@ export default function MessageBubble({
     // lo sustituimos por la barra de reacciones.
     event.preventDefault()
     clearLongPressTimer()
+    clearNativeSelection()
+    setIsPressing(false)
 
     if (gesture?.longPressed) return
     if (gesture) gesture.cancelled = true
@@ -420,17 +543,23 @@ export default function MessageBubble({
   }
 
   function handleClickCapture(event) {
+    // Las opciones de la barra de reacciones viven en un portal, pero React
+    // sigue propagando sus clics por este componente: no deben bloquearse
+    // aunque se toquen justo después del mantenimiento presionado.
+    if (event.target?.closest?.('.message-reaction-picker')) return
+
+    if (isAudioSeekGuarded()) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+
     if (selectionMode) {
       event.preventDefault()
       event.stopPropagation()
       onToggleSelect?.(message.id)
       return
     }
-
-    // Las opciones de la barra de reacciones viven en un portal, pero React
-    // sigue propagando sus clics por este componente: no deben bloquearse
-    // aunque se toquen justo después del mantenimiento presionado.
-    if (event.target?.closest?.('.message-reaction-picker')) return
 
     if (Date.now() < suppressClickUntilRef.current) {
       event.preventDefault()
@@ -446,10 +575,12 @@ export default function MessageBubble({
       } ${highlighted ? 'is-highlighted' : ''} ${
         selectionMode ? 'is-selection-mode' : ''
       } ${selectionMode && selected ? 'is-selected' : ''} ${
+        isPressing ? 'is-pressing' : ''
+      } ${reactionAnchor ? 'is-react-selected' : ''} ${
         swipe.dragging ? 'is-swiping' : ''
       } ${swipe.side ? `is-swiping-${swipe.side}` : ''} ${
         swipe.ready ? 'is-swipe-ready' : ''
-      }`.trim()}
+      } ${isSeekingAudio ? 'is-seeking-audio' : ''}`.trim()}
       style={{ '--swipe-progress': swipeProgress.toFixed(2) }}
       onClickCapture={handleClickCapture}
       aria-selected={selectionMode ? selected : undefined}
@@ -498,7 +629,9 @@ export default function MessageBubble({
             isNudge ? 'message-bubble--nudge' : ''
           } ${isAudio ? 'message-bubble--audio' : ''} ${
             isImage ? 'message-bubble--image' : ''
-          } ${isStatusReaction ? 'message-bubble--status-reaction' : ''}`.trim()}
+          } ${isVideo ? 'message-bubble--video' : ''} ${
+            hasStatusContext ? 'message-bubble--status-reaction' : ''
+          }`.trim()}
         >
           {message.forwarded && (
             <span className="message-forwarded">
@@ -534,15 +667,20 @@ export default function MessageBubble({
                   text: message.forwardQuote.body ?? '',
                   attachmentUrl: message.forwardQuote.attachmentUrl ?? '',
                   audioDurationMs: message.forwardQuote.audioDurationMs ?? 0,
+                  statusMeta: message.forwardQuote.statusMeta ?? null,
                 }}
                 variant="quote"
               />
             </div>
           )}
 
-          {isStatusReaction ? (
+          {hasStatusContext ? (
             <div className="status-reaction">
-              <div className="status-reaction__quote">
+              <div
+                className={`status-reaction__quote ${
+                  isStatusReply ? 'status-reaction__quote--reply' : ''
+                }`.trim()}
+              >
                 <span
                   className="status-reaction__thumb"
                   style={{ background: statusReactionBackground }}
@@ -557,9 +695,10 @@ export default function MessageBubble({
                       draggable={false}
                     />
                   ) : statusReactionMediaType === 'video' ? (
-                    <span className="status-reaction__thumb-fallback status-reaction__thumb-fallback--video">
-                      <Play size={17} fill="currentColor" />
-                    </span>
+                    <StatusReactionVideoThumb
+                      statusId={statusReactionMeta?.statusId}
+                      src={statusReactionMeta?.statusMediaUrl}
+                    />
                   ) : (
                     <span className="status-reaction__thumb-fallback status-reaction__thumb-fallback--text">
                       <Type size={16} />
@@ -576,14 +715,20 @@ export default function MessageBubble({
                   </span>
                 </span>
 
-                <span className="status-reaction__badge" aria-hidden="true">
-                  {statusReactionMeta.emoji}
-                </span>
+                {isStatusReaction && (
+                  <span className="status-reaction__badge" aria-hidden="true">
+                    {statusReactionMeta.emoji}
+                  </span>
+                )}
               </div>
 
-              <p className="status-reaction__sentence">
-                {statusReactionText}
-              </p>
+              {isStatusReply ? (
+                <p className="status-reaction__reply">{message.text}</p>
+              ) : (
+                <p className="status-reaction__sentence">
+                  {statusReactionText}
+                </p>
+              )}
             </div>
           ) : isNudge ? (
             <>
@@ -595,7 +740,19 @@ export default function MessageBubble({
               src={message.attachmentUrl}
               durationMs={message.audioDurationMs}
               isOwn={isOwn}
+              onSeekingChange={handleAudioSeekingChange}
             />
+          ) : isVideo ? (
+            <div className="message-bubble__video-wrap">
+              <video
+                className="message-bubble__video"
+                src={message.attachmentUrl}
+                controls
+                playsInline
+                preload="metadata"
+                aria-label={isOwn ? 'Vídeo enviado' : 'Vídeo recibido'}
+              />
+            </div>
           ) : isImage ? (
             <>
               <button
@@ -624,11 +781,13 @@ export default function MessageBubble({
                 )}
               </button>
               {lightboxOpen && (
-                <ImageLightbox
-                  image={message.attachmentUrl}
-                  alt={isOwn ? 'Foto enviada' : 'Foto recibida'}
-                  onClose={() => setLightboxOpen(false)}
-                />
+                <Suspense fallback={null}>
+                  <ImageLightbox
+                    image={message.attachmentUrl}
+                    alt={isOwn ? 'Foto enviada' : 'Foto recibida'}
+                    onClose={() => setLightboxOpen(false)}
+                  />
+                </Suspense>
               )}
             </>
           ) : locationUrl ? (

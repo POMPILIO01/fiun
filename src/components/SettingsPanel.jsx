@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   AlertTriangle,
   AtSign,
@@ -60,17 +60,25 @@ import {
 import {
   BANNER_IMAGE_HEIGHT,
   BANNER_IMAGE_WIDTH,
-  createBannerImage,
+  createOriginalDataUrl,
   cropBannerImage,
   cropProfilePhoto,
   PROFILE_PHOTO_SIZE,
   readImageFile,
-  shouldCropProfilePhoto,
 } from '../utils/images'
-import ImageCropDialog from './ImageCropDialog'
-import ImageLightbox from './ImageLightbox'
 import ProfileCover from './ProfileCover'
 import Sheet from './Sheet'
+
+const ImageCropDialog = lazy(() => import('./ImageCropDialog'))
+const ImageLightbox = lazy(() => import('./ImageLightbox'))
+
+function profileMediaOriginal(row, target) {
+  if (target === 'avatar') {
+    return row?.avatar_original_url || row?.avatar_url || ''
+  }
+
+  return row?.banner_original_url || row?.banner_url || ''
+}
 
 const SHEET_COPY = {
   menu: {
@@ -101,14 +109,18 @@ export default function SettingsPanel({ onClose }) {
     email: currentUser.email,
     phrase: currentUser.phrase ?? '',
     photo: currentUser.photo ?? '',
+    photoOriginal: currentUser.photoOriginal ?? currentUser.photo ?? '',
     banner: currentUser.banner ?? '',
+    bannerOriginal: currentUser.bannerOriginal ?? currentUser.banner ?? '',
   })
   const [accountDraft, setAccountDraft] = useState({
     full_name: profile?.full_name ?? '',
     status: profile?.status ?? 'online',
     status_message: profile?.status_message ?? '',
     avatar_url: profile?.avatar_url ?? '',
+    avatar_original_url: profileMediaOriginal(profile, 'avatar'),
     banner_url: profile?.banner_url ?? '',
+    banner_original_url: profileMediaOriginal(profile, 'banner'),
   })
   const [accountSaving, setAccountSaving] = useState(false)
   const [avatarBusy, setAvatarBusy] = useState(false)
@@ -167,7 +179,11 @@ export default function SettingsPanel({ onClose }) {
     accountDraft.status !== (profile?.status ?? 'online') ||
     (accountDraft.status_message ?? '') !== (profile?.status_message ?? '') ||
     (accountDraft.avatar_url ?? '') !== (profile?.avatar_url ?? '') ||
-    (accountDraft.banner_url ?? '') !== (profile?.banner_url ?? '')
+    (accountDraft.avatar_original_url ?? '') !==
+      profileMediaOriginal(profile, 'avatar') ||
+    (accountDraft.banner_url ?? '') !== (profile?.banner_url ?? '') ||
+    (accountDraft.banner_original_url ?? '') !==
+      profileMediaOriginal(profile, 'banner')
 
   function updateAccountDraft(patch) {
     setAccountDraft((previous) => ({ ...previous, ...patch }))
@@ -183,7 +199,9 @@ export default function SettingsPanel({ onClose }) {
     try {
       const row = await updateOwnProfile(user.id, {
         avatar_url: accountDraft.avatar_url,
+        avatar_original_url: accountDraft.avatar_original_url,
         banner_url: accountDraft.banner_url,
+        banner_original_url: accountDraft.banner_original_url,
         full_name: accountDraft.full_name,
         status: accountDraft.status,
         status_message: accountDraft.status_message,
@@ -192,7 +210,9 @@ export default function SettingsPanel({ onClose }) {
       if (row) {
         setAccountDraft({
           avatar_url: row.avatar_url ?? '',
+          avatar_original_url: profileMediaOriginal(row, 'avatar'),
           banner_url: row.banner_url ?? '',
+          banner_original_url: profileMediaOriginal(row, 'banner'),
           full_name: row.full_name ?? '',
           status: row.status ?? 'online',
           status_message: row.status_message ?? '',
@@ -255,19 +275,35 @@ export default function SettingsPanel({ onClose }) {
     else setBannerBusy(true)
 
     try {
+      const originalDataUrl = createOriginalDataUrl(source.image)
+
       if (target === 'avatar') {
         const dataUrl = cropProfilePhoto(source.image, crop, {
           size: PROFILE_PHOTO_SIZE,
         })
-        const url = await uploadAvatar(user.id, dataUrl)
+        const [url, originalUrl] = await Promise.all([
+          uploadAvatar(user.id, dataUrl),
+          uploadProfileImage(user.id, originalDataUrl, 'avatar-original'),
+        ])
 
-        setAccountDraft((previous) => ({ ...previous, avatar_url: url }))
+        setAccountDraft((previous) => ({
+          ...previous,
+          avatar_url: url,
+          avatar_original_url: originalUrl,
+        }))
         showToast('Foto lista. Pulsa Guardar cambios para aplicarla.')
       } else {
         const dataUrl = cropBannerImage(source.image, crop)
-        const url = await uploadProfileImage(user.id, dataUrl, 'banner')
+        const [url, originalUrl] = await Promise.all([
+          uploadProfileImage(user.id, dataUrl, 'banner'),
+          uploadProfileImage(user.id, originalDataUrl, 'banner-original'),
+        ])
 
-        setAccountDraft((previous) => ({ ...previous, banner_url: url }))
+        setAccountDraft((previous) => ({
+          ...previous,
+          banner_url: url,
+          banner_original_url: originalUrl,
+        }))
         showToast('Banner listo. Pulsa Guardar cambios para aplicarlo.')
       }
 
@@ -296,18 +332,19 @@ export default function SettingsPanel({ onClose }) {
       email: currentUser.email,
       phrase: currentUser.phrase ?? '',
       photo: currentUser.photo ?? '',
+      photoOriginal: currentUser.photoOriginal ?? currentUser.photo ?? '',
       banner: currentUser.banner ?? '',
+      bannerOriginal: currentUser.bannerOriginal ?? currentUser.banner ?? '',
     })
   }
 
-  async function processBanner(file) {
-    setBusyField('banner')
+  async function processMedia(file, target) {
+    setBusyField(target)
 
     try {
       const source = await readImageFile(file)
 
-      updateDraft({ banner: createBannerImage(source.image) })
-      showToast('Banner actualizado y adaptado a tu perfil.')
+      setCropSource({ target, source })
     } catch (error) {
       showToast(error?.message || 'No se pudo cargar la imagen.')
     } finally {
@@ -315,33 +352,12 @@ export default function SettingsPanel({ onClose }) {
     }
   }
 
-  async function processPhoto(file) {
-    setBusyField('photo')
+  function processBanner(file) {
+    return processMedia(file, 'banner')
+  }
 
-    try {
-      const source = await readImageFile(file)
-
-      if (shouldCropProfilePhoto(source.width, source.height)) {
-        setCropSource(source)
-        return
-      }
-
-      const side = Math.min(source.width, source.height)
-
-      updateDraft({
-        photo: cropProfilePhoto(source.image, {
-          x: (source.width - side) / 2,
-          y: (source.height - side) / 2,
-          width: side,
-          height: side,
-        }),
-      })
-      showToast('Foto de perfil actualizada.')
-    } catch (error) {
-      showToast(error?.message || 'No se pudo cargar la imagen.')
-    } finally {
-      setBusyField(null)
-    }
+  function processPhoto(file) {
+    return processMedia(file, 'photo')
   }
 
   function handleFileInput(event, field) {
@@ -363,16 +379,29 @@ export default function SettingsPanel({ onClose }) {
   function handleCropApply(crop) {
     if (!cropSource || cropBusy) return
 
+    const { target, source } = cropSource
+
     setCropBusy(true)
 
     try {
-      updateDraft({
-        photo: cropProfilePhoto(cropSource.image, crop, {
-          size: PROFILE_PHOTO_SIZE,
-        }),
-      })
+      const original = createOriginalDataUrl(source.image)
+
+      if (target === 'banner') {
+        updateDraft({
+          banner: cropBannerImage(source.image, crop),
+          bannerOriginal: original,
+        })
+        showToast('Banner actualizado. El encuadre se verá en tu perfil.')
+      } else {
+        updateDraft({
+          photo: cropProfilePhoto(source.image, crop, {
+            size: PROFILE_PHOTO_SIZE,
+          }),
+          photoOriginal: original,
+        })
+        showToast('Foto de perfil actualizada.')
+      }
       setCropSource(null)
-      showToast('Foto de perfil actualizada.')
     } catch (error) {
       showToast(error?.message || 'No se pudo recortar la imagen.')
     } finally {
@@ -380,9 +409,15 @@ export default function SettingsPanel({ onClose }) {
     }
   }
 
-  const isDirty = ['nombre', 'email', 'phrase', 'photo', 'banner'].some(
-    (field) => (draft[field] ?? '') !== (currentUser[field] ?? ''),
-  )
+  const isDirty = [
+    'nombre',
+    'email',
+    'phrase',
+    'photo',
+    'photoOriginal',
+    'banner',
+    'bannerOriginal',
+  ].some((field) => (draft[field] ?? '') !== (currentUser[field] ?? ''))
 
   function handleSubmit(event) {
     event.preventDefault()
@@ -912,7 +947,9 @@ export default function SettingsPanel({ onClose }) {
                   className="account-banner__open"
                   onClick={() =>
                     setAccountPreview({
-                      src: accountDraft.banner_url,
+                      src:
+                        accountDraft.banner_original_url ||
+                        accountDraft.banner_url,
                       alt: 'Tu banner de perfil',
                       title: 'Tu banner',
                     })
@@ -970,7 +1007,9 @@ export default function SettingsPanel({ onClose }) {
                     className="account-avatar__open"
                     onClick={() =>
                       setAccountPreview({
-                        src: accountDraft.avatar_url,
+                        src:
+                          accountDraft.avatar_original_url ||
+                          accountDraft.avatar_url,
                         alt: 'Tu foto de perfil',
                         title: 'Tu foto de perfil',
                       })
@@ -1958,16 +1997,40 @@ export default function SettingsPanel({ onClose }) {
       )}
 
       {cropSource && (
-        <ImageCropDialog
-          source={cropSource}
-          busy={cropBusy}
-          onCancel={handleCropCancel}
-          onApply={handleCropApply}
-        />
+        <Suspense fallback={null}>
+          <ImageCropDialog
+          source={cropSource.source}
+          aspect={
+            cropSource.target === 'banner'
+              ? BANNER_IMAGE_WIDTH / BANNER_IMAGE_HEIGHT
+              : 1
+          }
+          title={
+            cropSource.target === 'banner'
+              ? 'Ajusta tu banner'
+              : 'Ajusta tu foto'
+          }
+          description="Arrastra y acerca para elegir el área visible"
+          hint={
+            cropSource.target === 'banner'
+              ? 'El recuadro marca el área que se verá en tu banner.'
+              : 'El recuadro marca el área que se verá en tu foto de perfil.'
+          }
+          applyLabel={
+            cropSource.target === 'banner'
+              ? 'Usar este banner'
+              : 'Usar esta foto'
+          }
+            busy={cropBusy}
+            onCancel={handleCropCancel}
+            onApply={handleCropApply}
+          />
+        </Suspense>
       )}
 
       {accountCrop && (
-        <ImageCropDialog
+        <Suspense fallback={null}>
+          <ImageCropDialog
           source={accountCrop.source}
           aspect={
             accountCrop.target === 'banner'
@@ -1990,20 +2053,23 @@ export default function SettingsPanel({ onClose }) {
               ? 'Usar este banner'
               : 'Usar esta foto'
           }
-          busy={cropBusy}
-          onCancel={handleAccountCropCancel}
-          onApply={handleAccountCropApply}
-        />
+            busy={cropBusy}
+            onCancel={handleAccountCropCancel}
+            onApply={handleAccountCropApply}
+          />
+        </Suspense>
       )}
 
       {accountPreview && (
-        <ImageLightbox
-          image={accountPreview.src}
-          alt={accountPreview.alt}
-          title={accountPreview.title}
-          subtitle="Configuración · Cuenta"
-          onClose={() => setAccountPreview(null)}
-        />
+        <Suspense fallback={null}>
+          <ImageLightbox
+            image={accountPreview.src}
+            alt={accountPreview.alt}
+            title={accountPreview.title}
+            subtitle="Configuración · Cuenta"
+            onClose={() => setAccountPreview(null)}
+          />
+        </Suspense>
       )}
     </Sheet>
   )

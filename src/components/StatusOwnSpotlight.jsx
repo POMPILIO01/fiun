@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import {
   ChevronRight,
   Eye,
@@ -9,54 +9,30 @@ import {
 } from 'lucide-react'
 import { getStatusBackground } from '../config/statusPalettes'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
+import useVideoPoster from '../hooks/useVideoPoster'
 import { formatChatListTime } from '../utils/format'
 import {
   formatStatusExpiry,
   getStatusTextFontSize,
 } from '../utils/status'
-import {
-  getCachedVideoPoster,
-  getStatusVideoPoster,
-} from '../utils/videoPoster'
 import ContactAvatar from './ContactAvatar'
+import SafeVideo from './SafeVideo'
 
 /**
  * Miniatura de un estado de vídeo. Muestra un fotograma real extraído del
- * vídeo para que nunca se vea un recuadro gris en Android; si el navegador no
- * permite capturarlo, reproduce el vídeo en silencio como respaldo.
+ * vídeo para que nunca se vea el póster gris con play de Android; si el
+ * navegador no permite capturarlo, reproduce el vídeo en silencio y solo lo
+ * enseña cuando ya tiene un fotograma listo.
  */
 function ChipVideoPreview({ status, src }) {
   const cacheKey = status.id ?? src ?? ''
-  const [poster, setPoster] = useState(() => getCachedVideoPoster(cacheKey))
-  const [failedSrc, setFailedSrc] = useState('')
-  const visiblePoster = poster || getCachedVideoPoster(cacheKey)
+  const poster = useVideoPoster(cacheKey, src)
 
-  useEffect(() => {
-    let cancelled = false
-
-    if (!src || getCachedVideoPoster(cacheKey)) return undefined
-
-    getStatusVideoPoster(cacheKey, src).then((next) => {
-      if (cancelled) return
-
-      if (next) {
-        setPoster(next)
-        setFailedSrc('')
-      } else {
-        setFailedSrc(src)
-      }
-    })
-
-    return () => {
-      cancelled = true
-    }
-  }, [cacheKey, src])
-
-  if (visiblePoster) {
+  if (poster) {
     return (
       <img
         className="status-own__chip-poster"
-        src={visiblePoster}
+        src={poster}
         alt=""
         aria-hidden="true"
         draggable="false"
@@ -64,11 +40,14 @@ function ChipVideoPreview({ status, src }) {
     )
   }
 
-  if (src && failedSrc === src) {
-    return (
-      <video
+  return (
+    <span className="status-own__chip-pending" aria-hidden="true">
+      <SafeVideo
+        posterKey={cacheKey}
+        posterSrc={src}
         className="status-own__chip-video"
-        src={src}
+        posterClassName="status-own__chip-poster video-guard-poster"
+        src={src ?? undefined}
         autoPlay
         muted
         loop
@@ -77,10 +56,8 @@ function ChipVideoPreview({ status, src }) {
         aria-hidden="true"
         tabIndex={-1}
       />
-    )
-  }
-
-  return <span className="status-own__chip-pending" aria-hidden="true" />
+    </span>
+  )
 }
 
 /**
@@ -90,6 +67,7 @@ function ChipVideoPreview({ status, src }) {
 function OwnStatusMedia({ status, variant = 'hero' }) {
   const imageSrc = useStatusMediaUrl(status, 'image')
   const videoSrc = useStatusMediaUrl(status, 'video')
+  const videoPoster = useVideoPoster(status.id ?? '', videoSrc)
   const isHero = variant === 'hero'
 
   if (status.image) {
@@ -128,19 +106,22 @@ function OwnStatusMedia({ status, variant = 'hero' }) {
     if (isHero) {
       return (
         <>
-          <video
-            className="status-own__media-backdrop"
-            src={videoSrc ?? undefined}
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="auto"
-            aria-hidden="true"
-            tabIndex={-1}
-          />
-          <video
+          {videoPoster && (
+            <img
+              className="status-own__media-backdrop"
+              src={videoPoster}
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            />
+          )}
+          <SafeVideo
+            key={status.id}
+            poster={videoPoster}
+            posterKey={status.id}
+            posterSrc={videoSrc}
             className="status-own__media"
+            posterClassName="status-own__media-poster video-guard-poster"
             src={videoSrc ?? undefined}
             autoPlay
             muted

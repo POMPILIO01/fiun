@@ -1,7 +1,7 @@
 import { supabase } from '../config/supabase'
 
 export const PROFILE_COLUMNS =
-  'id, username, full_name, avatar_url, banner_url, status, status_message, last_seen_at'
+  'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at'
 
 export const PRESENCE_OPTIONS = [
   { value: 'online', label: 'En línea' },
@@ -121,8 +121,16 @@ function buildProfilePatch(patch) {
     payload.avatar_url = patch.avatar_url || null
   }
 
+  if (patch.avatar_original_url !== undefined) {
+    payload.avatar_original_url = patch.avatar_original_url || null
+  }
+
   if (patch.banner_url !== undefined) {
     payload.banner_url = patch.banner_url || null
+  }
+
+  if (patch.banner_original_url !== undefined) {
+    payload.banner_original_url = patch.banner_original_url || null
   }
 
   return payload

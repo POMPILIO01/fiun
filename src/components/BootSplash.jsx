@@ -3,9 +3,9 @@ import { DEV_MODE } from '../config/devAuth'
 import { AUTH_STORAGE_KEY } from '../config/supabase'
 import SplashScreen from './SplashScreen'
 
-const MIN_VISIBLE_MS = 1150
-const FADE_MS = 460
-const SAFETY_MS = 2800
+const MIN_VISIBLE_MS = 320
+const FADE_MS = 240
+const SAFETY_MS = 1400
 const FORCE_AUTH_KEY = 'fiun-force-auth'
 
 /** Hay una sesión guardada: la app puede abrir directamente el bloqueo o la interfaz. */
@@ -59,6 +59,7 @@ export default function BootSplash() {
     let fadeTimer = 0
     let removeTimer = 0
     let safetyTimer = 0
+    let frame = 0
     let scheduled = false
 
     function schedule() {
@@ -75,16 +76,19 @@ export default function BootSplash() {
       }, wait)
     }
 
-    if (document.readyState === 'complete') schedule()
-    else window.addEventListener('load', schedule, { once: true })
+    // No esperamos al evento «load» (fuentes o imágenes lentas en la PWA):
+    // basta con el primer frame pintado para iniciar el fundido.
+    frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(schedule)
+    })
 
     safetyTimer = window.setTimeout(schedule, SAFETY_MS)
 
     return () => {
+      window.cancelAnimationFrame(frame)
       window.clearTimeout(fadeTimer)
       window.clearTimeout(removeTimer)
       window.clearTimeout(safetyTimer)
-      window.removeEventListener('load', schedule)
     }
   }, [showSplash])
 

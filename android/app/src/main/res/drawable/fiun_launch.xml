@@ -3,11 +3,13 @@
   Pantalla de carga nativa de Fiun.
 
   Se dibuja con formas vectoriales y un logo escalable, así que se adapta a
-  cualquier resolución y orientación sin deformarse. Reproduce el azul de la
-  ventana estilo Messenger que muestra React al arrancar.
+  cualquier resolución y orientación sin deformarse. Reproduce el degradado y
+  la ventana estilo MSN que muestra la splash web al arrancar, de modo que la
+  transición del splash del sistema a la interfaz no deja ningún hueco azul.
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Degradado principal (mismo recorrido que la splash web). -->
     <item>
         <shape android:shape="rectangle">
             <gradient
@@ -19,15 +21,31 @@
         </shape>
     </item>
 
+    <!-- Brillo suave de la esquina superior izquierda. -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:gradientRadius="75%p"
+                android:centerX="0.12"
+                android:centerY="0.0"
+                android:startColor="#66A6E4FF"
+                android:centerColor="#1AA6E4FF"
+                android:endColor="#00A6E4FF" />
+        </shape>
+    </item>
+
+    <!-- Ventana blanca centrada. -->
     <item
         android:width="286dp"
         android:height="316dp"
         android:gravity="center">
         <shape android:shape="rectangle">
-            <corners android:radius="26dp" />
+            <corners android:radius="24dp" />
             <gradient
                 android:angle="270"
                 android:startColor="#FFFFFF"
+                android:centerColor="#F2F8FF"
                 android:endColor="#D6E8FF"
                 android:type="linear" />
             <stroke
@@ -36,12 +54,13 @@
         </shape>
     </item>
 
+    <!-- Logo en una caja cuadrada 1:1: se escala sin estirarse. -->
     <item
-        android:width="128dp"
-        android:height="128dp"
+        android:width="132dp"
+        android:height="132dp"
         android:gravity="center">
         <bitmap
-            android:src="@mipmap/ic_launcher_foreground"
+            android:src="@drawable/fiun_splash_logo"
             android:gravity="fill"
             android:filter="true" />
     </item>

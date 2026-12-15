@@ -2,22 +2,61 @@ package com.fiun.app;
 
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
+        final boolean[] contentReady = { false };
+        splashScreen.setKeepOnScreenCondition(() -> !contentReady[0]);
+
         registerPlugin(FiunAlertsPlugin.class);
         registerPlugin(FiunUpdaterPlugin.class);
+        registerPlugin(FiunSharePlugin.class);
 
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+
+        // Mantiene el splash del sistema hasta que el WebView pinta su primer
+        // contenido (la splash HTML o la interfaz), evitando cualquier hueco
+        // azul vacío entre el splash nativo y React. Si el WebView tarda o
+        // falla, se libera igualmente pasado un margen corto de seguridad.
+        if (bridge != null) {
+            bridge.addWebViewListener(new WebViewListener() {
+                @Override
+                public void onPageCommitVisible(WebView view, String url) {
+                    contentReady[0] = true;
+                }
+
+                @Override
+                public void onPageLoaded(WebView webView) {
+                    contentReady[0] = true;
+                }
+
+                @Override
+                public void onReceivedError(WebView webView) {
+                    contentReady[0] = true;
+                }
+            });
+        }
+
+        getWindow().getDecorView().postDelayed(() -> contentReady[0] = true, 1200);
+
+        // Si Fiun se abrió desde el menú "Compartir" de Android, guardamos el
+        // intent para que la capa web lo recoja cuando esté lista. Se captura
+        // también si Android recreó la actividad tras liberar memoria, para no
+        // perder un contenido compartido que aún no se había mostrado.
+        FiunSharePlugin.captureIntent(getIntent());
 
         // Al actualizar desde una versión con servicio en primer plano, quita el
         // aviso fijo "Fiun está activo" que algunos teléfonos no dejan cerrar.
@@ -58,6 +97,16 @@ public class MainActivity extends BridgeActivity {
                 );
             }
         });
+    }
+
+    @Override
+    public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+
+        // Con Fiun ya abierta (launchMode singleTask), Android entrega aquí el
+        // nuevo contenido compartido. El plugin avisa a JavaScript al momento.
+        FiunSharePlugin.captureIntent(intent);
     }
 
     @Override

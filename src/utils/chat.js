@@ -61,6 +61,21 @@ export function locationUrlFromText(text) {
   return match?.[0] ?? null
 }
 
+/** Indica si un mensaje adjunta un vídeo (se guarda con kind = 'file'). */
+export function isVideoMessage(message) {
+  if (!message?.attachmentUrl) return false
+  if (message.kind === 'video') return true
+  if (message.kind !== 'file') return false
+
+  const meta = message.statusMeta ?? {}
+  const mimeType = String(meta.mimeType ?? '').toLowerCase()
+
+  if (meta.mediaType === 'video' || mimeType.startsWith('video/')) return true
+
+  const cleanUrl = String(message.attachmentUrl).split('?')[0].toLowerCase()
+  return /\.(mp4|m4v|webm|mov|ogv|ogg|3gp|mkv)$/.test(cleanUrl)
+}
+
 /**
  * Texto corto que representa un mensaje en citas, reenvíos y vistas previas.
  */
@@ -70,6 +85,8 @@ export function messagePreview(message) {
   if (message.kind === 'audio') return 'Nota de voz'
   if (message.kind === 'image') return 'Foto'
   if (message.kind === 'nudge') return 'Zumbido'
+  if (isVideoMessage(message)) return 'Vídeo'
+  if (message.kind === 'file') return 'Archivo'
 
   const text = String(message.text ?? '').trim()
   if (text.startsWith(LOCATION_PREFIX)) return 'Ubicación compartida'

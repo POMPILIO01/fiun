@@ -22,6 +22,8 @@ export default function ContactAvatar({
           src={photo}
           alt=""
           draggable="false"
+          loading="lazy"
+          decoding="async"
         />
       ) : (
         <span className="contact-avatar__face">{face}</span>
