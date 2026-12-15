@@ -14,6 +14,7 @@ import { APP_CONFIG } from './config/appConfig'
 import { useApp } from './context/AppContext'
 import { UpdateProvider } from './context/UpdateContext'
 import { subscribeToIncomingShares } from './services/shareTarget'
+import { setNudgeVisualTargets } from './utils/nudge'
 import { notifyAppReady } from './utils/appReady'
 import { scheduleIdle } from './utils/scheduling'
 import { preloadTabPage } from './utils/tabPreload'
@@ -71,6 +72,9 @@ function App() {
   const showDock =
     !activeConversationId && !panel && !searchOpen && !quickStatusId
 
+  const shellRef = useRef(null)
+  const nudgeOverlayRef = useRef(null)
+
   const [incomingShare, setIncomingShare] = useState(null)
   const [exitHintVisible, setExitHintVisible] = useState(false)
   const exitArmedRef = useRef(false)
@@ -81,6 +85,13 @@ function App() {
   useEffect(() => {
     document.title = APP_CONFIG.name
     notifyAppReady()
+  }, [])
+
+  // El zumbido anima directamente estos dos nodos por ref, sin setState.
+  useEffect(() => {
+    setNudgeVisualTargets(shellRef.current, nudgeOverlayRef.current)
+
+    return () => setNudgeVisualTargets(null, null)
   }, [])
 
   // Caché de vistas por área: cada pestaña se monta una sola vez y se queda
@@ -357,6 +368,7 @@ function App() {
     <UpdateProvider>
       <div className="app-backdrop">
         <div
+          ref={shellRef}
           className={`app-shell ${showSignature ? 'has-signature' : ''} ${
             showDock ? 'has-dock' : ''
           }`.trim()}
@@ -438,6 +450,13 @@ function App() {
             </Suspense>
           )}
         </div>
+
+        <div
+          ref={nudgeOverlayRef}
+          className="nudge-flash"
+          hidden
+          aria-hidden="true"
+        />
       </div>
     </UpdateProvider>
   )

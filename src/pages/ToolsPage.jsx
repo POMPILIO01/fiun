@@ -15,15 +15,13 @@ import StatusCarouselRestrictions from '../components/StatusCarouselRestrictions
 import { useApp } from '../context/AppContext'
 import {
   isNativeApp,
-  playNativeNudgeFeedback,
   setNudgeSound as setNativeNudgeSound,
 } from '../services/nativeAlerts'
 import {
   getNudgeNotificationPermission,
   playNudgeSound,
   requestNudgeNotificationPermission,
-  shakeScreen,
-  vibrateNudge,
+  triggerNudgeEffect,
 } from '../utils/nudge'
 import {
   NUDGE_SOUND_PRESETS,
@@ -68,16 +66,9 @@ export default function ToolsPage() {
   }
 
   function handleTestNudge() {
-    // Igual que un zumbido recibido: toda la pantalla tiembla ~0,9 s con una
-    // sacudida fluida y suena el zumbido clásico de Windows Live Messenger.
-    if (isNativeApp) {
-      playNativeNudgeFeedback()
-    } else {
-      vibrateNudge()
-      playNudgeSound()
-    }
-
-    shakeScreen()
+    // Igual que un zumbido recibido: sonido del preset activo, vibración corta,
+    // sacudida brusca y parpadeo rojo simultáneos (~280 ms, con cooldown).
+    triggerNudgeEffect({ native: isNativeApp })
   }
 
   const restrictedCount = restrictedCarouselAuthorIds.size

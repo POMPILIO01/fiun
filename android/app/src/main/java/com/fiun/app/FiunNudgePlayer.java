@@ -26,6 +26,8 @@ import android.os.VibratorManager;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -41,15 +43,21 @@ final class FiunNudgePlayer {
     private static final String NUDGE_CHANNEL = "fiun_nudge_v6";
     private static final String PREFS = "fiun_native";
     private static final String KEY_SEEN = "seenNudgeIds";
-    // Un zumbido corto y seco de ~0,65 s: dos golpes fuertes muy seguidos.
-    private static final long[] NUDGE_VIBRATION_PATTERN = { 0, 300, 80, 260 };
+    // Vibración corta y seca (~0,36 s): dos golpes fuertes muy seguidos.
+    private static final long[] NUDGE_VIBRATION_PATTERN = { 0, 180, 60, 120 };
     private static final long WAKE_LOCK_MS = 4_000;
     private static final AtomicInteger NEXT_NOTIFICATION = new AtomicInteger(7300);
     private static final Handler handler = new Handler(Looper.getMainLooper());
+    // Un solo hilo en segundo plano: precarga el clip sin tocar el hilo de UI.
+    private static final ExecutorService PRELOAD_EXECUTOR =
+        Executors.newSingleThreadExecutor();
 
     private static Context appContext;
     private static ToneGenerator toneGenerator;
     private static AudioTrack alarmTrack;
+    // Un único clip activo en RAM; al cambiar de sonido se sustituye.
+    private static String cachedSoundId = null;
+    private static NudgeClip cachedClip = null;
     private static PowerManager.WakeLock wakeLock;
     private static int previousAlarmVolume = -1;
     private static int previousMusicVolume = -1;
@@ -370,14 +378,65 @@ final class FiunNudgePlayer {
     }
 
     /**
+     * Precarga en segundo plano únicamente el sonido elegido, para que el
+     * primer zumbido no tenga que sintetizar en el hilo principal.
+     */
+    static void preload(Context context, String sound) {
+        if (context == null) return;
+
+        final Context app = context.getApplicationContext();
+        final String requested =
+            sound == null || sound.isEmpty() ? "classic" : sound;
+
+        try {
+            PRELOAD_EXECUTOR.execute(() -> {
+                try {
+                    String current = prefs(app).getString("nudgeSound", "classic");
+                    if (current == null) current = "classic";
+                    // Si el usuario cambió de sonido mientras había otro en
+                    // cola, se descarta el antiguo y solo se deja el nuevo.
+                    if (!requested.equals(current)) return;
+                    synthesizeNudge(app, requested);
+                } catch (Exception ignored) {
+                    // Si falla la precarga, el zumbido sintetiza al vuelo.
+                }
+            });
+        } catch (Exception ignored) {
+            // Sin cola disponible, el zumbido sigue funcionando al vuelo.
+        }
+    }
+
+    private static NudgeClip synthesizeNudge(Context context) {
+        String sound = prefs(context).getString("nudgeSound", "classic");
+        if (sound == null) sound = "classic";
+        return synthesizeNudge(context, sound);
+    }
+
+    /**
      * Sintetiza el sonido elegido por el usuario. Cada preset cambia la
      * afinación, la velocidad de la ráfaga de pulsos y la saturación, pero
      * todos mantienen el carácter fuerte del zumbido clásico.
      */
-    private static NudgeClip synthesizeNudge(Context context) {
-        String sound = prefs(context).getString("nudgeSound", "classic");
-        if (sound == null) sound = "classic";
+    private static synchronized NudgeClip synthesizeNudge(
+        Context context,
+        String requestedSound
+    ) {
+        String sound =
+            requestedSound == null || requestedSound.isEmpty()
+                ? "classic"
+                : requestedSound;
 
+        if (sound.equals(cachedSoundId) && cachedClip != null) {
+            return cachedClip;
+        }
+
+        NudgeClip clip = buildNudgeClip(sound);
+        cachedSoundId = sound;
+        cachedClip = clip;
+        return clip;
+    }
+
+    private static NudgeClip buildNudgeClip(String sound) {
         double seconds = 0.65;
         double drive = 2.4;
         double pulseRate = 32;

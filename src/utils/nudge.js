@@ -1,17 +1,27 @@
-import { getAudioContext, playNudgeSound as playSynthNudgeSound } from './nudgeSound'
+import { isNativeApp, playNativeNudgeFeedback } from '../services/nativeAlerts'
+import {
+  getAudioContext,
+  playNudgeSound as playPreloadedNudgeSound,
+} from './nudgeSound'
 
 let wakeLockSentinel = null
 let wakeLockTimer = 0
 
-/** Zumbido sintetizado (Windows Live Messenger) a todo volumen. */
+/** Zumbido del sonido activo precargado (con respaldo sintetizado). */
 export function playNudgeSound(presetId) {
-  return playSynthNudgeSound(presetId)
+  try {
+    return playPreloadedNudgeSound(presetId)
+  } catch {
+    return false
+  }
 }
 
-/** Vibración del zumbido: dos golpes secos, ~0,65 s en total. */
+/** Vibración del zumbido: golpes cortos y secos, ~0,36 s en total. */
 export function vibrateNudge() {
   try {
-    navigator.vibrate?.([300, 80, 260])
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([0, 180, 60, 120])
+    }
   } catch {
     // Algunos navegadores no permiten vibrar.
   }
@@ -177,129 +187,312 @@ export function playReceiveBeep() {
   }
 }
 
-const SHAKE_DURATION_MS = 900
-let shakeAnimation = null
+// ---------- Zumbido visual 100 % GPU por ref (sin setState) ----------
 
-function getShakeMetrics() {
-  const width = window.innerWidth || 390
-  const maxX = Math.min(36, Math.max(22, width * 0.07))
+const NUDGE_VISUAL_DURATION_MS = 280
+const NUDGE_CLEANUP_GRACE_MS = 120
+const NUDGE_COOLDOWN_MS = 1000
+
+let nudgeVisualTargets = { shell: null, overlay: null }
+let cancelActiveVisual = null
+let lastNudgeTriggerAt = -Infinity
+
+function nowMs() {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now()
+  }
+  return Date.now()
+}
+
+/** App.jsx registra aquí los refs directos del contenedor y del overlay rojo. */
+export function setNudgeVisualTargets(shell, overlay) {
+  nudgeVisualTargets = {
+    shell: shell ?? null,
+    overlay: overlay ?? null,
+  }
+}
+
+// Sacudida brusca estilo MSN: golpes laterales fuertes que se apagan rápido.
+// Solo se anima translate3d para que todo ocurra en el compositor de GPU.
+const SHAKE_STEPS = [
+  [0, 0, 0],
+  [0.08, -14, 3],
+  [0.18, 13, -3],
+  [0.28, -11, 2],
+  [0.38, 10, -2],
+  [0.48, -8, 2],
+  [0.58, 7, -1],
+  [0.68, -5, 1],
+  [0.78, 3, -1],
+  [0.88, -2, 0],
+  [1, 0, 0],
+]
+
+const SHAKE_FRAMES = SHAKE_STEPS.map(([offset, x, y]) => ({
+  offset,
+  transform: `translate3d(${x}px, ${y}px, 0)`,
+}))
+
+// Parpadeo rojo rápido y seco, solo opacidad.
+const FLASH_STEPS = [
+  [0, 0],
+  [0.12, 0.95],
+  [0.25, 0.2],
+  [0.38, 0.85],
+  [0.51, 0.16],
+  [0.64, 0.65],
+  [0.77, 0.12],
+  [0.88, 0.3],
+  [1, 0],
+]
+
+const FLASH_FRAMES = FLASH_STEPS.map(([offset, opacity]) => ({
+  offset,
+  opacity,
+}))
+
+function sampleSteps(steps, progress, valueIndex) {
+  if (progress <= steps[0][0]) return steps[0][valueIndex]
+
+  for (let index = 1; index < steps.length; index += 1) {
+    const previous = steps[index - 1]
+    const next = steps[index]
+
+    if (progress <= next[0]) {
+      const span = next[0] - previous[0] || 1
+      const t = (progress - previous[0]) / span
+      return previous[valueIndex] + (next[valueIndex] - previous[valueIndex]) * t
+    }
+  }
+
+  return steps[steps.length - 1][valueIndex]
+}
+
+function sampleShakeTransform(progress) {
+  const x = sampleSteps(SHAKE_STEPS, progress, 1)
+  const y = sampleSteps(SHAKE_STEPS, progress, 2)
+  return `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`
+}
+
+function sampleFlashOpacity(progress) {
+  return sampleSteps(FLASH_STEPS, progress, 1).toFixed(3)
+}
+
+function getVisualElements() {
+  if (typeof document === 'undefined') {
+    return { shell: null, overlay: null }
+  }
 
   return {
-    maxX,
-    maxY: maxX * 0.35,
-    maxRotation: Math.min(1.8, maxX * 0.06),
+    shell:
+      nudgeVisualTargets.shell?.isConnected
+        ? nudgeVisualTargets.shell
+        : document.querySelector('.app-shell'),
+    overlay:
+      nudgeVisualTargets.overlay?.isConnected
+        ? nudgeVisualTargets.overlay
+        : document.querySelector('.nudge-flash'),
+  }
+}
+
+/** Devuelve todo a su posición/estado original y libera la capa GPU. */
+function cleanupNudgeVisual() {
+  const { shell, overlay } = getVisualElements()
+
+  if (shell) {
+    shell.style.willChange = ''
+    shell.style.transform = ''
+  }
+
+  if (overlay) {
+    overlay.style.willChange = ''
+    overlay.style.opacity = ''
+    overlay.style.transform = ''
+    overlay.style.visibility = ''
+    overlay.hidden = true
   }
 }
 
 /**
- * Sacudida amortiguada con varias frecuencias: entra fuerte y se va apagando
- * como un temblor real, sin saltos bruscos entre fotogramas.
+ * Dispara la sacudida + parpadeo rojo durante ~280 ms. No usa estado de React:
+ * escribe directamente sobre los refs y limpia con onfinish + timeout.
  */
-function shakeTransform(progress, metrics) {
-  const envelope = (1 - progress) ** 1.45
-  const feel = progress * Math.PI * 2
-
-  const x =
-    metrics.maxX *
-    envelope *
-    (Math.sin(feel * 3.15) * 0.78 +
-      Math.sin(feel * 1.35 + 0.85) * 0.22)
-  const y =
-    metrics.maxY *
-    envelope *
-    (Math.sin(feel * 2.4) * 0.84 + Math.cos(feel * 1.7) * 0.16)
-  const rotation =
-    metrics.maxRotation * envelope * Math.sin(feel * 2.75)
-  const scale = 1 + 0.016 * envelope * Math.sin(feel * 1.9)
-
-  return (
-    `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) ` +
-    `rotate(${rotation.toFixed(3)}deg) scale(${scale.toFixed(4)})`
-  )
-}
-
-function buildShakeFrames(total, metrics) {
-  const steps = Math.max(60, Math.round(total / 12))
-  const frames = []
-
-  for (let index = 0; index <= steps; index += 1) {
-    const progress = index / steps
-    frames.push({
-      offset: progress,
-      transform: shakeTransform(progress, metrics),
-    })
-  }
-
-  return frames
-}
-
-/** Hace temblar toda la interfaz con una sacudida fluida de ~0,9 s. */
-export function shakeScreen(duration = SHAKE_DURATION_MS) {
+function playNudgeVisual() {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return
+    return false
   }
 
-  const shell = document.querySelector('.app-shell')
-  const root = document.documentElement
-  if (!shell || !root) return
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-
-  const total = Math.max(600, Number(duration) || SHAKE_DURATION_MS)
-  const metrics = getShakeMetrics()
-
-  if (shakeAnimation) {
-    if (typeof shakeAnimation.cancel === 'function') {
-      shakeAnimation.cancel()
-    } else {
-      window.cancelAnimationFrame(shakeAnimation)
-    }
-    shakeAnimation = null
+  if (cancelActiveVisual) {
+    const finish = cancelActiveVisual
+    cancelActiveVisual = null
+    finish(false)
   }
 
-  // Reinicia el destello aunque lleguen dos zumbidos seguidos.
-  root.classList.remove('is-nudged')
-  void root.offsetWidth
-  root.classList.add('is-nudged')
+  const { shell, overlay } = getVisualElements()
+  if (!shell || !overlay) return false
 
-  const finish = () => {
-    root.classList.remove('is-nudged')
-    shell.style.transform = ''
-    shell.style.willChange = ''
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    cleanupNudgeVisual()
+    return false
   }
 
-  if (typeof shell.animate === 'function') {
-    const animation = shell.animate(buildShakeFrames(total, metrics), {
-      duration: total,
-      easing: 'linear',
-      fill: 'none',
-    })
+  // will-change solo existe mientras dura el efecto.
+  shell.style.willChange = 'transform, opacity'
+  overlay.hidden = false
+  overlay.style.visibility = 'visible'
+  overlay.style.opacity = '0'
+  overlay.style.transform = 'translate3d(0px, 0px, 0)'
+  overlay.style.willChange = 'transform, opacity'
 
-    shakeAnimation = animation
-    animation.onfinish = () => {
-      if (shakeAnimation === animation) shakeAnimation = null
-      finish()
+  let finished = false
+  let fallbackTimer = 0
+  let shellAnimation = null
+  let overlayAnimation = null
+  let rafId = 0
+
+  const finish = (clean = true) => {
+    if (finished) return
+    finished = true
+    window.clearTimeout(fallbackTimer)
+    if (rafId) {
+      window.cancelAnimationFrame(rafId)
+      rafId = 0
     }
-    animation.oncancel = () => {
-      if (shakeAnimation === animation) shakeAnimation = null
+    if (shellAnimation) {
+      try {
+        shellAnimation.cancel()
+      } catch {
+        // La animación ya había terminado.
+      }
+      shellAnimation = null
     }
-    return
+    if (overlayAnimation) {
+      try {
+        overlayAnimation.cancel()
+      } catch {
+        // La animación ya había terminado.
+      }
+      overlayAnimation = null
+    }
+    if (clean) cleanupNudgeVisual()
+    if (cancelActiveVisual === finish) cancelActiveVisual = null
+  }
+  cancelActiveVisual = finish
+
+  let usedWaapi = false
+
+  try {
+    if (
+      typeof shell.animate === 'function' &&
+      typeof overlay.animate === 'function'
+    ) {
+      shellAnimation = shell.animate(SHAKE_FRAMES, {
+        duration: NUDGE_VISUAL_DURATION_MS,
+        easing: 'linear',
+        fill: 'none',
+      })
+      overlayAnimation = overlay.animate(FLASH_FRAMES, {
+        duration: NUDGE_VISUAL_DURATION_MS,
+        easing: 'linear',
+        fill: 'none',
+      })
+      shellAnimation.onfinish = () => finish()
+      overlayAnimation.onfinish = () => finish()
+      usedWaapi = true
+    }
+  } catch {
+    usedWaapi = false
+    shellAnimation = null
+    overlayAnimation = null
   }
 
   // Respaldo para navegadores sin Web Animations API.
-  const start = performance.now()
+  if (!usedWaapi) {
+    const startedAt = nowMs()
 
-  const tick = (now) => {
-    const progress = Math.min(1, (now - start) / total)
+    const tick = () => {
+      if (finished) return
 
-    if (progress >= 1) {
-      finish()
-      return
+      const progress = Math.min(
+        1,
+        (nowMs() - startedAt) / NUDGE_VISUAL_DURATION_MS,
+      )
+
+      shell.style.transform = sampleShakeTransform(progress)
+      overlay.style.opacity = sampleFlashOpacity(progress)
+
+      if (progress >= 1) {
+        finish()
+        return
+      }
+
+      rafId = window.requestAnimationFrame(tick)
     }
 
-    shell.style.willChange = 'transform'
-    shell.style.transform = shakeTransform(progress, metrics)
-    shakeAnimation = window.requestAnimationFrame(tick)
+    rafId = window.requestAnimationFrame(tick)
   }
 
-  shakeAnimation = window.requestAnimationFrame(tick)
+  // Respaldo duro: garantiza la limpieza aunque onfinish no llegue.
+  fallbackTimer = window.setTimeout(
+    () => finish(),
+    NUDGE_VISUAL_DURATION_MS + NUDGE_CLEANUP_GRACE_MS,
+  )
+
+  return true
+}
+
+/** Hace temblar la interfaz con la sacudida visual del zumbido. */
+export function shakeScreen() {
+  try {
+    return playNudgeVisual()
+  } catch {
+    cleanupNudgeVisual()
+    return false
+  }
+}
+
+function playFallbackWebFeedback() {
+  playNudgeSound()
+  vibrateNudge()
+}
+
+/**
+ * Efecto completo del zumbido (sonido + vibración + sacudida + destello rojo).
+ * Aplica un cooldown estricto para ignorar ráfagas encimadas y nunca bloquea
+ * la interfaz: cada efecto va en su propio try/catch.
+ */
+export function triggerNudgeEffect({ native = isNativeApp } = {}) {
+  const current = nowMs()
+  if (current - lastNudgeTriggerAt < NUDGE_COOLDOWN_MS) return false
+  lastNudgeTriggerAt = current
+
+  if (native) {
+    let nativePromise = null
+    try {
+      nativePromise = playNativeNudgeFeedback()
+    } catch {
+      playFallbackWebFeedback()
+    }
+
+    if (nativePromise && typeof nativePromise.then === 'function') {
+      nativePromise
+        .then((result) => {
+          if (result === null) playFallbackWebFeedback()
+        })
+        .catch(() => {
+          playFallbackWebFeedback()
+        })
+    }
+  } else {
+    playNudgeSound()
+    vibrateNudge()
+  }
+
+  try {
+    playNudgeVisual()
+  } catch {
+    cleanupNudgeVisual()
+  }
+
+  return true
 }

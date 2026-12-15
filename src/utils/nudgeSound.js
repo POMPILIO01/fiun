@@ -334,13 +334,15 @@ export function setNudgeSoundPresetId(id) {
     // El sonido seguirá sonando durante esta sesión.
   }
 
+  // Al cambiar de sonido se libera el anterior y se deja precargado solo el
+  // nuevo, para que el siguiente zumbido suene al instante sin cargar los diez.
+  preloadNudgeSound(preset)
+
   return preset
 }
 
 /** Cadena master del zumbido: ganancia alta y compresor para no saturar. */
-function getNudgeBus(context) {
-  if (nudgeBus && nudgeBus.context === context) return nudgeBus.output
-
+function createNudgeMaster(context) {
   const master = context.createGain()
   const compressor = context.createDynamicsCompressor()
 
@@ -356,8 +358,15 @@ function getNudgeBus(context) {
   master.connect(compressor)
   compressor.connect(context.destination)
 
-  nudgeBus = { context, output: master }
   return master
+}
+
+function getNudgeBus(context) {
+  if (nudgeBus && nudgeBus.context === context) return nudgeBus.output
+
+  const output = createNudgeMaster(context)
+  nudgeBus = { context, output }
+  return output
 }
 
 /**
@@ -393,11 +402,131 @@ function releaseNodes(nodes, delayMs) {
   }, delayMs)
 }
 
-/**
- * Reproduce el zumbido elegido. Devuelve true si el navegador pudo
- * programarlo.
- */
-export function playNudgeSound(presetId = getNudgeSoundPresetId()) {
+/** Programa el grafo del zumbido sobre un contexto (real u offline). */
+function scheduleNudgeGraph(context, master, preset, start) {
+  const duration = preset.duration
+  const nodes = []
+
+  // Envolvente general con ataque casi instantáneo y caída corta.
+  const envelope = context.createGain()
+  envelope.gain.setValueAtTime(0.0001, start)
+  envelope.gain.exponentialRampToValueAtTime(1, start + 0.012)
+  envelope.gain.setValueAtTime(1, start + duration - 0.12)
+  envelope.gain.exponentialRampToValueAtTime(0.0001, start + duration)
+
+  // Ráfaga de pulsos: el LFO cuadrado modula la amplitud para crear el
+  // característico "brrr" mecánico del zumbido.
+  const pulse = context.createGain()
+  pulse.gain.setValueAtTime(preset.pulse.base, start)
+
+  const lfo = context.createOscillator()
+  const lfoDepth = context.createGain()
+  lfo.type = 'square'
+  lfo.frequency.setValueAtTime(preset.pulse.rate, start)
+  lfoDepth.gain.value = preset.pulse.depth
+  lfo.connect(lfoDepth)
+  lfoDepth.connect(pulse.gain)
+
+  // Segundo pulso más rápido: añade mordida y hace el zumbido más claro.
+  const grit = context.createOscillator()
+  const gritDepth = context.createGain()
+  grit.type = 'square'
+  grit.frequency.setValueAtTime(preset.pulse.gritRate, start)
+  gritDepth.gain.value = preset.pulse.gritDepth
+  grit.connect(gritDepth)
+  gritDepth.connect(pulse.gain)
+
+  // Filtros: quitamos el barro grave y recortamos el filo más estridente.
+  const highPass = context.createBiquadFilter()
+  highPass.type = 'highpass'
+  highPass.frequency.value = preset.highpass
+  highPass.Q.value = 0.7
+
+  const lowPass = context.createBiquadFilter()
+  lowPass.type = 'lowpass'
+  lowPass.frequency.value = preset.lowpass
+  lowPass.Q.value = 0.9
+
+  // Saturador: sube la energía percibida y evita picos descontrolados.
+  const shaper = context.createWaveShaper()
+  shaper.curve = getSaturationCurve(preset.drive)
+  shaper.oversample = '4x'
+
+  const toneGain = context.createGain()
+  toneGain.gain.value = preset.toneGain
+
+  const oscillators = []
+
+  // Barrido de frecuencia opcional para la sirena.
+  let sweepLfo = null
+  if (preset.sweep) {
+    sweepLfo = context.createOscillator()
+    sweepLfo.type = 'sine'
+    sweepLfo.frequency.value = preset.sweep.rate
+    oscillators.push(sweepLfo)
+  }
+
+  for (const voice of preset.voices) {
+    const oscillator = context.createOscillator()
+    const voiceGain = context.createGain()
+
+    oscillator.type = voice.type
+    oscillator.frequency.setValueAtTime(voice.from, start)
+    oscillator.frequency.setValueAtTime(voice.from, start + duration * 0.78)
+    oscillator.frequency.linearRampToValueAtTime(voice.to, start + duration)
+
+    if (voice.detune) oscillator.detune.value = voice.detune
+
+    voiceGain.gain.value = voice.gain
+
+    if (sweepLfo) {
+      const sweepDepth = context.createGain()
+      sweepDepth.gain.value = voice.from * preset.sweep.depth
+      sweepLfo.connect(sweepDepth)
+      sweepDepth.connect(oscillator.frequency)
+      nodes.push(sweepDepth)
+    }
+
+    oscillator.connect(voiceGain)
+    voiceGain.connect(toneGain)
+
+    oscillators.push(oscillator)
+    nodes.push(voiceGain)
+  }
+
+  toneGain.connect(pulse)
+  pulse.connect(envelope)
+  envelope.connect(highPass)
+  highPass.connect(lowPass)
+  lowPass.connect(shaper)
+  shaper.connect(master)
+
+  oscillators.push(lfo, grit)
+
+  for (const oscillator of oscillators) {
+    oscillator.start(start)
+    oscillator.stop(start + duration + 0.02)
+  }
+
+  return {
+    duration,
+    nodes: [
+      ...oscillators,
+      lfoDepth,
+      gritDepth,
+      pulse,
+      toneGain,
+      envelope,
+      highPass,
+      lowPass,
+      shaper,
+      ...nodes,
+    ],
+  }
+}
+
+/** Sintetizador en tiempo real de respaldo si el audio precargado falla. */
+function playSynthNudgeSound(presetId = getNudgeSoundPresetId()) {
   try {
     const context = getAudioContext()
     if (!context) return false
@@ -406,140 +535,297 @@ export function playNudgeSound(presetId = getNudgeSoundPresetId()) {
       context.resume().catch(() => {})
     }
 
-    const preset =
-      PRESET_SYNTH[presetId] ?? PRESET_SYNTH[DEFAULT_PRESET_ID]
+    const preset = PRESET_SYNTH[presetId] ?? PRESET_SYNTH[DEFAULT_PRESET_ID]
     const start = context.currentTime + 0.01
-    const duration = preset.duration
     const master = getNudgeBus(context)
-    const nodes = []
-
-    // Envolvente general con ataque casi instantáneo y caída corta.
-    const envelope = context.createGain()
-    envelope.gain.setValueAtTime(0.0001, start)
-    envelope.gain.exponentialRampToValueAtTime(1, start + 0.012)
-    envelope.gain.setValueAtTime(1, start + duration - 0.12)
-    envelope.gain.exponentialRampToValueAtTime(0.0001, start + duration)
-
-    // Ráfaga de pulsos: el LFO cuadrado modula la amplitud para crear el
-    // característico "brrr" mecánico del zumbido.
-    const pulse = context.createGain()
-    pulse.gain.setValueAtTime(preset.pulse.base, start)
-
-    const lfo = context.createOscillator()
-    const lfoDepth = context.createGain()
-    lfo.type = 'square'
-    lfo.frequency.setValueAtTime(preset.pulse.rate, start)
-    lfoDepth.gain.value = preset.pulse.depth
-    lfo.connect(lfoDepth)
-    lfoDepth.connect(pulse.gain)
-
-    // Segundo pulso más rápido: añade mordida y hace el zumbido más claro.
-    const grit = context.createOscillator()
-    const gritDepth = context.createGain()
-    grit.type = 'square'
-    grit.frequency.setValueAtTime(preset.pulse.gritRate, start)
-    gritDepth.gain.value = preset.pulse.gritDepth
-    grit.connect(gritDepth)
-    gritDepth.connect(pulse.gain)
-
-    // Filtros: quitamos el barro grave y recortamos el filo más estridente.
-    const highPass = context.createBiquadFilter()
-    highPass.type = 'highpass'
-    highPass.frequency.value = preset.highpass
-    highPass.Q.value = 0.7
-
-    const lowPass = context.createBiquadFilter()
-    lowPass.type = 'lowpass'
-    lowPass.frequency.value = preset.lowpass
-    lowPass.Q.value = 0.9
-
-    // Saturador: sube la energía percibida y evita picos descontrolados.
-    const shaper = context.createWaveShaper()
-    shaper.curve = getSaturationCurve(preset.drive)
-    shaper.oversample = '4x'
-
-    const toneGain = context.createGain()
-    toneGain.gain.value = preset.toneGain
-
-    const oscillators = []
-
-    // Barrido de frecuencia opcional para la sirena.
-    let sweepLfo = null
-    if (preset.sweep) {
-      sweepLfo = context.createOscillator()
-      sweepLfo.type = 'sine'
-      sweepLfo.frequency.value = preset.sweep.rate
-      oscillators.push(sweepLfo)
-    }
-
-    for (const voice of preset.voices) {
-      const oscillator = context.createOscillator()
-      const voiceGain = context.createGain()
-
-      oscillator.type = voice.type
-      oscillator.frequency.setValueAtTime(voice.from, start)
-      oscillator.frequency.setValueAtTime(
-        voice.from,
-        start + duration * 0.78,
-      )
-      oscillator.frequency.linearRampToValueAtTime(
-        voice.to,
-        start + duration,
-      )
-
-      if (voice.detune) oscillator.detune.value = voice.detune
-
-      voiceGain.gain.value = voice.gain
-
-      if (sweepLfo) {
-        const sweepDepth = context.createGain()
-        sweepDepth.gain.value = voice.from * preset.sweep.depth
-        sweepLfo.connect(sweepDepth)
-        sweepDepth.connect(oscillator.frequency)
-        nodes.push(sweepDepth)
-      }
-
-      oscillator.connect(voiceGain)
-      voiceGain.connect(toneGain)
-
-      oscillators.push(oscillator)
-      nodes.push(voiceGain)
-    }
-
-    toneGain.connect(pulse)
-    pulse.connect(envelope)
-    envelope.connect(highPass)
-    highPass.connect(lowPass)
-    lowPass.connect(shaper)
-    shaper.connect(master)
-
-    oscillators.push(lfo, grit)
-
-    for (const oscillator of oscillators) {
-      oscillator.start(start)
-      oscillator.stop(start + duration + 0.02)
-    }
+    const { duration, nodes } = scheduleNudgeGraph(
+      context,
+      master,
+      preset,
+      start,
+    )
 
     // Libera los nodos cuando termine el sonido.
-    releaseNodes(
-      [
-        ...oscillators,
-        lfoDepth,
-        gritDepth,
-        pulse,
-        toneGain,
-        envelope,
-        highPass,
-        lowPass,
-        shaper,
-        ...nodes,
-      ],
-      (duration + 0.2) * 1000,
-    )
+    releaseNodes(nodes, (duration + 0.2) * 1000)
 
     return true
   } catch {
     // Si el navegador bloquea el audio, el zumbido sigue con la vibración.
     return false
+  }
+}
+
+// ---------- Precarga inteligente: un solo sonido activo en RAM ----------
+
+const OFFLINE_SAMPLE_RATE = 22050
+
+let activeSound = null
+
+function getOfflineAudioCtor() {
+  if (typeof window === 'undefined') return null
+  return window.OfflineAudioContext || window.webkitOfflineAudioContext || null
+}
+
+/** Codifica un AudioBuffer mono como WAV PCM 16 bits (buffer muy ligero). */
+function encodeWav(audioBuffer) {
+  const samples = audioBuffer.getChannelData(0)
+  const bytesPerSample = 2
+  const dataSize = samples.length * bytesPerSample
+  const buffer = new ArrayBuffer(44 + dataSize)
+  const view = new DataView(buffer)
+  const writeText = (offset, text) => {
+    for (let index = 0; index < text.length; index += 1) {
+      view.setUint8(offset + index, text.charCodeAt(index))
+    }
+  }
+
+  writeText(0, 'RIFF')
+  view.setUint32(4, 36 + dataSize, true)
+  writeText(8, 'WAVE')
+  writeText(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, audioBuffer.sampleRate, true)
+  view.setUint32(28, audioBuffer.sampleRate * bytesPerSample, true)
+  view.setUint16(32, bytesPerSample, true)
+  view.setUint16(34, 16, true)
+  writeText(36, 'data')
+  view.setUint32(40, dataSize, true)
+
+  let offset = 44
+  for (let index = 0; index < samples.length; index += 1) {
+    let sample = samples[index]
+    if (!Number.isFinite(sample)) sample = 0
+    if (sample > 1) sample = 1
+    else if (sample < -1) sample = -1
+    view.setInt16(
+      offset,
+      Math.round(sample < 0 ? sample * 0x8000 : sample * 0x7fff),
+      true,
+    )
+    offset += bytesPerSample
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' })
+}
+
+/** Renderiza solo el preset elegido a un WAV ligero, listo para precargar. */
+async function renderNudgeWav(preset) {
+  const OfflineCtor = getOfflineAudioCtor()
+  if (!OfflineCtor) return null
+
+  try {
+    const duration = preset.duration + 0.04
+    const frameCount = Math.max(1, Math.ceil(duration * OFFLINE_SAMPLE_RATE))
+    const context = new OfflineCtor(1, frameCount, OFFLINE_SAMPLE_RATE)
+    const master = createNudgeMaster(context)
+
+    scheduleNudgeGraph(context, master, preset, 0)
+
+    const rendered = await context.startRendering()
+    return encodeWav(rendered)
+  } catch {
+    return null
+  }
+}
+
+function disposeSoundEntry(entry) {
+  if (!entry) return
+  entry.disposed = true
+  entry.pendingPlay = false
+
+  const audio = entry.audio
+  entry.audio = null
+  if (audio) {
+    try {
+      audio.pause()
+    } catch {
+      // El elemento ya estaba pausado.
+    }
+    try {
+      audio.removeAttribute('src')
+      audio.load()
+    } catch {
+      // El WebView ya liberó el recurso.
+    }
+  }
+
+  if (entry.url) {
+    try {
+      URL.revokeObjectURL(entry.url)
+    } catch {
+      // El objeto URL ya estaba revocado.
+    }
+    entry.url = null
+  }
+}
+
+/** Libera por completo el sonido activo (audio, buffer y blob URL). */
+export function releaseNudgeSound() {
+  const entry = activeSound
+  activeSound = null
+  disposeSoundEntry(entry)
+}
+
+function startEntryPlayback(entry) {
+  if (!entry || entry.disposed || activeSound !== entry) return false
+
+  if (entry.mode === 'synth') return playSynthNudgeSound(entry.id)
+
+  const audio = entry.audio
+  if (!audio || entry.mode !== 'audio') return false
+
+  try {
+    audio.pause()
+    audio.currentTime = 0
+    entry.fallbackTried = false
+    const playback = audio.play()
+
+    if (playback && typeof playback.catch === 'function') {
+      playback.catch(() => {
+        if (entry.disposed || activeSound !== entry) return
+        if (entry.fallbackTried) return
+        entry.fallbackTried = true
+        // Si el navegador bloquea el elemento de audio, sintetizamos al vuelo.
+        playSynthNudgeSound(entry.id)
+      })
+    }
+
+    return true
+  } catch {
+    try {
+      return playSynthNudgeSound(entry.id)
+    } catch {
+      return false
+    }
+  }
+}
+
+/**
+ * Deja precargado únicamente el sonido indicado (o el elegido actualmente).
+ * Si había otro activo, lo libera antes: nunca hay dos sonidos en memoria.
+ */
+export function preloadNudgeSound(presetId = getNudgeSoundPresetId()) {
+  const preset = getNudgeSoundPreset(presetId)
+
+  if (activeSound && activeSound.id === preset.id) {
+    return activeSound.readyPromise ?? Promise.resolve(true)
+  }
+
+  releaseNudgeSound()
+
+  const synthPreset = PRESET_SYNTH[preset.id] ?? PRESET_SYNTH[DEFAULT_PRESET_ID]
+  const entry = {
+    id: preset.id,
+    audio: null,
+    url: null,
+    mode: 'loading',
+    pendingPlay: false,
+    fallbackTried: false,
+    disposed: false,
+    readyPromise: null,
+  }
+  activeSound = entry
+
+  entry.readyPromise = renderNudgeWav(synthPreset)
+    .then((blob) => {
+      if (entry.disposed || activeSound !== entry) return false
+
+      if (!blob) {
+        entry.mode = 'synth'
+        if (entry.pendingPlay) {
+          entry.pendingPlay = false
+          playSynthNudgeSound(entry.id)
+        }
+        return false
+      }
+
+      let url = ''
+      try {
+        url = URL.createObjectURL(blob)
+      } catch {
+        entry.mode = 'synth'
+        if (entry.pendingPlay) {
+          entry.pendingPlay = false
+          playSynthNudgeSound(entry.id)
+        }
+        return false
+      }
+
+      if (entry.disposed || activeSound !== entry) {
+        URL.revokeObjectURL(url)
+        return false
+      }
+
+      const audio = new Audio()
+      audio.preload = 'auto'
+      audio.setAttribute('preload', 'auto')
+      audio.playsInline = true
+      audio.src = url
+      entry.mode = 'audio'
+      entry.audio = audio
+      entry.url = url
+
+      audio.addEventListener(
+        'error',
+        () => {
+          if (entry.disposed || activeSound !== entry) return
+          entry.mode = 'synth'
+        },
+        { once: true },
+      )
+
+      try {
+        audio.load()
+      } catch {
+        // La carga arranca igualmente al reproducir.
+      }
+
+      if (entry.pendingPlay) {
+        entry.pendingPlay = false
+        startEntryPlayback(entry)
+      }
+
+      return true
+    })
+    .catch(() => {
+      if (entry.disposed || activeSound !== entry) return false
+      entry.mode = 'synth'
+      if (entry.pendingPlay) {
+        entry.pendingPlay = false
+        playSynthNudgeSound(entry.id)
+      }
+      return false
+    })
+
+  return entry.readyPromise
+}
+
+/**
+ * Reproduce el zumbido elegido usando el audio ya precargado. Devuelve true si
+ * pudo iniciar la reproducción en este mismo instante.
+ */
+export function playNudgeSound(presetId = getNudgeSoundPresetId()) {
+  try {
+    const preset = getNudgeSoundPreset(presetId)
+
+    if (activeSound && activeSound.id === preset.id) {
+      if (activeSound.mode === 'audio') return startEntryPlayback(activeSound)
+      if (activeSound.mode === 'synth') return playSynthNudgeSound(activeSound.id)
+
+      activeSound.pendingPlay = true
+      return false
+    }
+
+    preloadNudgeSound(preset.id)
+    if (activeSound && activeSound.id === preset.id) {
+      activeSound.pendingPlay = true
+    } else {
+      return playSynthNudgeSound(preset.id)
+    }
+    return false
+  } catch {
+    return playSynthNudgeSound(presetId)
   }
 }

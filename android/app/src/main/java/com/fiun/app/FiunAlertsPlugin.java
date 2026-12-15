@@ -77,11 +77,14 @@ public class FiunAlertsPlugin extends Plugin {
     @PluginMethod
     public void setNudgeSound(PluginCall call) {
         String sound = call.getString("sound", "classic");
+        String normalized = sound == null || sound.isEmpty() ? "classic" : sound;
 
         prefs()
             .edit()
-            .putString("nudgeSound", sound == null ? "classic" : sound)
+            .putString("nudgeSound", normalized)
             .apply();
+        // Libera el clip anterior y precarga en segundo plano solo el nuevo.
+        FiunNudgePlayer.preload(getContext(), normalized);
 
         call.resolve();
     }

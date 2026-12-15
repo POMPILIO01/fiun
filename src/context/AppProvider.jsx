@@ -98,7 +98,6 @@ import {
   ensureNativePriority,
   isNativeApp,
   notifyNativeNudge,
-  playNativeNudgeFeedback,
   setNudgeSound as setNativeNudgeSound,
   setNudgesEnabled as setNativeNudgesEnabled,
 } from '../services/nativeAlerts'
@@ -157,7 +156,10 @@ import {
 import { prepareStatusImage } from '../utils/images'
 import { prefetchStatusVideoPosters } from '../utils/videoPoster'
 import { isBrowserOnline, isNetworkError } from '../utils/network'
-import { getNudgeSoundPresetId } from '../utils/nudgeSound'
+import {
+  getNudgeSoundPresetId,
+  preloadNudgeSound,
+} from '../utils/nudgeSound'
 import { afterPaint, scheduleIdle } from '../utils/scheduling'
 import {
   buildStatusMessageMeta,
@@ -165,12 +167,11 @@ import {
   statusAllowsDownload,
 } from '../utils/status'
 import {
-  playNudgeSound,
   playReceiveBeep,
   shakeScreen,
   showMessageNotification,
   showNudgeNotification,
-  vibrateNudge,
+  triggerNudgeEffect,
   wakeScreenForNudge,
 } from '../utils/nudge'
 import { AppContext } from './AppContext'
@@ -1507,10 +1508,19 @@ export function AppProvider({ children, authUser = null }) {
     setNativeNudgesEnabled(nudgesEnabled)
   }, [nudgesEnabled])
 
-  // El plugin nativo también necesita conocer el sonido elegido.
+  // El plugin nativo y el audio web comparten el sonido elegido. Precargamos
+  // solo ese preset (nunca los diez) en tiempo libre para no frenar el arranque.
   useEffect(() => {
-    if (!isNativeApp) return
-    setNativeNudgeSound(getNudgeSoundPresetId())
+    const selected = getNudgeSoundPresetId()
+
+    if (isNativeApp) setNativeNudgeSound(selected)
+
+    return scheduleIdle(
+      () => {
+        preloadNudgeSound(selected)
+      },
+      { delay: 180, timeout: 1200 },
+    )
   }, [])
 
   const markDeliveredForConversations = useCallback(
@@ -1610,18 +1620,14 @@ export function AppProvider({ children, authUser = null }) {
       return
     }
 
-    // En primer plano: sonido nativo al máximo + vibración, o el
-    // sintetizador Web Audio en escritorio. La sacudida visual acompaña al
-    // aviso con un temblor fluido y amortiguado.
-    if (isNativeApp) {
-      playNativeNudgeFeedback()
-    } else {
-      vibrateNudge()
-      playNudgeSound()
+    // En primer plano: sonido del preset activo + vibración corta + sacudida
+    // brusca + parpadeo rojo, todo simultáneo y con cooldown estricto.
+    const triggered = triggerNudgeEffect({ native: isNativeApp })
+
+    if (!isNativeApp && triggered) {
       showNudgeNotification(senderName)
       wakeScreenForNudge()
     }
-    shakeScreen()
 
     if (isNativeApp) clearPendingNudge(message.id)
 

@@ -4265,33 +4265,9 @@
 
 /* ---------- Zumbido (nudge) ---------- */
 
-@keyframes fiun-nudge-flash {
-  0% {
-    opacity: 0;
-  }
-
-  18% {
-    opacity: 0.85;
-  }
-
-  46% {
-    opacity: 0.28;
-  }
-
-  68% {
-    opacity: 0.52;
-  }
-
-  100% {
-    opacity: 0;
-  }
-}
-
-html.is-nudged .app-shell {
-  will-change: transform;
-}
-
-html.is-nudged body::after {
+/* Overlay rojo montado en reposo con `hidden`: no gasta textura GPU hasta
+   que el zumbido lo muestra durante ~280 ms y anima solo su opacidad. */
+.nudge-flash {
   position: fixed;
   inset: 0;
   z-index: 9999;
@@ -4300,9 +4276,14 @@ html.is-nudged body::after {
     rgba(255, 96, 72, 0.22),
     rgba(255, 22, 22, 0.42) 72%
   );
-  content: '';
+  opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  animation: fiun-nudge-flash 0.9s ease-in-out 1;
+  contain: strict;
+}
+
+.nudge-flash[hidden] {
+  display: none;
 }
 
 .nudge-banner {
@@ -4395,7 +4376,6 @@ html.is-nudged body::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html.is-nudged body::after,
   .nudge-banner,
   .nudge-banner__icon {
     animation: none;
