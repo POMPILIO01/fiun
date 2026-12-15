@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es" class="fiun-booting">
+<html lang="es">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="./favicon.png" />
@@ -19,7 +19,8 @@
     <meta name="theme-color" content="#0b6fd1" />
     <script>
       // Aplica el modo y el color guardados antes del primer pintado para que
-      // el fondo de arranque y la interfaz tengan exactamente el mismo tono.
+      // el fondo del documento y la interfaz tengan exactamente el mismo tono
+      // desde el primer frame (sin destellos blancos ni azules intermedios).
       (function () {
         try {
           var root = document.documentElement
@@ -77,49 +78,17 @@
     </script>
     <style>
       /*
-       * Arranque estable: durante los primeros frames no se crean capas de
-       * backdrop-filter (muy costosas en GPU de gama baja) ni se animan los
-       * contenedores principales. No hay ventana ni tarjeta flotante: solo un
-       * fondo estático idéntico al de la app para evitar destellos y saltos.
+       * Fondo inicial idéntico al de .app-backdrop / .app-lock. No hay capa de
+       * arranque superpuesta ni fundidos: el primer frame del documento ya es
+       * el fondo de la aplicación y React pinta la interfaz encima.
        */
-      html.fiun-booting *,
-      html.fiun-booting *::before,
-      html.fiun-booting *::after {
-        -webkit-backdrop-filter: none !important;
-        backdrop-filter: none !important;
-      }
-
-      html.fiun-booting .app-backdrop,
-      html.fiun-booting .app-shell,
-      html.fiun-booting .app-header,
-      html.fiun-booting .app-main,
-      html.fiun-booting .chats-page,
-      html.fiun-booting .chats-layout,
-      html.fiun-booting .chat-pane,
-      html.fiun-booting .actives-pane,
-      html.fiun-booting .main-dock {
-        animation: none !important;
-        transition: none !important;
-      }
-
-      html.fiun-booting .status-slider__track {
-        will-change: auto !important;
-      }
-
       html,
       body {
         margin: 0;
         height: 100%;
-        background: var(--bg, hsl(207.4, 100%, 93.1%));
-      }
-
-      /* Fondo estático de arranque: mismo degradado que .app-backdrop. */
-      #fiun-boot {
-        position: fixed;
-        inset: 0;
-        z-index: 99999;
-        pointer-events: none;
-        background:
+        overflow: hidden;
+        background-color: hsl(207.4, 100%, 93.1%);
+        background-image:
           radial-gradient(
             900px 520px at 10% -12%,
             rgba(255, 255, 255, 0.9),
@@ -138,8 +107,10 @@
           );
       }
 
-      html[data-mode='dark'] #fiun-boot {
-        background:
+      html[data-mode='dark'],
+      html[data-mode='dark'] body {
+        background-color: hsl(calc(var(--ui-h, 210) - 3), 26%, 5%);
+        background-image:
           radial-gradient(
             900px 520px at 10% -12%,
             hsla(calc(var(--ui-h, 210) - 4), 52%, 32%, 0.28),
@@ -156,6 +127,10 @@
             hsl(calc(var(--ui-h, 210) - 2), 24%, 4.6%) 52%,
             hsl(calc(var(--ui-h, 210) - 0.9), 18%, 3.2%) 100%
           );
+      }
+
+      #root {
+        height: 100%;
       }
     </style>
     <meta
@@ -189,45 +164,7 @@
     <title>Fiun</title>
   </head>
   <body>
-    <div id="fiun-boot" aria-hidden="true"></div>
-
     <div id="root"></div>
-
-    <script>
-      // Retira el fondo de arranque en cuanto React pinta la pantalla útil.
-      // No hay fundido ni ventana intermedia: los chats ya están montados y el
-      // fondo coincide con la app, así que el cambio es imperceptible.
-      (function () {
-        var boot = document.getElementById('fiun-boot')
-        var root = document.documentElement
-        var hidden = false
-        var settleTimer = 0
-        var STARTUP_SETTLE_MS = 900
-
-        function finishBoot() {
-          if (boot && boot.parentNode) boot.parentNode.removeChild(boot)
-          boot = null
-
-          if (settleTimer) return
-
-          // Mantiene desactivadas las capas pesadas de blur un instante más
-          // para que el primer pintado completo termine sin tirones.
-          settleTimer = window.setTimeout(function () {
-            root.classList.remove('fiun-booting')
-          }, STARTUP_SETTLE_MS)
-        }
-
-        function hideBoot() {
-          if (hidden) return
-          hidden = true
-          finishBoot()
-        }
-
-        window.addEventListener('fiun:app-ready', hideBoot, { once: true })
-        // Red de seguridad por si el bundle tardara demasiado o fallara.
-        window.setTimeout(hideBoot, 4500)
-      })()
-    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

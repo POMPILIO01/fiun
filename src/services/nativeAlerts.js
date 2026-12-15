@@ -17,6 +17,11 @@ async function callNative(plugin, method, options) {
   }
 }
 
+/** Libera el splash del sistema cuando React ya pintó la primera pantalla. */
+export function notifyNativeBootReady() {
+  return callNative(NativeFiunAlerts, 'appReady')
+}
+
 /** Muestra la notificación del zumbido y reproduce sonido/vibración nativos. */
 export function notifyNativeNudge(senderName, nudgeId) {
   return callNative(NativeFiunAlerts, 'notifyNudge', {

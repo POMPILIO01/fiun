@@ -13,11 +13,12 @@ import { prepareAppearanceForUser } from '../config/themes'
 import {
   cleanAuthCallbackUrl,
   clearPersistedSession,
+  getSupabase,
+  getSupabaseSync,
   NATIVE_AUTH_REDIRECT_URL,
   persistSession,
   readPersistedSession,
   setAuthSessionRemovalAllowed,
-  supabase,
   SUPABASE_ANON_KEY,
   SUPABASE_CONFIGURED,
   SUPABASE_URL,
@@ -36,8 +37,10 @@ const AUTH_USER_CACHE_KEY = 'fiun-auth-user'
  * parecen llegar solo al volver a abrir la app.
  */
 function syncRealtimeAuth(nextSession) {
+  const client = getSupabaseSync()
+
   try {
-    supabase?.realtime?.setAuth(nextSession?.access_token ?? null)
+    client?.realtime?.setAuth(nextSession?.access_token ?? null)
   } catch {
     // Realtime puede no estar disponible; los datos siguen cargando por REST.
   }
@@ -132,7 +135,7 @@ function readJwtExpiry(token) {
  * cuando no hay ninguna sesión local: nunca pisa una sesión válida.
  */
 async function restoreSessionFromNativeBackup() {
-  if (!Capacitor.isNativePlatform() || !supabase) return
+  if (!Capacitor.isNativePlatform() || !SUPABASE_CONFIGURED) return
 
   if (readStoredAuthSession()) return
 
@@ -233,7 +236,7 @@ export function AuthProvider({ children }) {
   const preference = useMemo(() => readAuthPreference(), [])
   const devMode = DEV_MODE && !preference.forced
   const initialSession = useMemo(
-    () => (supabase ? readStoredAuthSession() : null),
+    () => (SUPABASE_CONFIGURED ? readStoredAuthSession() : null),
     [],
   )
   const [session, setSession] = useState(initialSession)
@@ -246,7 +249,7 @@ export function AuthProvider({ children }) {
   // al instante. La comprobación y la renovación del token siguen en segundo
   // plano, sin una pantalla de carga intermedia.
   const [loading, setLoading] = useState(
-    () => Boolean(supabase) && !initialSession && !devMode,
+    () => SUPABASE_CONFIGURED && !initialSession && !devMode,
   )
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState(null)
@@ -266,7 +269,7 @@ export function AuthProvider({ children }) {
    * `force` se usa solo tras editar el perfil o reclamar el @usuario.
    */
   const loadProfile = useCallback((userId, { force = false } = {}) => {
-    if (!supabase || !userId) return Promise.resolve()
+    if (!SUPABASE_CONFIGURED || !userId) return Promise.resolve()
 
     if (!force && profileLoadedUserIdRef.current === userId) {
       return Promise.resolve()
@@ -286,7 +289,10 @@ export function AuthProvider({ children }) {
 
     const promise = (async () => {
       try {
-        const { data, error } = await supabase
+        const client = await getSupabase()
+        if (!client) return
+
+        const { data, error } = await client
           .from('profiles')
           .select(
             'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at',
@@ -343,7 +349,7 @@ export function AuthProvider({ children }) {
   }, [loadProfile])
 
   useEffect(() => {
-    if (!supabase) {
+    if (!SUPABASE_CONFIGURED) {
       return undefined
     }
 
@@ -352,7 +358,6 @@ export function AuthProvider({ children }) {
 
     if (initialSession?.user) {
       prepareAppearanceForUser(initialSession.user)
-      syncRealtimeAuth(initialSession)
     }
 
     function syncProfileForUser(user) {
@@ -437,27 +442,48 @@ export function AuthProvider({ children }) {
     }
 
     async function start() {
-      // El servicio nativo guarda una copia de la última sesión buena. Solo se
-      // usa si el WebView se quedó sin almacenamiento; nunca pisa una sesión.
-      if (!initialSession) {
-        await restoreSessionFromNativeBackup()
+      try {
+        // El servicio nativo guarda una copia de la última sesión buena. Solo
+        // se usa si el WebView se quedó sin almacenamiento; nunca pisa una
+        // sesión. No necesita el SDK: se lee de forma nativa.
+        if (!initialSession) {
+          await restoreSessionFromNativeBackup()
+          if (!active) return
+        }
+
+        // El SDK se importa en su propio chunk después del primer pintado.
+        const client = await getSupabase()
         if (!active) return
+
+        if (!client) {
+          setLoading(false)
+          return
+        }
+
+        syncRealtimeAuth(sessionRef.current)
+
+        const { data: subscriptionData } = client.auth.onAuthStateChange(
+          (_event, nextSession) => {
+            applySession(nextSession)
+          },
+        )
+        subscription = subscriptionData.subscription
+
+        const { data, error } = await client.auth.getSession()
+        if (!active) return
+
+        if (error) {
+          setProfileError((current) => current ?? error.message)
+        }
+
+        applySession(data?.session ?? null)
+      } catch (error) {
+        if (!active) return
+        setLoading(false)
+        setProfileError(
+          (current) => current ?? error?.message ?? null,
+        )
       }
-
-      const { data: subscriptionData } =
-        supabase.auth.onAuthStateChange((_event, nextSession) => {
-          applySession(nextSession)
-        })
-      subscription = subscriptionData.subscription
-
-      const { data, error } = await supabase.auth.getSession()
-      if (!active) return
-
-      if (error) {
-        setProfileError((current) => current ?? error.message)
-      }
-
-      applySession(data?.session ?? null)
     }
 
     start()
@@ -541,8 +567,9 @@ export function AuthProvider({ children }) {
 
       // scope: 'local' borra la sesión del dispositivo siempre, incluso si no
       // hay conexión. La revocación remota del token es secundaria.
-      if (supabase) {
-        await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+      const client = await getSupabase().catch(() => null)
+      if (client) {
+        await client.auth.signOut({ scope: 'local' }).catch(() => {})
       }
 
       // Limpia también la copia de respaldo y cualquier credencial residual.
@@ -604,7 +631,11 @@ export function AuthProvider({ children }) {
 
   const completeAuthCallback = useCallback(
     async (url) => {
-      if (!supabase || !url || !url.startsWith(NATIVE_AUTH_REDIRECT_URL)) {
+      if (
+        !SUPABASE_CONFIGURED ||
+        !url ||
+        !url.startsWith(NATIVE_AUTH_REDIRECT_URL)
+      ) {
         return false
       }
 
@@ -613,6 +644,9 @@ export function AuthProvider({ children }) {
 
       try {
         ;({ Browser } = await import('@capacitor/browser'))
+        const client = await getSupabase()
+        if (!client) return false
+
         const parsed = new URL(url)
         const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''))
         const getParam = (name) =>
@@ -626,10 +660,10 @@ export function AuthProvider({ children }) {
         const refreshToken = getParam('refresh_token')
 
         if (code) {
-          const { error } = await supabase.auth.exchangeCodeForSession(code)
+          const { error } = await client.auth.exchangeCodeForSession(code)
           if (error) throw error
         } else if (accessToken && refreshToken) {
-          const { error } = await supabase.auth.setSession({
+          const { error } = await client.auth.setSession({
             access_token: accessToken,
             refresh_token: refreshToken,
           })
@@ -654,7 +688,7 @@ export function AuthProvider({ children }) {
   )
 
   useEffect(() => {
-    if (!supabase || !Capacitor.isNativePlatform()) return undefined
+    if (!SUPABASE_CONFIGURED || !Capacitor.isNativePlatform()) return undefined
 
     let active = true
     let listenerHandle = null

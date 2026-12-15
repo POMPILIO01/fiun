@@ -594,7 +594,6 @@
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  backdrop-filter: blur(6px);
 }
 
 .profile-cover__copy {
@@ -747,7 +746,6 @@
   font-weight: 750;
   letter-spacing: 0.02em;
   opacity: 0.82;
-  backdrop-filter: blur(8px);
   transition: background 160ms ease, opacity 160ms ease, transform 160ms ease;
 }
 
@@ -871,7 +869,6 @@
   justify-content: center;
   padding: 14px;
   background: hsla(calc(var(--ui-h, 210) + 1.6), 90.2%, 8%, 0.62);
-  backdrop-filter: blur(4px);
   animation: overlay-in 160ms ease;
 }
 

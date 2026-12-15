@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react'
 import fiunLogo from '../assets/fiun-logo.png'
-import { supabase } from '../config/supabase'
+import { getSupabase, SUPABASE_CONFIGURED } from '../config/supabase'
 import { normalizeUsername, USERNAME_PATTERN } from '../config/username'
 import { useAuth } from '../context/auth'
 import { notifyAppReady } from '../utils/appReady'
@@ -32,13 +32,17 @@ export default function UsernameScreen() {
   const state = useMemo(() => {
     if (!normalized) return 'idle'
     if (!USERNAME_PATTERN.test(normalized)) return 'invalid'
-    if (!supabase) return 'unknown'
+    if (!SUPABASE_CONFIGURED) return 'unknown'
     if (lookup?.name === normalized) return lookup.result
     return 'checking'
   }, [lookup, normalized])
 
   useEffect(() => {
-    if (!normalized || !USERNAME_PATTERN.test(normalized) || !supabase) {
+    if (
+      !normalized ||
+      !USERNAME_PATTERN.test(normalized) ||
+      !SUPABASE_CONFIGURED
+    ) {
       return undefined
     }
 
@@ -46,7 +50,11 @@ export default function UsernameScreen() {
 
     const timer = window.setTimeout(async () => {
       try {
-        const { data, error: rpcError } = await supabase.rpc(
+        const client = await getSupabase()
+        if (cancelled) return
+        if (!client) throw new Error('Supabase no disponible.')
+
+        const { data, error: rpcError } = await client.rpc(
           'is_username_available',
           { candidate: normalized },
         )
@@ -74,7 +82,7 @@ export default function UsernameScreen() {
   async function handleSubmit(event) {
     event.preventDefault()
 
-    if (!supabase || saving) return
+    if (saving) return
 
     if (!USERNAME_PATTERN.test(normalized)) {
       setError(
@@ -92,7 +100,10 @@ export default function UsernameScreen() {
     setError('')
 
     try {
-      const { error: rpcError } = await supabase.rpc('claim_username', {
+      const client = await getSupabase()
+      if (!client) throw new Error('Supabase no está configurado.')
+
+      const { error: rpcError } = await client.rpc('claim_username', {
         candidate: normalized,
       })
 

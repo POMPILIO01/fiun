@@ -166,8 +166,13 @@
 }
 
 @keyframes share-target-sheen {
-  to {
-    background-position: -120% 0, -120% 0;
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.72;
   }
 }
 
@@ -195,8 +200,6 @@
     0 5px 12px -6px rgba(0, 10, 26, 0.9),
     0 0 0 3px rgba(255, 255, 255, 0.12);
   transform: translate(-50%, -50%);
-  backdrop-filter: blur(7px) saturate(1.2);
-  -webkit-backdrop-filter: blur(7px) saturate(1.2);
 }
 
 .share-target__media-play svg {

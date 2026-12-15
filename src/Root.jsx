@@ -11,12 +11,7 @@ import { scheduleIdle } from './utils/scheduling'
 
 /** Fondo neutro mientras se evalúa el chunk local de la app (sin splash). */
 function AppShellFallback() {
-  return (
-    <div
-      aria-hidden="true"
-      style={{ height: '100%', background: 'var(--bg)' }}
-    />
-  )
+  return <div aria-hidden="true" style={{ height: '100%' }} />
 }
 
 /** Recuperación para una cuenta sin fila de perfil confirmada en Supabase. */
@@ -145,17 +140,17 @@ export default function Root() {
     }
   }
 
-  if (!AppEntryComponent) {
-    return <AppShellFallback />
-  }
-
   return (
     <AppLockGate
       key={auth.user.id}
       userId={auth.user.id}
       deferChildren={!auth.isDev}
     >
-      <AppEntryComponent authUser={auth.user} />
+      {AppEntryComponent ? (
+        <AppEntryComponent authUser={auth.user} />
+      ) : (
+        <AppShellFallback />
+      )}
     </AppLockGate>
   )
 }

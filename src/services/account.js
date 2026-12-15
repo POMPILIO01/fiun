@@ -1,7 +1,7 @@
 import { CHAT_DECOR_STORAGE_PREFIX } from '../config/chatDecorations'
 import { getProfileStorageKey } from '../config/profile'
 import { clearAppearanceForUser } from '../config/themes'
-import { supabase } from '../config/supabase'
+import { getSupabase } from '../config/supabase'
 import { clearAppLock } from './appLock'
 
 const BLOCKED_STORAGE_PREFIX = 'fiun-blocked-contacts'
@@ -47,11 +47,12 @@ export function accountEmail(user) {
  * servidor.
  */
 export async function requestAccountDeletionCode() {
-  if (!supabase) {
+  const client = await getSupabase()
+  if (!client) {
     throw new Error('Supabase no está configurado.')
   }
 
-  const { error } = await supabase.auth.reauthenticate()
+  const { error } = await client.auth.reauthenticate()
 
   if (error) {
     const message = String(error.message ?? '')
@@ -96,12 +97,13 @@ export async function requestAccountDeletionCode() {
  * - `method: 'device'` se usa tras verificar la huella o el PIN en el teléfono.
  */
 export async function deleteAccount(verification = {}) {
-  if (!supabase) {
+  const client = await getSupabase()
+  if (!client) {
     throw new Error('Supabase no está configurado.')
   }
 
   const { data: sessionData, error: sessionError } =
-    await supabase.auth.getSession()
+    await client.auth.getSession()
 
   if (sessionError) throw sessionError
 
@@ -110,7 +112,7 @@ export async function deleteAccount(verification = {}) {
     throw new Error('Tu sesión caducó. Vuelve a iniciar sesión.')
   }
 
-  const { data, error } = await supabase.functions.invoke(
+  const { data, error } = await client.functions.invoke(
     'fiun-delete-account',
     {
       headers: { Authorization: `Bearer ${accessToken}` },

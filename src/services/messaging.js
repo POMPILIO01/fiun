@@ -1,4 +1,4 @@
-import { supabase } from '../config/supabase'
+import { getSupabase, getSupabaseSync } from '../config/supabase'
 import { isNetworkError } from '../utils/network'
 import { presenceLabel } from './social'
 
@@ -21,9 +21,10 @@ export const CONVERSATION_COLUMNS = `
   )
 `
 
-function requireSupabase() {
-  if (!supabase) throw new Error('Supabase no está configurado.')
-  return supabase
+async function requireSupabase() {
+  const client = await getSupabase()
+  if (!client) throw new Error('Supabase no está configurado.')
+  return client
 }
 
 function wait(ms) {
@@ -112,7 +113,7 @@ function participantProfiles(conversationRow) {
 export async function fetchDirectConversations(userId) {
   if (!userId) return { conversations: [], profiles: [] }
 
-  const client = requireSupabase()
+  const client = await requireSupabase()
 
   const { data: rows, error: conversationsError } = await client
     .from('conversations')
@@ -197,7 +198,7 @@ export async function fetchDirectConversations(userId) {
 
 /** Crea (o recupera) la conversación directa entre el usuario y otra persona. */
 export async function startDirectConversation(otherId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client.rpc('start_direct_conversation', {
     other_id: otherId,
   })
@@ -213,7 +214,7 @@ export async function sendTextMessage(
   body,
   { replyToId = null, forwarded = false, forwardQuote = null } = {},
 ) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client
     .from('messages')
     .insert({
@@ -241,7 +242,7 @@ export async function createStatusReplyMessage(
   body,
   statusMeta,
 ) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client
     .from('messages')
     .insert({
@@ -294,7 +295,8 @@ function chatAudioExtension(mimeType, fileName) {
  * permita escribir solo dentro de su propia carpeta.
  */
 export async function uploadChatAudio(userId, conversationId, file) {
-  if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
+  const client = await getSupabase()
+  if (!client || !userId) throw new Error('Necesitas iniciar sesión.')
   if (!file) throw new Error('No hay audio para enviar.')
 
   const mimeType = String(file.type ?? '')
@@ -322,7 +324,7 @@ export async function uploadChatAudio(userId, conversationId, file) {
       .toString(36)
       .slice(2, 8)}.${extension}`
 
-    const { error } = await supabase.storage
+    const { error } = await client.storage
       .from('chat_media')
       .upload(path, file, {
         contentType: mimeType,
@@ -331,7 +333,7 @@ export async function uploadChatAudio(userId, conversationId, file) {
       })
 
     if (!error) {
-      const { data } = supabase.storage.from('chat_media').getPublicUrl(path)
+      const { data } = client.storage.from('chat_media').getPublicUrl(path)
       return data.publicUrl
     }
 
@@ -363,7 +365,7 @@ export async function createAudioMessage(
 ) {
   if (!audioUrl) throw new Error('Falta el archivo de la nota de voz.')
 
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client
     .from('messages')
     .insert({
@@ -410,7 +412,8 @@ function chatImageExtension(mimeType, fileName) {
 
 /** Sube una foto del chat al bucket público `chat_media`. */
 export async function uploadChatImage(userId, conversationId, file) {
-  if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
+  const client = await getSupabase()
+  if (!client || !userId) throw new Error('Necesitas iniciar sesión.')
   if (!file) throw new Error('No hay foto para enviar.')
 
   const mimeType = String(file.type ?? '')
@@ -438,7 +441,7 @@ export async function uploadChatImage(userId, conversationId, file) {
       .toString(36)
       .slice(2, 8)}.${extension}`
 
-    const { error } = await supabase.storage
+    const { error } = await client.storage
       .from('chat_media')
       .upload(path, file, {
         contentType: mimeType,
@@ -447,7 +450,7 @@ export async function uploadChatImage(userId, conversationId, file) {
       })
 
     if (!error) {
-      const { data } = supabase.storage.from('chat_media').getPublicUrl(path)
+      const { data } = client.storage.from('chat_media').getPublicUrl(path)
       return data.publicUrl
     }
 
@@ -494,7 +497,7 @@ export async function createImageMessage(
 ) {
   if (!imageUrl) throw new Error('Falta el archivo de la foto.')
 
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client
     .from('messages')
     .insert({
@@ -545,7 +548,8 @@ function chatVideoExtension(mimeType, fileName) {
 
 /** Sube un vídeo del chat al bucket público `chat_media`. */
 export async function uploadChatVideo(userId, conversationId, file) {
-  if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
+  const client = await getSupabase()
+  if (!client || !userId) throw new Error('Necesitas iniciar sesión.')
   if (!file) throw new Error('No hay vídeo para enviar.')
 
   const mimeType = String(file.type ?? '')
@@ -573,7 +577,7 @@ export async function uploadChatVideo(userId, conversationId, file) {
       .toString(36)
       .slice(2, 8)}.${extension}`
 
-    const { error } = await supabase.storage
+    const { error } = await client.storage
       .from('chat_media')
       .upload(path, file, {
         contentType: mimeType,
@@ -582,7 +586,7 @@ export async function uploadChatVideo(userId, conversationId, file) {
       })
 
     if (!error) {
-      const { data } = supabase.storage.from('chat_media').getPublicUrl(path)
+      const { data } = client.storage.from('chat_media').getPublicUrl(path)
       return data.publicUrl
     }
 
@@ -630,7 +634,7 @@ export async function createFileMessage(
 ) {
   if (!attachmentUrl) throw new Error('Falta el archivo adjunto.')
 
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client
     .from('messages')
     .insert({
@@ -657,7 +661,7 @@ export async function createFileMessage(
 
 /** Envía un zumbido (nudge) que hace vibrar y sonar la app de la otra persona. */
 export async function sendNudgeMessage(conversationId, senderId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client
     .from('messages')
     .insert({
@@ -680,7 +684,7 @@ export async function sendNudgeMessage(conversationId, senderId) {
 export async function saveMessageReaction(messageId, userId, emoji) {
   if (!messageId || !userId) throw new Error('Falta el mensaje a reaccionar.')
 
-  const client = requireSupabase()
+  const client = await requireSupabase()
 
   if (!emoji) {
     const { error } = await client
@@ -712,7 +716,7 @@ export async function saveMessageReaction(messageId, userId, emoji) {
 
 /** Marca como recibidos los mensajes que otra persona envió a la conversación. */
 export async function markConversationDelivered(conversationId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { error } = await client.rpc('mark_conversation_delivered', {
     target: conversationId,
   })
@@ -722,7 +726,7 @@ export async function markConversationDelivered(conversationId) {
 
 /** Marca como leídos los mensajes que otra persona envió a la conversación. */
 export async function markConversationRead(conversationId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { error } = await client.rpc('mark_conversation_read', {
     target: conversationId,
   })
@@ -739,7 +743,7 @@ export async function deleteMessagesForEveryone(senderId, messageIds) {
   const ids = [...new Set(messageIds ?? [])].filter(Boolean)
   if (!senderId || ids.length === 0) return []
 
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client
     .from('messages')
     .update({ deleted_at: new Date().toISOString() })
@@ -754,7 +758,7 @@ export async function deleteMessagesForEveryone(senderId, messageIds) {
 
 /** Elimina una conversación directa y sus mensajes (solo su creador). */
 export async function deleteConversationRow(conversationId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { error } = await client
     .from('conversations')
     .delete()
@@ -764,13 +768,14 @@ export async function deleteConversationRow(conversationId) {
 }
 
 /** Escucha mensajes, recibos y reacciones en tiempo real para el usuario autenticado. */
-export function subscribeToMessages(
+export async function subscribeToMessages(
   userId,
   { onInsert, onUpdate, onReaction, onStatus },
 ) {
-  if (!supabase || !userId) return null
+  const client = await getSupabase()
+  if (!client || !userId) return null
 
-  let channel = supabase.channel(`fiun-messages-${userId}`)
+  let channel = client.channel(`fiun-messages-${userId}`)
 
   channel = channel.on(
     'postgres_changes',
@@ -819,5 +824,6 @@ export function subscribeToMessages(
 }
 
 export function unsubscribeFromMessages(channel) {
-  if (supabase && channel) supabase.removeChannel(channel)
+  const client = getSupabaseSync()
+  if (client && channel) client.removeChannel(channel)
 }

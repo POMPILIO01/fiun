@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Ban,
   CheckCheck,
@@ -42,7 +42,12 @@ const VetoedPanel = lazy(() => import('../components/VetoedPanel'))
 const CONVERSATIONS_PAGE_SIZE = 20
 const CONTACTS_PAGE_SIZE = 30
 
-function ActiveContactButton({ store, isActive, onSelect, onLongPress }) {
+const ActiveContactButton = memo(function ActiveContactButton({
+  store,
+  isActive,
+  onSelect,
+  onLongPress,
+}) {
   const { isPressing, shouldSuppressClick, handlers } = useLongPress(() =>
     onLongPress(store),
   )
@@ -56,7 +61,7 @@ function ActiveContactButton({ store, isActive, onSelect, onLongPress }) {
       } ${store.online ? '' : 'is-offline'}`.trim()}
       onClick={() => {
         if (shouldSuppressClick()) return
-        onSelect()
+        onSelect(store)
       }}
       {...handlers}
       aria-label={`Abrir chat con ${store.name}, ${
@@ -91,7 +96,7 @@ function ActiveContactButton({ store, isActive, onSelect, onLongPress }) {
       </span>
     </button>
   )
-}
+})
 
 export default function ChatsPage() {
   const {
@@ -141,14 +146,14 @@ export default function ChatsPage() {
   }, [])
 
   // El hilo del chat es el componente más pesado de la lista: se adelanta en
-  // tiempo libre para que el primer toque en una conversación sea inmediato.
+  // cuanto el navegador queda libre para que el primer toque sea inmediato.
   useEffect(
     () =>
       scheduleIdle(
         () => {
           import('../components/ChatThread').catch(() => {})
         },
-        { delay: 700, timeout: 2200 },
+        { delay: 80, timeout: 1200 },
       ),
     [],
   )
@@ -332,9 +337,9 @@ export default function ChatsPage() {
     setPendingDeletion(null)
   }
 
-  function openChatOptions(conversation) {
+  const openChatOptions = useCallback((conversation) => {
     setPendingChat(conversation)
-  }
+  }, [])
 
   function openDecoration(conversation) {
     setDecoratingChat(conversation)
@@ -388,7 +393,7 @@ export default function ChatsPage() {
                       <ActiveContactButton
                         store={store}
                         isActive={isActive}
-                        onSelect={() => openChatForStore(store.id)}
+                        onSelect={openChatForStore}
                         onLongPress={setPendingContact}
                       />
                     </li>
@@ -430,9 +435,11 @@ export default function ChatsPage() {
           {hasActiveThread ? (
             <Suspense
               fallback={
-                <div className="chat-thread-loading" role="status">
-                  Cargando chat…
-                </div>
+                <div
+                  className="chat-thread-loading"
+                  role="status"
+                  aria-label="Abriendo chat"
+                />
               }
             >
               <ChatThread
@@ -535,7 +542,7 @@ export default function ChatsPage() {
                           muted={mutedConversationIds.has(conversation.id)}
                           isActive={conversation.id === activeConversationId}
                           currentUserId={currentUser.id}
-                          onSelect={() => selectConversation(conversation.id)}
+                          onSelect={selectConversation}
                           onLongPress={openChatOptions}
                         />
                       )

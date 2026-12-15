@@ -45,7 +45,7 @@ import {
   writeHiddenMessageIds,
   writeMutedConversationIds,
 } from '../config/chatPreferences'
-import { supabase } from '../config/supabase'
+import { getSupabaseSync } from '../config/supabase'
 import { INITIAL_CONVERSATIONS } from '../data/conversations'
 import {
   DEV_FOLLOW_CONTACTS,
@@ -398,10 +398,55 @@ function sameStoreList(next, previous) {
       current.bannerOriginal === store.bannerOriginal &&
       current.online === store.online &&
       current.presenceNote === store.presenceNote &&
+      current.phrase === store.phrase &&
       current.lastSeen === store.lastSeen &&
-      current.connection === store.connection
+      current.connection === store.connection &&
+      current.username === store.username &&
+      current.emoji === store.emoji &&
+      current.accent === store.accent
     )
   })
+}
+
+/**
+ * Compara dos listas de estados para evitar re-renderizar toda la interfaz
+ * cuando el sondeo periódico devuelve exactamente lo mismo que ya se pinta.
+ */
+function sameStatusList(next, previous) {
+  if (next === previous) return true
+  if (next.length !== previous.length) return false
+
+  for (let index = 0; index < next.length; index += 1) {
+    const current = next[index]
+    const stored = previous[index]
+
+    if (current === stored) continue
+    if (!current || !stored) return false
+
+    if (
+      current.id !== stored.id ||
+      current.createdAt !== stored.createdAt ||
+      current.expiresAt !== stored.expiresAt ||
+      current.text !== stored.text ||
+      current.image !== stored.image ||
+      current.video !== stored.video ||
+      current.mediaType !== stored.mediaType ||
+      current.videoDurationMs !== stored.videoDurationMs ||
+      current.author !== stored.author ||
+      current.photo !== stored.photo ||
+      current.userId !== stored.userId ||
+      current.bgColor !== stored.bgColor ||
+      current.accent !== stored.accent ||
+      current.location !== stored.location ||
+      current.music !== stored.music ||
+      current.allowDownload !== stored.allowDownload ||
+      current.views !== stored.views
+    ) {
+      return false
+    }
+  }
+
+  return true
 }
 
 const BASE_NAVIGATION = {
@@ -1286,7 +1331,10 @@ export function AppProvider({ children, authUser = null }) {
         pendingMessagesRef.current,
       )
 
-      setStores(mergeRemoteStores(chatData.profiles, graph))
+      const nextStores = mergeRemoteStores(chatData.profiles, graph)
+      setStores((previous) =>
+        sameStoreList(nextStores, previous) ? previous : nextStores,
+      )
       setConversations(nextConversations)
       markDeliveredForConversations(nextConversations)
     } catch (error) {
@@ -1725,7 +1773,9 @@ export function AppProvider({ children, authUser = null }) {
       const task = (async () => {
         try {
           const rows = await fetchStatuses()
-          setStatuses(rows)
+          setStatuses((previous) =>
+            sameStatusList(rows, previous) ? previous : rows,
+          )
 
           // La UI ya está pintada: descargar los archivos en segundo plano y
           // limpiar lo que ya no está publicado (o ha caducado).
@@ -1768,9 +1818,14 @@ export function AppProvider({ children, authUser = null }) {
           if (active) initialSyncDoneRef.current = true
         })
 
-        channel = subscribeToStatuses(() => {
+        subscribeToStatuses(() => {
           if (active) refreshStatuses()
         })
+          .then((next) => {
+            if (active) channel = next
+            else if (next) unsubscribeFromStatuses(next)
+          })
+          .catch(() => {})
       },
       { delay: 450, timeout: 1600 },
     )
@@ -1815,7 +1870,7 @@ export function AppProvider({ children, authUser = null }) {
       if (!active || document.visibilityState !== 'visible') return
 
       try {
-        supabase?.realtime?.connect?.()
+        getSupabaseSync()?.realtime?.connect?.()
       } catch {
         // El canal se recrea solo si Realtime lo necesita.
       }
@@ -1878,7 +1933,7 @@ export function AppProvider({ children, authUser = null }) {
       () => {
         if (!active) return
 
-        channel = subscribeToFollows(remoteUserId, {
+        subscribeToFollows(remoteUserId, {
           onChange: () => {
             window.clearTimeout(timer)
             timer = window.setTimeout(() => {
@@ -1896,6 +1951,11 @@ export function AppProvider({ children, authUser = null }) {
             }
           },
         })
+          .then((next) => {
+            if (active) channel = next
+            else if (next) unsubscribeFromFollows(next)
+          })
+          .catch(() => {})
       },
       { delay: 600, timeout: 1600 },
     )
@@ -1919,7 +1979,7 @@ export function AppProvider({ children, authUser = null }) {
       () => {
         if (!active) return
 
-        channel = subscribeToMessages(remoteUserId, {
+        subscribeToMessages(remoteUserId, {
       onInsert: (row) => {
         // Un contacto bloqueado no puede reactivar la conversación con avisos.
         if (blockedUserIdsRef.current.has(row.sender_id)) return
@@ -2122,6 +2182,11 @@ export function AppProvider({ children, authUser = null }) {
         }
       },
     })
+          .then((next) => {
+            if (active) channel = next
+            else if (next) unsubscribeFromMessages(next)
+          })
+          .catch(() => {})
       },
       { delay: 500, timeout: 1600 },
     )
@@ -2151,7 +2216,7 @@ export function AppProvider({ children, authUser = null }) {
       () => {
         if (!active) return
 
-        channel = subscribeToActivityNotifications(remoteUserId, {
+        subscribeToActivityNotifications(remoteUserId, {
           onInsert: (row) => {
             showStatusActivityNotice(row)
           },
@@ -2163,6 +2228,11 @@ export function AppProvider({ children, authUser = null }) {
             }
           },
         })
+          .then((next) => {
+            if (active) channel = next
+            else if (next) unsubscribeFromActivityNotifications(next)
+          })
+          .catch(() => {})
       },
       { delay: 650, timeout: 1700 },
     )

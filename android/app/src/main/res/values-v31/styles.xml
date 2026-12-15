@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 12+ dibuja su propia splash de arranque: fondo azul plano y
-         solo el logo de Fiun como icono, sin tarjeta ni animación extra. Al
-         desaparecer el splash del sistema, la ventana ya muestra el mismo
-         color plano de @drawable/fiun_launch. -->
+    <!-- Android 12+ dibuja su propia splash de arranque: fondo del mismo tono
+         claro/oscuro que la app y sin icono visible, sin tarjeta ni animación
+         extra. Se mantiene hasta que React pinta la primera pantalla útil
+         (bloqueo, sesión o chats con caché) gracias a FiunAlerts.appReady(). -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/fiun_splash_mid</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/fiun_splash_icon</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/fiun_splash_blank</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
         <item name="android:windowBackground">@drawable/fiun_launch</item>
     </style>

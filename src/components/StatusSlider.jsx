@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Check, Eye, Images, Play, Volume2, VolumeX } from 'lucide-react'
 import { STATUS_SLIDER_INTERVAL_MS } from '../config/statusConfig'
 import { getStatusBackground } from '../config/statusPalettes'
@@ -133,7 +133,7 @@ function StatusSlideMedia({
   )
 }
 
-export default function StatusSlider({ statuses, onOpen, paused = false }) {
+function StatusSlider({ statuses, onOpen, paused = false }) {
   const [trackIndex, setTrackIndex] = useState(0)
   const [noTransition, setNoTransition] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState(false)
@@ -382,3 +382,7 @@ export default function StatusSlider({ statuses, onOpen, paused = false }) {
     </section>
   )
 }
+
+// Evita volver a montar el carrusel cuando la pantalla de chats se repinta
+// por paneles, hojas o avisos que no afectan a los estados.
+export default memo(StatusSlider)

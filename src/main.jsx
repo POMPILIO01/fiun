@@ -1,4 +1,3 @@
-import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Capacitor } from '@capacitor/core'
 import './index.css'
@@ -8,12 +7,16 @@ import './styles/dark.css'
 import Root from './Root'
 import { AuthProvider } from './context/AuthContext'
 import { applyColorMode, getStoredDarkMode } from './config/themes'
-import { DEV_MODE } from './config/devAuth'
-import { hasStoredLocalSession } from './config/supabase'
+import { DEV_MODE, DEV_USER } from './config/devAuth'
+import {
+  hasStoredLocalSession,
+  readPersistedSession,
+} from './config/supabase'
+import { hasAppLock, readAppLock } from './services/appLock'
 import { preloadAppEntry } from './utils/appEntryLoader'
 
-// El modo se aplica antes del primer render para que el login y las pantallas
-// de carga también respeten la preferencia guardada.
+// El modo se aplica antes del primer render para que el login, el bloqueo y
+// la app respeten la preferencia guardada desde el primer frame.
 applyColorMode(getStoredDarkMode())
 
 function hasImmediateSession() {
@@ -28,13 +31,37 @@ function hasImmediateSession() {
   }
 }
 
-const immediateSession = hasImmediateSession()
+function hasImmediateLock() {
+  const session = readPersistedSession()
+  let userId = session?.user?.id
 
-// Con una sesión local ya guardada adelantamos el chunk de la app y el de la
-// vista de chats antes del primer render. Además esperamos al chunk local
-// (ya empaquetado en el WebView) antes de montar React: el primer frame de la
-// app ya incluye la cabecera, el carrusel y los chats con la caché, sin splash
-// intermedia ni contenedores que cambien de tamaño después.
+  if (!userId && DEV_MODE) {
+    try {
+      if (window.sessionStorage.getItem('fiun-force-auth') !== '1') {
+        userId = DEV_USER.id
+      }
+    } catch {
+      userId = DEV_USER.id
+    }
+  }
+
+  if (!userId) return false
+
+  try {
+    return hasAppLock(readAppLock(userId))
+  } catch {
+    return false
+  }
+}
+
+const immediateSession = hasImmediateSession()
+const immediateLock = immediateSession && hasImmediateLock()
+
+// Con sesión local adelantamos el chunk de la app en paralelo. Si la app está
+// bloqueada montamos React de inmediato para pintar el bloqueo en el primer
+// frame y cargar la app por detrás; si no, esperamos el chunk local (ya
+// empaquetado en el WebView) para que el primer frame incluya cabecera,
+// carrusel y chats con la caché, sin splash ni saltos de layout.
 const appEntryReady = immediateSession
   ? preloadAppEntry().catch(() => null)
   : null
@@ -60,18 +87,13 @@ if (
 
 const root = createRoot(document.getElementById('root'))
 const appTree = (
-  <StrictMode>
-    <AuthProvider>
-      <Root />
-    </AuthProvider>
-  </StrictMode>
+  <AuthProvider>
+    <Root />
+  </AuthProvider>
 )
 
-if (appEntryReady) {
+if (appEntryReady && !immediateLock) {
   appEntryReady.finally(() => root.render(appTree))
 } else {
   root.render(appTree)
 }
-
-// El fondo estático de arranque se retira desde la primera pantalla útil
-// (AuthScreen, AppLockGate, UsernameScreen o App) mediante notifyAppReady().

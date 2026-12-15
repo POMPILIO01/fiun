@@ -1,5 +1,4 @@
 import { Capacitor } from '@capacitor/core'
-import { createClient } from '@supabase/supabase-js'
 
 export const NATIVE_AUTH_REDIRECT_URL = 'fiun://auth-callback'
 
@@ -180,24 +179,65 @@ export function hasStoredLocalSession() {
   return Boolean(readPersistedSession())
 }
 
-export const supabase = SUPABASE_CONFIGURED
-  ? createClient(rawUrl, rawKey, {
-      auth: {
-        // La sesión vive en localStorage + copia de respaldo y solo la borra
-        // el cierre de sesión manual. La WebView es la ÚNICA que renueva el
-        // token; si otro cliente (servicio nativo) rota el refresh token,
-        // Supabase lo marca como reutilizado y podría intentar cerrar sesión.
-        // El adaptador bloquea ese borrado automático.
-        storage:
-          typeof window !== 'undefined' ? sessionStorageAdapter : undefined,
-        ...(AUTH_STORAGE_KEY ? { storageKey: AUTH_STORAGE_KEY } : {}),
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-        flowType: 'pkce',
-      },
-    })
-  : null
+/**
+ * Cliente de Supabase cargado bajo demanda.
+ *
+ * El SDK (`@supabase/supabase-js`) pesa bastante y no hace falta para pintar
+ * el primer frame: el bloqueo, la sesión guardada y la caché local se leen de
+ * forma sincrónica. El cliente se importa en un chunk aparte después del
+ * primer pintado y queda cacheado para el resto de la sesión.
+ */
+let supabaseClient = null
+let supabasePromise = null
+
+/** Devuelve el cliente ya cargado o null si todavía no se ha importado. */
+export function getSupabaseSync() {
+  return supabaseClient
+}
+
+/** Importa el SDK (una sola vez) y devuelve el cliente listo para usar. */
+export function getSupabase() {
+  if (!SUPABASE_CONFIGURED) return Promise.resolve(null)
+  if (supabaseClient) return Promise.resolve(supabaseClient)
+
+  if (!supabasePromise) {
+    supabasePromise = import('@supabase/supabase-js')
+      .then(({ createClient }) => {
+        if (!supabaseClient) {
+          supabaseClient = createClient(rawUrl, rawKey, {
+            auth: {
+              // La sesión vive en localStorage + copia de respaldo y solo la
+              // borra el cierre de sesión manual. La WebView es la ÚNICA que
+              // renueva el token; si otro cliente (servicio nativo) rota el
+              // refresh token, Supabase lo marca como reutilizado y podría
+              // intentar cerrar sesión. El adaptador bloquea ese borrado.
+              storage:
+                typeof window !== 'undefined'
+                  ? sessionStorageAdapter
+                  : undefined,
+              ...(AUTH_STORAGE_KEY
+                ? { storageKey: AUTH_STORAGE_KEY }
+                : {}),
+              persistSession: true,
+              autoRefreshToken: true,
+              detectSessionInUrl: true,
+              flowType: 'pkce',
+            },
+          })
+        }
+
+        return supabaseClient
+      })
+      .catch((error) => {
+        supabasePromise = null
+        throw error
+      })
+  }
+
+  return supabasePromise
+}
+
+export const loadSupabase = getSupabase
 
 /**
  * URL a la que Supabase devuelve al usuario después de confirmar el correo o

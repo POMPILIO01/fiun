@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { PushNotifications } from '@capacitor/push-notifications'
-import { supabase, SUPABASE_CONFIGURED } from '../config/supabase'
+import { getSupabase, SUPABASE_CONFIGURED } from '../config/supabase'
 import { isNativePushAvailable } from './nativeAlerts'
 
 /**
@@ -50,7 +50,7 @@ function platform() {
 }
 
 function supabaseReady() {
-  return Boolean(supabase && SUPABASE_CONFIGURED)
+  return Boolean(SUPABASE_CONFIGURED)
 }
 
 async function saveToken(userId, token, tokenPlatform) {
@@ -59,7 +59,10 @@ async function saveToken(userId, token, tokenPlatform) {
   const key = `${userId}:${token}`
   if (lastSaved === key) return
 
-  const { error } = await supabase.rpc('fiun_register_push_token', {
+  const client = await getSupabase()
+  if (!client) return
+
+  const { error } = await client.rpc('fiun_register_push_token', {
     p_token: token,
     p_platform: tokenPlatform,
   })
@@ -267,9 +270,12 @@ export async function stopPushNotifications() {
 
   try {
     if (token && userId && supabaseReady()) {
-      await supabase
-        .rpc('fiun_unregister_push_token', { p_token: token })
-        .catch(() => {})
+      const client = await getSupabase()
+      if (client) {
+        await client
+          .rpc('fiun_unregister_push_token', { p_token: token })
+          .catch(() => {})
+      }
     }
 
     if (tokenPlatform === 'web') {

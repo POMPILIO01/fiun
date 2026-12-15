@@ -1,4 +1,4 @@
-import { supabase } from '../config/supabase'
+import { getSupabase, getSupabaseSync } from '../config/supabase'
 
 // Las reacciones a estados viven ahora como mensajes `status_reaction` dentro
 // del chat del contacto. En la bandeja de actividad solo quedan los
@@ -51,9 +51,10 @@ export function mapActivityNotification(row) {
 
 /** Trae un aviso concreto con el perfil de quien reaccionó. */
 export async function fetchActivityNotification(id) {
-  if (!supabase || !id) return null
+  const client = await getSupabase()
+  if (!client || !id) return null
 
-  const { data, error } = await supabase
+  const { data, error } = await client
     .from('activity_notifications')
     .select(ACTIVITY_NOTIFICATION_COLUMNS)
     .eq('id', id)
@@ -65,9 +66,10 @@ export async function fetchActivityNotification(id) {
 
 /** Avisos de reacciones y comentarios recibidos, del más reciente al más viejo. */
 export async function fetchActivityNotifications(userId) {
-  if (!supabase || !userId) return []
+  const client = await getSupabase()
+  if (!client || !userId) return []
 
-  const { data, error } = await supabase
+  const { data, error } = await client
     .from('activity_notifications')
     .select(ACTIVITY_NOTIFICATION_COLUMNS)
     .eq('recipient_id', userId)
@@ -81,9 +83,10 @@ export async function fetchActivityNotifications(userId) {
 
 /** Marca como leído un aviso de la bandeja. */
 export async function markActivityNotificationRead(id) {
-  if (!supabase || !id) return
+  const client = await getSupabase()
+  if (!client || !id) return
 
-  const { error } = await supabase
+  const { error } = await client
     .from('activity_notifications')
     .update({ read_at: new Date().toISOString() })
     .eq('id', id)
@@ -94,9 +97,10 @@ export async function markActivityNotificationRead(id) {
 
 /** Marca como leídos todos los avisos pendientes del usuario. */
 export async function markAllActivityNotificationsRead(userId) {
-  if (!supabase || !userId) return
+  const client = await getSupabase()
+  if (!client || !userId) return
 
-  const { error } = await supabase
+  const { error } = await client
     .from('activity_notifications')
     .update({ read_at: new Date().toISOString() })
     .eq('recipient_id', userId)
@@ -148,13 +152,14 @@ export function activityNotificationMessage(notification) {
 }
 
 /** Escucha avisos nuevos: reacciones, comentarios y solicitudes de seguimiento. */
-export function subscribeToActivityNotifications(
+export async function subscribeToActivityNotifications(
   userId,
   { onInsert, onStatus } = {},
 ) {
-  if (!supabase || !userId) return null
+  const client = await getSupabase()
+  if (!client || !userId) return null
 
-  let channel = supabase.channel(`fiun-activity-${userId}`)
+  let channel = client.channel(`fiun-activity-${userId}`)
 
   channel = channel.on(
     'postgres_changes',
@@ -175,5 +180,6 @@ export function subscribeToActivityNotifications(
 }
 
 export function unsubscribeFromActivityNotifications(channel) {
-  if (supabase && channel) supabase.removeChannel(channel)
+  const client = getSupabaseSync()
+  if (client && channel) client.removeChannel(channel)
 }

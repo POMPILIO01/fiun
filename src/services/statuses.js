@@ -1,4 +1,4 @@
-import { supabase } from '../config/supabase'
+import { getSupabase, getSupabaseSync } from '../config/supabase'
 import {
   DEFAULT_STATUS_BG_COLOR,
   normalizeStatusBackground,
@@ -131,9 +131,10 @@ export function mapStatusRow(row) {
 
 /** Estados activos de todo Fiun (los expirados del propio usuario también). */
 export async function fetchStatuses() {
-  if (!supabase) return []
+  const client = await getSupabase()
+  if (!client) return []
 
-  const { data, error } = await supabase
+  const { data, error } = await client
     .from('statuses')
     .select(STATUS_COLUMNS)
     .order('created_at', { ascending: false })
@@ -163,7 +164,8 @@ function getExtension(file) {
 
 /** Sube una foto o un vídeo del estado al almacenamiento público. */
 export async function uploadStatusMedia(userId, file) {
-  if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
+  const client = await getSupabase()
+  if (!client || !userId) throw new Error('Necesitas iniciar sesión.')
   if (!file) return ''
 
   const mimeType = inferMimeType(file)
@@ -192,7 +194,7 @@ export async function uploadStatusMedia(userId, file) {
       .toString(36)
       .slice(2, 8)}.${extension}`
 
-    const { error } = await supabase.storage
+    const { error } = await client.storage
       .from('statuses')
       .upload(path, file, {
         contentType: mimeType,
@@ -201,7 +203,7 @@ export async function uploadStatusMedia(userId, file) {
       })
 
     if (!error) {
-      const { data } = supabase.storage.from('statuses').getPublicUrl(path)
+      const { data } = client.storage.from('statuses').getPublicUrl(path)
       return data.publicUrl
     }
 
@@ -221,9 +223,10 @@ export async function uploadStatusMedia(userId, file) {
 
 /** Registra que el usuario actual vio un estado y devuelve el total de vistas. */
 export async function registerStatusView(statusId) {
-  if (!supabase || !statusId) return null
+  const client = await getSupabase()
+  if (!client || !statusId) return null
 
-  const { data, error } = await supabase.rpc('register_status_view', {
+  const { data, error } = await client.rpc('register_status_view', {
     p_status_id: statusId,
   })
 
@@ -242,11 +245,12 @@ export const EMPTY_STATUS_REACTIONS = {
 
 /** Devuelve los contadores de reacciones y la reacción del usuario actual. */
 export async function fetchStatusReactions(statusId, userId) {
-  if (!supabase || !statusId) {
+  const client = await getSupabase()
+  if (!client || !statusId) {
     return { ...EMPTY_STATUS_REACTIONS }
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await client
     .from('status_reactions')
     .select('reaction, reactor_id')
     .eq('status_id', statusId)
@@ -267,12 +271,13 @@ export async function fetchStatusReactions(statusId, userId) {
 
 /** Guarda (o quita, con `reaction = null`) la reacción del usuario. */
 export async function saveStatusReaction(statusId, userId, reaction) {
-  if (!supabase || !statusId || !userId) {
+  const client = await getSupabase()
+  if (!client || !statusId || !userId) {
     throw new Error('Necesitas iniciar sesión.')
   }
 
   if (reaction === null) {
-    const { error } = await supabase
+    const { error } = await client
       .from('status_reactions')
       .delete()
       .eq('status_id', statusId)
@@ -286,7 +291,7 @@ export async function saveStatusReaction(statusId, userId, reaction) {
     throw new Error('Reacción no válida.')
   }
 
-  const { error } = await supabase.from('status_reactions').upsert(
+  const { error } = await client.from('status_reactions').upsert(
     {
       status_id: statusId,
       reactor_id: userId,
@@ -299,10 +304,11 @@ export async function saveStatusReaction(statusId, userId, reaction) {
 }
 
 /** Escucha cambios en las reacciones de un estado concreto en tiempo real. */
-export function subscribeToStatusReactions(statusId, onChange, onStatus) {
-  if (!supabase || !statusId) return null
+export async function subscribeToStatusReactions(statusId, onChange, onStatus) {
+  const client = await getSupabase()
+  if (!client || !statusId) return null
 
-  return supabase
+  return client
     .channel(`fiun-status-reactions-${statusId}`)
     .on(
       'postgres_changes',
@@ -318,7 +324,8 @@ export function subscribeToStatusReactions(statusId, onChange, onStatus) {
 }
 
 export function unsubscribeFromStatusReactions(channel) {
-  if (supabase && channel) supabase.removeChannel(channel)
+  const client = getSupabaseSync()
+  if (client && channel) client.removeChannel(channel)
 }
 
 function mapStatusCommentRow(row) {
@@ -341,9 +348,10 @@ function mapStatusCommentRow(row) {
 
 /** Comentarios publicados dentro de un estado, del más antiguo al más nuevo. */
 export async function fetchStatusComments(statusId) {
-  if (!supabase || !statusId) return []
+  const client = await getSupabase()
+  if (!client || !statusId) return []
 
-  const { data, error } = await supabase
+  const { data, error } = await client
     .from('status_comments')
     .select(STATUS_COMMENT_COLUMNS)
     .eq('status_id', statusId)
@@ -357,7 +365,8 @@ export async function fetchStatusComments(statusId) {
 
 /** Publica un comentario dentro de un estado. */
 export async function createStatusComment(statusId, userId, rawBody) {
-  if (!supabase || !statusId || !userId) {
+  const client = await getSupabase()
+  if (!client || !statusId || !userId) {
     throw new Error('Necesitas iniciar sesión.')
   }
 
@@ -368,7 +377,7 @@ export async function createStatusComment(statusId, userId, rawBody) {
     throw new Error('El comentario no puede superar los 280 caracteres.')
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await client
     .from('status_comments')
     .insert({
       status_id: statusId,
@@ -385,9 +394,10 @@ export async function createStatusComment(statusId, userId, rawBody) {
 
 /** Lista las personas que vieron un estado propio (solo el autor puede verla). */
 export async function fetchStatusViewers(statusId) {
-  if (!supabase || !statusId) return []
+  const client = await getSupabase()
+  if (!client || !statusId) return []
 
-  const { data, error } = await supabase.rpc('get_status_viewers', {
+  const { data, error } = await client.rpc('get_status_viewers', {
     p_status_id: statusId,
   })
 
@@ -404,11 +414,12 @@ export async function fetchStatusViewers(statusId) {
 
 /** Elimina un estado propio antes de que termine su tiempo de vida. */
 export async function deleteStatusRow(statusId) {
-  if (!supabase || !statusId) {
+  const client = await getSupabase()
+  if (!client || !statusId) {
     throw new Error('Necesitas iniciar sesión.')
   }
 
-  const { error } = await supabase
+  const { error } = await client
     .from('statuses')
     .delete()
     .eq('id', statusId)
@@ -431,7 +442,8 @@ export async function createStatus(
     allowDownload = true,
   } = {},
 ) {
-  if (!supabase || !userId) throw new Error('Necesitas iniciar sesión.')
+  const client = await getSupabase()
+  if (!client || !userId) throw new Error('Necesitas iniciar sesión.')
 
   const body = String(text ?? '').trim()
   const place = String(location ?? '').trim().slice(0, 80)
@@ -451,7 +463,7 @@ export async function createStatus(
     throw new Error('Adjunta la foto o el vídeo de tu estado.')
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await client
     .from('statuses')
     .insert({
       profile_id: userId,
@@ -477,10 +489,11 @@ export async function createStatus(
 }
 
 /** Escucha publicaciones de estados en tiempo real. */
-export function subscribeToStatuses(onChange) {
-  if (!supabase) return null
+export async function subscribeToStatuses(onChange) {
+  const client = await getSupabase()
+  if (!client) return null
 
-  return supabase
+  return client
     .channel('fiun-statuses')
     .on(
       'postgres_changes',
@@ -491,7 +504,8 @@ export function subscribeToStatuses(onChange) {
 }
 
 export function unsubscribeFromStatuses(channel) {
-  if (supabase && channel) supabase.removeChannel(channel)
+  const client = getSupabaseSync()
+  if (client && channel) client.removeChannel(channel)
 }
 
 export const STATUS_MAX_AGE_MS = STATUS_TTL_HOURS * 60 * 60 * 1000

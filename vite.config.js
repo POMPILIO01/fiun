@@ -65,11 +65,32 @@ function fiunVersionPlugin() {
   }
 }
 
+// En desarrollo Vite sirve las fuentes sin el hash final y el navegador avisa
+// de que el preload no se usó; en producción el plugin de Vite reescribe la
+// ruta y el preload evita el salto de tipografía de la marca. Solo se deja en
+// la build final.
+function fiunDevPreloadPlugin() {
+  return {
+    name: 'fiun-dev-preload',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, context) {
+        if (!context.server) return html
+
+        return html.replace(
+          /\s*<link\s+rel="preload"[^>]*playball-latin\.woff2[^>]*\/>/i,
+          '',
+        )
+      },
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   // Rutas relativas para que los assets funcionen dentro del WebView de Android.
   base: './',
-  plugins: [react(), fiunVersionPlugin()],
+  plugins: [react(), fiunVersionPlugin(), fiunDevPreloadPlugin()],
   server: {
     watch: {
       // Evita que el servidor de desarrollo siga los archivos generados por

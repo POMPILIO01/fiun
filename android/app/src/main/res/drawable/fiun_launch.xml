@@ -2,10 +2,9 @@
 <!--
   Fondo de la ventana durante el arranque nativo.
 
-  Es un color plano idéntico al fondo del splash del sistema (Android 12+):
-  sin ventana flotante, sin tarjeta blanca y sin animaciones. Así la salida
-  del splash del sistema es imperceptible y el WebView pinta la interfaz sin
-  saltos ni capas extra.
+  Usa exactamente el mismo color que el splash del sistema (Android 12+) para
+  que la salida del splash sea imperceptible y el WebView pinte la interfaz
+  sin pantallas azules ni destellos intermedios.
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>

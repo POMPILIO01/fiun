@@ -157,8 +157,6 @@
   cursor: pointer;
   pointer-events: auto;
   -webkit-tap-highlight-color: transparent;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   transition:
     background 150ms ease,
     border-color 150ms ease,
@@ -251,8 +249,6 @@
   font-weight: 650;
   letter-spacing: 0.02em;
   pointer-events: none;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 /* ---------- Menú de más opciones ---------- */
@@ -274,8 +270,6 @@
   box-shadow: 0 22px 60px -16px rgba(0, 0, 0, 0.88);
   pointer-events: auto;
   transform-origin: top right;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   animation: media-pop-in 140ms ease;
 }
 
@@ -338,8 +332,6 @@
   color: #ffffff;
   cursor: pointer;
   opacity: 0;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   transition:
     opacity 160ms ease,
     background 160ms ease,
@@ -389,8 +381,6 @@
   pointer-events: none;
   box-shadow: 0 12px 34px -10px rgba(0, 0, 0, 0.8);
   transform: translateX(-50%);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   animation: media-notice-in 180ms ease;
 }
 
@@ -481,8 +471,6 @@
   background: rgba(37, 37, 40, 0.76);
   box-shadow: 0 14px 36px -14px rgba(0, 0, 0, 0.85);
   pointer-events: auto;
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
 }
 
 .media-viewer__reply {
@@ -603,8 +591,6 @@
   color: #ffffff;
   box-shadow: 0 22px 60px -18px rgba(0, 0, 0, 0.9);
   pointer-events: auto;
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
   animation: media-pop-in 150ms ease;
 }
 

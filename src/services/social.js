@@ -1,4 +1,4 @@
-import { supabase } from '../config/supabase'
+import { getSupabase } from '../config/supabase'
 
 export const PROFILE_COLUMNS =
   'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at'
@@ -36,12 +36,13 @@ export function normalizeTerm(value) {
 }
 
 export async function searchProfilesByUsername(rawTerm, options = {}) {
-  if (!supabase) return []
+  const client = await getSupabase()
+  if (!client) return []
 
   const term = normalizeTerm(rawTerm)
   if (!term) return []
 
-  const { data, error } = await supabase.rpc('search_profiles', {
+  const { data, error } = await client.rpc('search_profiles', {
     term,
     max_results: options.limit ?? 12,
   })
@@ -54,9 +55,10 @@ export async function searchProfilesByUsername(rawTerm, options = {}) {
 }
 
 export async function fetchContacts(ownerId) {
-  if (!supabase || !ownerId) return []
+  const client = await getSupabase()
+  if (!client || !ownerId) return []
 
-  const { data, error } = await supabase
+  const { data, error } = await client
     .from('contacts')
     .select(
       `id, alias, created_at, profile:profiles!contacts_contact_id_fkey(${PROFILE_COLUMNS})`,
@@ -70,9 +72,10 @@ export async function fetchContacts(ownerId) {
 }
 
 export async function addContact(ownerId, contactId) {
-  if (!supabase) throw new Error('Supabase no está configurado.')
+  const client = await getSupabase()
+  if (!client) throw new Error('Supabase no está configurado.')
 
-  const { error } = await supabase
+  const { error } = await client
     .from('contacts')
     .insert({ owner_id: ownerId, contact_id: contactId })
 
@@ -85,9 +88,10 @@ export async function addContact(ownerId, contactId) {
 }
 
 export async function removeContact(ownerId, contactId) {
-  if (!supabase) throw new Error('Supabase no está configurado.')
+  const client = await getSupabase()
+  if (!client) throw new Error('Supabase no está configurado.')
 
-  const { error } = await supabase
+  const { error } = await client
     .from('contacts')
     .delete()
     .eq('owner_id', ownerId)
@@ -137,14 +141,15 @@ function buildProfilePatch(patch) {
 }
 
 export async function updateOwnProfile(userId, patch) {
-  if (!supabase || !userId) {
+  const client = await getSupabase()
+  if (!client || !userId) {
     throw new Error('Necesitas iniciar sesión.')
   }
 
   const payload = buildProfilePatch(patch)
   if (Object.keys(payload).length === 0) return null
 
-  const { data, error } = await supabase
+  const { data, error } = await client
     .from('profiles')
     .update(payload)
     .eq('id', userId)
@@ -157,7 +162,8 @@ export async function updateOwnProfile(userId, patch) {
 }
 
 export async function uploadProfileImage(userId, dataUrl, prefix = 'avatar') {
-  if (!supabase || !userId) {
+  const client = await getSupabase()
+  if (!client || !userId) {
     throw new Error('Necesitas iniciar sesión.')
   }
 
@@ -169,7 +175,7 @@ export async function uploadProfileImage(userId, dataUrl, prefix = 'avatar') {
   const extension = blob.type === 'image/png' ? 'png' : 'jpg'
   const path = `${userId}/${prefix}-${Date.now()}.${extension}`
 
-  const { error } = await supabase.storage.from('avatars').upload(path, blob, {
+  const { error } = await client.storage.from('avatars').upload(path, blob, {
     contentType: blob.type || 'image/jpeg',
     cacheControl: '3600',
     upsert: false,
@@ -177,7 +183,7 @@ export async function uploadProfileImage(userId, dataUrl, prefix = 'avatar') {
 
   if (error) throw error
 
-  const { data } = supabase.storage.from('avatars').getPublicUrl(path)
+  const { data } = client.storage.from('avatars').getPublicUrl(path)
   return data.publicUrl
 }
 

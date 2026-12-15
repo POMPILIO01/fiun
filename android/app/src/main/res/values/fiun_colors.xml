@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Colores de la pantalla de carga; coinciden con la splash de React. -->
-    <color name="fiun_splash_top">#0E61BE</color>
-    <color name="fiun_splash_mid">#0A4495</color>
-    <color name="fiun_splash_bottom">#062A63</color>
+    <!-- Colores de arranque: coinciden con el degradado claro de la app
+         (--bg / .app-backdrop) para que no aparezca una pantalla azul oscura
+         intermedia antes de pintar la interfaz. -->
+    <color name="fiun_splash_top">#E9F6FF</color>
+    <color name="fiun_splash_mid">#D2EAFF</color>
+    <color name="fiun_splash_bottom">#B9DDFF</color>
 </resources>

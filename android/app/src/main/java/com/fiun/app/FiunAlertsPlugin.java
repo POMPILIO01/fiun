@@ -31,6 +31,16 @@ public class FiunAlertsPlugin extends Plugin {
         return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /**
+     * La interfaz web ya pintó su primera pantalla útil (bloqueo, acceso o
+     * chats con caché). Libera el splash del sistema sin pantallas intermedias.
+     */
+    @PluginMethod
+    public void appReady(PluginCall call) {
+        MainActivity.webReady = true;
+        call.resolve();
+    }
+
     @PluginMethod
     public void notifyNudge(PluginCall call) {
         String senderName = call.getString("senderName", "Alguien");

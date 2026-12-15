@@ -31,7 +31,6 @@
       hsl(calc(var(--ui-h, 210) - 2), 100%, 91.2%) 52%,
       hsl(calc(var(--ui-h, 210) - 0.9), 100%, 86.3%) 100%
     );
-  animation: overlay-in 160ms ease;
 }
 
 .app-lock__card {

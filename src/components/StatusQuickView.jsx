@@ -210,9 +210,16 @@ export default function StatusQuickView({
 
     loadReactions()
 
-    const channel = remoteChatsEnabled
-      ? subscribeToStatusReactions(statusId, loadReactions)
-      : null
+    let channel = null
+
+    if (remoteChatsEnabled) {
+      subscribeToStatusReactions(statusId, loadReactions)
+        .then((next) => {
+          if (active) channel = next
+          else if (next) unsubscribeFromStatusReactions(next)
+        })
+        .catch(() => {})
+    }
 
     return () => {
       active = false

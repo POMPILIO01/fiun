@@ -19,7 +19,11 @@ import {
   markNewAccountAppearance,
   resetStoredAppearance,
 } from '../config/themes'
-import { getAuthRedirectUrl, supabase } from '../config/supabase'
+import {
+  getAuthRedirectUrl,
+  getSupabase,
+  SUPABASE_CONFIGURED,
+} from '../config/supabase'
 import { normalizeUsername, USERNAME_PATTERN } from '../config/username'
 import { useAuth } from '../context/auth'
 import { notifyAppReady } from '../utils/appReady'
@@ -172,7 +176,7 @@ export default function AuthScreen() {
   const usernameState = useMemo(() => {
     if (!isSignup || !normalizedUsername) return 'idle'
     if (!USERNAME_PATTERN.test(normalizedUsername)) return 'invalid'
-    if (!supabase) return 'unknown'
+    if (!SUPABASE_CONFIGURED) return 'unknown'
     if (lookup?.name === normalizedUsername) return lookup.result
     return 'checking'
   }, [isSignup, lookup, normalizedUsername])
@@ -207,7 +211,7 @@ export default function AuthScreen() {
       !isSignup ||
       !normalizedUsername ||
       !USERNAME_PATTERN.test(normalizedUsername) ||
-      !supabase
+      !SUPABASE_CONFIGURED
     ) {
       return undefined
     }
@@ -216,7 +220,11 @@ export default function AuthScreen() {
 
     const timer = window.setTimeout(async () => {
       try {
-        const { data, error: rpcError } = await supabase.rpc(
+        const client = await getSupabase()
+        if (cancelled) return
+        if (!client) throw new Error('Supabase no disponible.')
+
+        const { data, error: rpcError } = await client.rpc(
           'is_username_available',
           { candidate: normalizedUsername },
         )
@@ -251,14 +259,17 @@ export default function AuthScreen() {
 
   async function handleSubmit(event) {
     event.preventDefault()
-    if (!canSubmit || !supabase) return
+    if (!canSubmit) return
 
     setSubmitting(true)
     setError('')
 
     try {
+      const client = await getSupabase()
+      if (!client) throw new Error('Supabase no está configurado.')
+
       if (isSignup) {
-        const { data, error: signUpError } = await supabase.auth.signUp({
+        const { data, error: signUpError } = await client.auth.signUp({
           email: email.trim(),
           password,
           options: {
@@ -286,7 +297,7 @@ export default function AuthScreen() {
           setPassword('')
         }
       } else {
-        const { error: signInError } = await supabase.auth.signInWithPassword({
+        const { error: signInError } = await client.auth.signInWithPassword({
           email: email.trim(),
           password,
         })
@@ -301,17 +312,20 @@ export default function AuthScreen() {
   }
 
   async function handleGoogle() {
-    if (!supabase || submitting) return
+    if (submitting) return
 
     setSubmitting(true)
     setError('')
     clearAuthCallbackError()
 
     try {
+      const client = await getSupabase()
+      if (!client) throw new Error('Supabase no está configurado.')
+
       if (Capacitor.isNativePlatform()) {
         const { Browser } = await import('@capacitor/browser')
         const { data, error: oauthError } =
-          await supabase.auth.signInWithOAuth({
+          await client.auth.signInWithOAuth({
             provider: 'google',
             options: {
               redirectTo: getAuthRedirectUrl(),
@@ -329,7 +343,7 @@ export default function AuthScreen() {
         return
       }
 
-      const { error: oauthError } = await supabase.auth.signInWithOAuth({
+      const { error: oauthError } = await client.auth.signInWithOAuth({
         provider: 'google',
         options: {
           redirectTo: getAuthRedirectUrl(),

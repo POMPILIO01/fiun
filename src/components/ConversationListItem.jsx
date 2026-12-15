@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { BellOff } from 'lucide-react'
 import ContactAvatar from './ContactAvatar'
 import { getChatColor, getChatSticker } from '../config/chatDecorations'
@@ -6,7 +7,7 @@ import { getLastMessage, isVideoMessage } from '../utils/chat'
 import { statusReactionSentence } from '../utils/status'
 import { useLongPress } from '../hooks/useLongPress'
 
-export default function ConversationListItem({
+function ConversationListItem({
   conversation,
   store,
   isActive,
@@ -72,7 +73,7 @@ export default function ConversationListItem({
   function handleClick() {
     if (shouldSuppressClick()) return
 
-    onSelect()
+    onSelect(conversation.id)
   }
 
   return (
@@ -148,3 +149,7 @@ export default function ConversationListItem({
     </li>
   )
 }
+
+// Memo: la lista se repinta solo cuando cambia esta conversación, no cuando
+// se abre un panel, un aviso o se actualiza otra parte de la pantalla.
+export default memo(ConversationListItem)

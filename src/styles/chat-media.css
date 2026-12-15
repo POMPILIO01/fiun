@@ -265,8 +265,6 @@
     rgba(18, 73, 128, 0.58),
     rgba(2, 20, 42, 0.78) 74%
   );
-  backdrop-filter: blur(7px);
-  -webkit-backdrop-filter: blur(7px);
 }
 
 .media-preview {
@@ -485,8 +483,6 @@ video.media-preview__media {
   text-overflow: ellipsis;
   white-space: nowrap;
   transform: translateX(-50%);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
 }
 
 .media-preview__compose {
@@ -713,12 +709,13 @@ video.media-preview__media {
 }
 
 @keyframes chat-video-sheen {
-  from {
-    background-position: 120% 0, 0 0, 0 0;
+  0%,
+  100% {
+    opacity: 1;
   }
 
-  to {
-    background-position: -120% 0, 0 0, 0 0;
+  50% {
+    opacity: 0.72;
   }
 }
 
@@ -762,8 +759,6 @@ video.media-preview__media {
     0 8px 18px -8px rgba(0, 10, 26, 0.92),
     0 0 0 4px rgba(255, 255, 255, 0.14);
   transform: translate(-50%, -50%);
-  backdrop-filter: blur(9px) saturate(1.25);
-  -webkit-backdrop-filter: blur(9px) saturate(1.25);
   transition:
     transform 160ms ease,
     box-shadow 160ms ease;
@@ -801,8 +796,6 @@ video.media-preview__media {
   letter-spacing: 0.05em;
   text-transform: uppercase;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   pointer-events: none;
 }
 
@@ -823,8 +816,6 @@ video.media-preview__media {
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   pointer-events: none;
 }
 

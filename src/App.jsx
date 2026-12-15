@@ -86,7 +86,7 @@ function App() {
         () => {
           preloadMainTabs()
         },
-        { delay: 400, timeout: 2000 },
+        { delay: 0, timeout: 800 },
       ),
     [],
   )

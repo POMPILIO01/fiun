@@ -149,10 +149,56 @@ body,
   height: 100%;
 }
 
+/* Mismo degradado que .app-backdrop para que el primer frame del documento
+   coincida con la interfaz y no haya destellos al montar React. */
+html,
+body {
+  background-color: hsl(calc(var(--ui-h, 210) - 2.6), 100%, 93.1%);
+  background-image:
+    radial-gradient(
+      900px 520px at 10% -12%,
+      rgba(255, 255, 255, 0.9),
+      transparent 62%
+    ),
+    radial-gradient(
+      780px 520px at 108% 112%,
+      hsla(calc(var(--ui-h, 210) - 2.2), 73.6%, 56.9%, 0.32),
+      transparent 64%
+    ),
+    linear-gradient(
+      158deg,
+      hsl(calc(var(--ui-h, 210) - 5.5), 100%, 95.7%) 0%,
+      hsl(calc(var(--ui-h, 210) - 2), 100%, 91.2%) 52%,
+      hsl(calc(var(--ui-h, 210) - 0.9), 100%, 86.3%) 100%
+    );
+}
+
+html[data-mode='dark'],
+html[data-mode='dark'] body {
+  background-color: hsl(calc(var(--ui-h, 210) - 3), 26%, 5%);
+  background-image:
+    radial-gradient(
+      900px 520px at 10% -12%,
+      hsla(calc(var(--ui-h, 210) - 4), 52%, 32%, 0.28),
+      transparent 62%
+    ),
+    radial-gradient(
+      780px 520px at 108% 112%,
+      hsla(calc(var(--ui-h, 210) - 2.2), 60%, 42%, 0.18),
+      transparent 64%
+    ),
+    linear-gradient(
+      158deg,
+      hsl(calc(var(--ui-h, 210) - 5.5), 20%, 7.2%) 0%,
+      hsl(calc(var(--ui-h, 210) - 2), 24%, 4.6%) 52%,
+      hsl(calc(var(--ui-h, 210) - 0.9), 18%, 3.2%) 100%
+    );
+}
+
 body {
   margin: 0;
   overflow: hidden;
-  background: var(--bg);
+  background-color: var(--bg);
   color: var(--text);
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
@@ -252,18 +298,11 @@ svg {
 }
 
 /*
- * Gama baja / táctil: evita capas de backdrop-filter (muy costosas en GPU
- * móvil) y animaciones ambientales continuas. Los degradados, colores y
- * transiciones de opacidad/transform del estilo Neo-Aero se conservan.
+ * Gama baja / táctil: sin capas de blur ni animaciones ambientales continuas.
+ * Los degradados, colores y transiciones de opacidad/transform del estilo
+ * Neo-Aero se conservan; el movimiento queda solo para interacción puntual.
  */
 @media (max-width: 900px), (hover: none), (pointer: coarse) {
-  *,
-  *::before,
-  *::after {
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-  }
-
   /*
    * El fondo desenfocado del visor es una imagen completa con blur de 28 px:
    * en gama baja cuesta mucho y se sustituye por el degradado Neo-Aero que ya
@@ -279,6 +318,9 @@ svg {
   .chat-bg-art__waves,
   .status-slide.is-active .status-slide__aero::before,
   .status-slide.is-active .status-slide__aero::after,
+  .header-update-dot,
+  .nudge-banner__icon,
+  .msn-veto__signal.is-live .msn-veto__signal-dot,
   .vetoed-fab__badge,
   .offline-banner__dot {
     animation: none !important;

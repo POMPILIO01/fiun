@@ -14,11 +14,15 @@ import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
 
+    /** Lo activa FiunAlerts.appReady() cuando React pinta la primera pantalla útil. */
+    static volatile boolean webReady = false;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        webReady = false;
+
         SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
-        final boolean[] contentReady = { false };
-        splashScreen.setKeepOnScreenCondition(() -> !contentReady[0]);
+        splashScreen.setKeepOnScreenCondition(() -> !webReady);
 
         registerPlugin(FiunAlertsPlugin.class);
         registerPlugin(FiunUpdaterPlugin.class);
@@ -27,30 +31,20 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
 
-        // Mantiene el splash del sistema hasta que el WebView pinta su primer
-        // contenido (la splash HTML o la interfaz), evitando cualquier hueco
-        // azul vacío entre el splash nativo y React. Si el WebView tarda o
-        // falla, se libera igualmente pasado un margen corto de seguridad.
+        // El splash del sistema (ya sin logo, con el mismo fondo que la app) se
+        // mantiene hasta que React avisa de que el bloqueo o los chats están
+        // pintados: así se pasa directo a la interfaz, sin pantallas intermedias.
+        // Si el WebView falla o tarda demasiado, se libera con un margen corto.
         if (bridge != null) {
             bridge.addWebViewListener(new WebViewListener() {
                 @Override
-                public void onPageCommitVisible(WebView view, String url) {
-                    contentReady[0] = true;
-                }
-
-                @Override
-                public void onPageLoaded(WebView webView) {
-                    contentReady[0] = true;
-                }
-
-                @Override
                 public void onReceivedError(WebView webView) {
-                    contentReady[0] = true;
+                    webReady = true;
                 }
             });
         }
 
-        getWindow().getDecorView().postDelayed(() -> contentReady[0] = true, 1200);
+        getWindow().getDecorView().postDelayed(() -> webReady = true, 2600);
 
         // Si Fiun se abrió desde el menú "Compartir" de Android, guardamos el
         // intent para que la capa web lo recoja cuando esté lista. Se captura

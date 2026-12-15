@@ -1,5 +1,5 @@
 import { ADMIN_EMAIL, ADMIN_PREVIEW, isAdminEmail } from '../config/admin'
-import { supabase } from '../config/supabase'
+import { getSupabase } from '../config/supabase'
 
 function functionErrorMessage(error, fallback) {
   const context = error?.context
@@ -16,12 +16,13 @@ function functionErrorMessage(error, fallback) {
 }
 
 async function invokeAdmin(body, fallback) {
-  if (!supabase) {
+  const client = await getSupabase()
+  if (!client) {
     throw new Error('Supabase no está configurado.')
   }
 
   const { data: sessionData, error: sessionError } =
-    await supabase.auth.getSession()
+    await client.auth.getSession()
 
   if (sessionError) throw sessionError
 
@@ -30,7 +31,7 @@ async function invokeAdmin(body, fallback) {
     throw new Error('Tu sesión caducó. Vuelve a iniciar sesión.')
   }
 
-  const { data, error } = await supabase.functions.invoke('fiun-admin', {
+  const { data, error } = await client.functions.invoke('fiun-admin', {
     headers: { Authorization: `Bearer ${accessToken}` },
     body,
   })

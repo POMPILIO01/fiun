@@ -1,4 +1,4 @@
-import { supabase } from '../config/supabase'
+import { getSupabase, getSupabaseSync } from '../config/supabase'
 import { PROFILE_COLUMNS } from './social'
 
 /**
@@ -28,9 +28,10 @@ export const CONNECTION = {
   none: 'none',
 }
 
-function requireSupabase() {
-  if (!supabase) throw new Error('Supabase no está configurado.')
-  return supabase
+async function requireSupabase() {
+  const client = await getSupabase()
+  if (!client) throw new Error('Supabase no está configurado.')
+  return client
 }
 
 function edgeProfiles(edge) {
@@ -46,7 +47,10 @@ function edgeProfiles(edge) {
  */
 async function fetchBlockedProfiles(me) {
   try {
-    const { data: rows, error } = await supabase
+    const client = await getSupabase()
+    if (!client) return { profiles: [], ids: new Set() }
+
+    const { data: rows, error } = await client
       .from('follow_blocks')
       .select('blocked_id')
       .eq('owner_id', me)
@@ -63,7 +67,7 @@ async function fetchBlockedProfiles(me) {
 
     if (ids.length === 0) return { profiles: [], ids: new Set() }
 
-    const { data: profiles, error: profileError } = await supabase
+    const { data: profiles, error: profileError } = await client
       .from('profiles')
       .select(PROFILE_COLUMNS)
       .in('id', ids)
@@ -99,7 +103,8 @@ async function fetchBlockedProfiles(me) {
  *  - blockedIds: Set con sus identificadores.
  */
 export async function fetchFollowGraph(me) {
-  if (!supabase || !me) {
+  const client = await getSupabase()
+  if (!client || !me) {
     return {
       edges: [],
       stateByUserId: new Map(),
@@ -112,7 +117,7 @@ export async function fetchFollowGraph(me) {
   }
 
   const [{ data, error }, blocked] = await Promise.all([
-    supabase
+    client
       .from('follows')
       .select(FOLLOW_FIELDS)
       .or(`requester_id.eq.${me},target_id.eq.${me}`),
@@ -226,7 +231,7 @@ export async function fetchFollowGraph(me) {
 
 /** Envía una solicitud de seguimiento (o crea la conexión si es mutua). */
 export async function requestFollow(targetId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client.rpc('fiun_request_follow', {
     p_target: targetId,
   })
@@ -237,7 +242,7 @@ export async function requestFollow(targetId) {
 
 /** Acepta o rechaza una solicitud recibida. */
 export async function respondFollowRequest(requestId, accept) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client.rpc('fiun_respond_follow', {
     p_request: requestId,
     p_accept: Boolean(accept),
@@ -252,7 +257,7 @@ export async function respondFollowRequest(requestId, accept) {
  * recibió puede hacerlo; sirve para poder arrepentirse desde «Vetados».
  */
 export async function acceptFollowAgain(otherId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client.rpc('fiun_accept_follow', {
     p_other: otherId,
   })
@@ -267,7 +272,7 @@ export async function acceptFollowAgain(otherId) {
  * `unfollowUser`, borra también las solicitudes recibidas en estado rechazado.
  */
 export async function deleteFollowForever(otherId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client.rpc('fiun_delete_follow', {
     p_other: otherId,
   })
@@ -278,7 +283,7 @@ export async function deleteFollowForever(otherId) {
 
 /** Rompe la conexión con otra persona en ambos sentidos. */
 export async function unfollowUser(otherId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { error } = await client.rpc('fiun_unfollow', {
     p_other: otherId,
   })
@@ -291,7 +296,7 @@ export async function unfollowUser(otherId) {
  * enviar una solicitud de seguimiento.
  */
 export async function blockUser(otherId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { error } = await client.rpc('fiun_block_user', {
     p_other: otherId,
   })
@@ -304,7 +309,7 @@ export async function blockUser(otherId) {
  * existía antes de bloquear; false si solo se libera para nuevas solicitudes.
  */
 export async function unblockUser(otherId) {
-  const client = requireSupabase()
+  const client = await requireSupabase()
   const { data, error } = await client.rpc('fiun_unblock_user', {
     p_other: otherId,
   })
@@ -314,10 +319,11 @@ export async function unblockUser(otherId) {
 }
 
 /** Escucha cambios en solicitudes y conexiones del usuario. */
-export function subscribeToFollows(userId, { onChange, onStatus } = {}) {
-  if (!supabase || !userId) return null
+export async function subscribeToFollows(userId, { onChange, onStatus } = {}) {
+  const client = await getSupabase()
+  if (!client || !userId) return null
 
-  return supabase
+  return client
     .channel(`fiun-follows-${userId}`)
     .on(
       'postgres_changes',
@@ -328,5 +334,6 @@ export function subscribeToFollows(userId, { onChange, onStatus } = {}) {
 }
 
 export function unsubscribeFromFollows(channel) {
-  if (supabase && channel) supabase.removeChannel(channel)
+  const client = getSupabaseSync()
+  if (client && channel) client.removeChannel(channel)
 }
