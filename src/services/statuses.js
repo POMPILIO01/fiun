@@ -1,5 +1,5 @@
 import { getSupabase, getSupabaseSync } from '../config/supabase'
-import { getThemeAccent } from '../config/themes'
+import { getContactThemeAccent } from '../config/themes'
 import {
   DEFAULT_STATUS_BG_COLOR,
   normalizeStatusBackground,
@@ -122,7 +122,10 @@ export function mapStatusRow(row) {
     emoji: '💬',
     accent: row.background || '#0b6fd1',
     authorTheme: author?.interface_theme ?? null,
-    authorAccent: getThemeAccent(author?.interface_theme) || '',
+    authorAccent: getContactThemeAccent(
+      author?.interface_theme,
+      author?.id ?? row.profile_id,
+    ),
     bgColor,
     mediaType,
     framing,

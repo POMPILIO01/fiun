@@ -81,6 +81,7 @@ export default function StatusPage({ active = true }) {
 
       const themeAccent = getThemeAccent(status.authorTheme)
       if (themeAccent) accents.set(authorId, themeAccent)
+      else if (status.authorAccent) accents.set(authorId, status.authorAccent)
     }
 
     for (const store of stores ?? []) {

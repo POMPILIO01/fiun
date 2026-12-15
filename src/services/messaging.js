@@ -1,5 +1,5 @@
 import { getSupabase, getSupabaseSync } from '../config/supabase'
-import { getThemeAccent } from '../config/themes'
+import { getContactThemeAccent } from '../config/themes'
 import { parseFramingFromUrl } from '../utils/framing'
 import { isNetworkError } from '../utils/network'
 import { presenceLabel } from './social'
@@ -101,7 +101,11 @@ export function mapProfileToContact(profile) {
       parseFramingFromUrl(profile.banner_original_url) ||
       null,
     emoji: name.charAt(0).toUpperCase(),
-    accent: getThemeAccent(profile.interface_theme, '#0b6fd1'),
+    accent: getContactThemeAccent(
+      profile.interface_theme,
+      profile.id,
+      '#0b6fd1',
+    ),
     themeId: profile.interface_theme ?? null,
     online: status === 'online',
     presenceNote: statusLabel,

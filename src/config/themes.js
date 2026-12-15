@@ -96,6 +96,30 @@ export function getThemeAccent(themeId, fallback = '') {
   )
 }
 
+/**
+ * Color provisional y estable para contactos que todavía no han abierto una
+ * versión que sincronice su tema. En cuanto su perfil tenga `interface_theme`
+ * se usa su color real.
+ */
+export function getFallbackTheme(seed) {
+  const text = String(seed ?? '')
+  let hash = 2166136261
+
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 16777619) >>> 0
+  }
+
+  return THEME_PRESETS[hash % THEME_PRESETS.length]
+}
+
+export function getContactThemeAccent(themeId, seed, fallback = '') {
+  const chosen = getThemeAccent(themeId)
+  if (chosen) return chosen
+  if (seed) return getFallbackTheme(seed).accent
+  return fallback
+}
+
 /** Modo oscuro guardado por la persona. Solo se activa si lo eligió. */
 export function getStoredDarkMode() {
   try {
