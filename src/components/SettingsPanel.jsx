@@ -13,6 +13,7 @@ import {
   Mail,
   Maximize2,
   RefreshCw,
+  Scan,
   ShieldCheck,
   Trash2,
   UserRound,
@@ -54,17 +55,24 @@ import {
   presenceDotClass,
   presenceLabel,
   updateOwnProfile,
-  uploadAvatar,
-  uploadProfileImage,
+  uploadProfileFile,
 } from '../services/social'
+import {
+  DEFAULT_FRAMING,
+  applyFramingToUrl,
+  framingStyle,
+  normalizeFraming,
+  resolveFraming,
+  sameFraming,
+  stripFramingFromUrl,
+} from '../utils/framing'
 import {
   BANNER_IMAGE_HEIGHT,
   BANNER_IMAGE_WIDTH,
-  createOriginalDataUrl,
-  cropBannerImage,
-  cropProfilePhoto,
-  PROFILE_PHOTO_SIZE,
+  fileToDataUrl,
+  readImageDimensions,
   readImageFile,
+  releaseImageSource,
 } from '../utils/images'
 import ProfileCover from './ProfileCover'
 import Sheet from './Sheet'
@@ -110,8 +118,18 @@ export default function SettingsPanel({ onClose }) {
     phrase: currentUser.phrase ?? '',
     photo: currentUser.photo ?? '',
     photoOriginal: currentUser.photoOriginal ?? currentUser.photo ?? '',
+    photoFraming: resolveFraming(
+      currentUser.photoFraming,
+      currentUser.photo ?? '',
+      DEFAULT_FRAMING,
+    ),
     banner: currentUser.banner ?? '',
     bannerOriginal: currentUser.bannerOriginal ?? currentUser.banner ?? '',
+    bannerFraming: resolveFraming(
+      currentUser.bannerFraming,
+      currentUser.banner ?? '',
+      DEFAULT_FRAMING,
+    ),
   })
   const [accountDraft, setAccountDraft] = useState({
     full_name: profile?.full_name ?? '',
@@ -119,8 +137,10 @@ export default function SettingsPanel({ onClose }) {
     status_message: profile?.status_message ?? '',
     avatar_url: profile?.avatar_url ?? '',
     avatar_original_url: profileMediaOriginal(profile, 'avatar'),
+    avatarFraming: resolveFraming(null, profile?.avatar_url ?? '', DEFAULT_FRAMING),
     banner_url: profile?.banner_url ?? '',
     banner_original_url: profileMediaOriginal(profile, 'banner'),
+    bannerFraming: resolveFraming(null, profile?.banner_url ?? '', DEFAULT_FRAMING),
   })
   const [accountSaving, setAccountSaving] = useState(false)
   const [avatarBusy, setAvatarBusy] = useState(false)
@@ -181,9 +201,17 @@ export default function SettingsPanel({ onClose }) {
     (accountDraft.avatar_url ?? '') !== (profile?.avatar_url ?? '') ||
     (accountDraft.avatar_original_url ?? '') !==
       profileMediaOriginal(profile, 'avatar') ||
+    !sameFraming(
+      accountDraft.avatarFraming,
+      resolveFraming(null, profile?.avatar_url ?? '', DEFAULT_FRAMING),
+    ) ||
     (accountDraft.banner_url ?? '') !== (profile?.banner_url ?? '') ||
     (accountDraft.banner_original_url ?? '') !==
-      profileMediaOriginal(profile, 'banner')
+      profileMediaOriginal(profile, 'banner') ||
+    !sameFraming(
+      accountDraft.bannerFraming,
+      resolveFraming(null, profile?.banner_url ?? '', DEFAULT_FRAMING),
+    )
 
   function updateAccountDraft(patch) {
     setAccountDraft((previous) => ({ ...previous, ...patch }))
@@ -197,11 +225,27 @@ export default function SettingsPanel({ onClose }) {
     setAccountSaving(true)
 
     try {
+      const avatarUrl = applyFramingToUrl(
+        accountDraft.avatar_url,
+        accountDraft.avatarFraming,
+      )
+      const avatarOriginalUrl = applyFramingToUrl(
+        accountDraft.avatar_original_url || accountDraft.avatar_url,
+        accountDraft.avatarFraming,
+      )
+      const bannerUrl = applyFramingToUrl(
+        accountDraft.banner_url,
+        accountDraft.bannerFraming,
+      )
+      const bannerOriginalUrl = applyFramingToUrl(
+        accountDraft.banner_original_url || accountDraft.banner_url,
+        accountDraft.bannerFraming,
+      )
       const row = await updateOwnProfile(user.id, {
-        avatar_url: accountDraft.avatar_url,
-        avatar_original_url: accountDraft.avatar_original_url,
-        banner_url: accountDraft.banner_url,
-        banner_original_url: accountDraft.banner_original_url,
+        avatar_url: avatarUrl,
+        avatar_original_url: avatarOriginalUrl,
+        banner_url: bannerUrl,
+        banner_original_url: bannerOriginalUrl,
         full_name: accountDraft.full_name,
         status: accountDraft.status,
         status_message: accountDraft.status_message,
@@ -211,8 +255,18 @@ export default function SettingsPanel({ onClose }) {
         setAccountDraft({
           avatar_url: row.avatar_url ?? '',
           avatar_original_url: profileMediaOriginal(row, 'avatar'),
+          avatarFraming: resolveFraming(
+            null,
+            row.avatar_url ?? '',
+            DEFAULT_FRAMING,
+          ),
           banner_url: row.banner_url ?? '',
           banner_original_url: profileMediaOriginal(row, 'banner'),
+          bannerFraming: resolveFraming(
+            null,
+            row.banner_url ?? '',
+            DEFAULT_FRAMING,
+          ),
           full_name: row.full_name ?? '',
           status: row.status ?? 'online',
           status_message: row.status_message ?? '',
@@ -258,16 +312,48 @@ export default function SettingsPanel({ onClose }) {
     }
   }
 
+  async function openAccountAdjust(target) {
+    if (cropBusy) return
+
+    const rawUrl =
+      target === 'avatar'
+        ? accountDraft.avatar_original_url || accountDraft.avatar_url
+        : accountDraft.banner_original_url || accountDraft.banner_url
+
+    if (!rawUrl) return
+
+    try {
+      const size = await readImageDimensions(rawUrl)
+      const initialFraming =
+        target === 'avatar'
+          ? accountDraft.avatarFraming
+          : accountDraft.bannerFraming
+
+      setAccountCrop({
+        target,
+        existing: true,
+        initialFraming,
+        source: { dataUrl: rawUrl, ...size },
+      })
+    } catch (error) {
+      showToast(error?.message || 'No se pudo abrir el encuadre.')
+    }
+  }
+
   function handleAccountCropCancel() {
     if (cropBusy) return
 
+    if (accountCrop?.source?.objectUrl) {
+      releaseImageSource(accountCrop.source)
+    }
     setAccountCrop(null)
   }
 
-  async function handleAccountCropApply(crop) {
+  async function handleAccountCropApply(framing) {
     if (!accountCrop || !user?.id || cropBusy) return
 
-    const { target, source } = accountCrop
+    const { target, source, existing } = accountCrop
+    const nextFraming = normalizeFraming(framing, DEFAULT_FRAMING)
 
     setCropBusy(true)
 
@@ -275,38 +361,62 @@ export default function SettingsPanel({ onClose }) {
     else setBannerBusy(true)
 
     try {
-      const originalDataUrl = createOriginalDataUrl(source.image)
+      if (existing) {
+        const currentUrl =
+          target === 'avatar'
+            ? accountDraft.avatar_original_url || accountDraft.avatar_url
+            : accountDraft.banner_original_url || accountDraft.banner_url
+        const framed = applyFramingToUrl(
+          stripFramingFromUrl(currentUrl),
+          nextFraming,
+        )
+
+        if (target === 'avatar') {
+          updateAccountDraft({
+            avatar_url: framed,
+            avatar_original_url: framed,
+            avatarFraming: nextFraming,
+          })
+          showToast('Encuadre de la foto actualizado.')
+        } else {
+          updateAccountDraft({
+            banner_url: framed,
+            banner_original_url: framed,
+            bannerFraming: nextFraming,
+          })
+          showToast('Encuadre del banner actualizado.')
+        }
+
+        setAccountCrop(null)
+        return
+      }
+
+      // El archivo original se sube intacto: el encuadre solo viaja como
+      // metadato en la URL y se pinta con CSS.
+      const publicUrl = await uploadProfileFile(
+        user.id,
+        source.file,
+        target === 'avatar' ? 'avatar' : 'banner',
+      )
+      const framed = applyFramingToUrl(publicUrl, nextFraming)
 
       if (target === 'avatar') {
-        const dataUrl = cropProfilePhoto(source.image, crop, {
-          size: PROFILE_PHOTO_SIZE,
+        updateAccountDraft({
+          avatar_url: framed,
+          avatar_original_url: framed,
+          avatarFraming: nextFraming,
         })
-        const [url, originalUrl] = await Promise.all([
-          uploadAvatar(user.id, dataUrl),
-          uploadProfileImage(user.id, originalDataUrl, 'avatar-original'),
-        ])
-
-        setAccountDraft((previous) => ({
-          ...previous,
-          avatar_url: url,
-          avatar_original_url: originalUrl,
-        }))
         showToast('Foto lista. Pulsa Guardar cambios para aplicarla.')
       } else {
-        const dataUrl = cropBannerImage(source.image, crop)
-        const [url, originalUrl] = await Promise.all([
-          uploadProfileImage(user.id, dataUrl, 'banner'),
-          uploadProfileImage(user.id, originalDataUrl, 'banner-original'),
-        ])
-
-        setAccountDraft((previous) => ({
-          ...previous,
-          banner_url: url,
-          banner_original_url: originalUrl,
-        }))
+        updateAccountDraft({
+          banner_url: framed,
+          banner_original_url: framed,
+          bannerFraming: nextFraming,
+        })
         showToast('Banner listo. Pulsa Guardar cambios para aplicarlo.')
       }
 
+      releaseImageSource(source)
       setAccountCrop(null)
     } catch (error) {
       showToast(
@@ -333,8 +443,18 @@ export default function SettingsPanel({ onClose }) {
       phrase: currentUser.phrase ?? '',
       photo: currentUser.photo ?? '',
       photoOriginal: currentUser.photoOriginal ?? currentUser.photo ?? '',
+      photoFraming: resolveFraming(
+        currentUser.photoFraming,
+        currentUser.photo ?? '',
+        DEFAULT_FRAMING,
+      ),
       banner: currentUser.banner ?? '',
       bannerOriginal: currentUser.bannerOriginal ?? currentUser.banner ?? '',
+      bannerFraming: resolveFraming(
+        currentUser.bannerFraming,
+        currentUser.banner ?? '',
+        DEFAULT_FRAMING,
+      ),
     })
   }
 
@@ -370,54 +490,117 @@ export default function SettingsPanel({ onClose }) {
     else processPhoto(file)
   }
 
+  async function openAdjustCrop(target) {
+    if (cropBusy) return
+
+    const rawUrl =
+      target === 'banner'
+        ? draft.bannerOriginal || draft.banner
+        : draft.photoOriginal || draft.photo
+
+    if (!rawUrl) return
+
+    try {
+      const size = await readImageDimensions(rawUrl)
+      const initialFraming =
+        target === 'banner' ? draft.bannerFraming : draft.photoFraming
+
+      setCropSource({
+        target,
+        existing: true,
+        initialFraming,
+        source: { dataUrl: rawUrl, ...size },
+      })
+    } catch (error) {
+      showToast(error?.message || 'No se pudo abrir el encuadre.')
+    }
+  }
+
   function handleCropCancel() {
     if (cropBusy) return
 
+    if (cropSource?.source?.objectUrl) {
+      releaseImageSource(cropSource.source)
+    }
     setCropSource(null)
   }
 
-  function handleCropApply(crop) {
+  async function handleCropApply(framing) {
     if (!cropSource || cropBusy) return
 
-    const { target, source } = cropSource
+    const { target, source, existing } = cropSource
+    const nextFraming = normalizeFraming(framing, DEFAULT_FRAMING)
 
     setCropBusy(true)
 
     try {
-      const original = createOriginalDataUrl(source.image)
+      if (existing) {
+        if (target === 'banner') {
+          updateDraft({ bannerFraming: nextFraming })
+          showToast('Encuadre del banner actualizado.')
+        } else {
+          updateDraft({ photoFraming: nextFraming })
+          showToast('Encuadre de la foto actualizado.')
+        }
+        setCropSource(null)
+        return
+      }
+
+      // En modo local se guarda el archivo original como data URL (sin canvas
+      // ni recompresión) junto al encuadre elegido.
+      const original = await fileToDataUrl(source.file)
 
       if (target === 'banner') {
         updateDraft({
-          banner: cropBannerImage(source.image, crop),
+          banner: original,
           bannerOriginal: original,
+          bannerFraming: nextFraming,
         })
         showToast('Banner actualizado. El encuadre se verá en tu perfil.')
       } else {
         updateDraft({
-          photo: cropProfilePhoto(source.image, crop, {
-            size: PROFILE_PHOTO_SIZE,
-          }),
+          photo: original,
           photoOriginal: original,
+          photoFraming: nextFraming,
         })
         showToast('Foto de perfil actualizada.')
       }
+
+      releaseImageSource(source)
       setCropSource(null)
     } catch (error) {
-      showToast(error?.message || 'No se pudo recortar la imagen.')
+      showToast(error?.message || 'No se pudo cargar la imagen.')
     } finally {
       setCropBusy(false)
     }
   }
 
-  const isDirty = [
-    'nombre',
-    'email',
-    'phrase',
-    'photo',
-    'photoOriginal',
-    'banner',
-    'bannerOriginal',
-  ].some((field) => (draft[field] ?? '') !== (currentUser[field] ?? ''))
+  const isDirty =
+    [
+      'nombre',
+      'email',
+      'phrase',
+      'photo',
+      'photoOriginal',
+      'banner',
+      'bannerOriginal',
+    ].some((field) => (draft[field] ?? '') !== (currentUser[field] ?? '')) ||
+    !sameFraming(
+      draft.photoFraming,
+      resolveFraming(
+        currentUser.photoFraming,
+        currentUser.photo ?? '',
+        DEFAULT_FRAMING,
+      ),
+    ) ||
+    !sameFraming(
+      draft.bannerFraming,
+      resolveFraming(
+        currentUser.bannerFraming,
+        currentUser.banner ?? '',
+        DEFAULT_FRAMING,
+      ),
+    )
 
   function handleSubmit(event) {
     event.preventDefault()
@@ -960,6 +1143,15 @@ export default function SettingsPanel({ onClose }) {
                   <img
                     src={accountDraft.banner_url}
                     alt="Tu banner de perfil"
+                    draggable="false"
+                    decoding="async"
+                    style={framingStyle(
+                      resolveFraming(
+                        accountDraft.bannerFraming,
+                        accountDraft.banner_url,
+                        DEFAULT_FRAMING,
+                      ),
+                    )}
                   />
                   <span className="account-media-hint" aria-hidden="true">
                     <Maximize2 size={12} />
@@ -970,6 +1162,20 @@ export default function SettingsPanel({ onClose }) {
                 <span className="account-banner__empty">
                   Tu banner aparecerá aquí
                 </span>
+              )}
+
+              {accountDraft.banner_url && (
+                <button
+                  type="button"
+                  className="account-banner__adjust"
+                  onClick={() => openAccountAdjust('banner')}
+                  disabled={bannerBusy || cropBusy}
+                  aria-label="Ajustar el encuadre del banner"
+                  title="Ajustar encuadre"
+                >
+                  <Scan size={13} aria-hidden="true" />
+                  <span>Encuadre</span>
+                </button>
               )}
 
               <label className="account-banner__upload">
@@ -1020,6 +1226,15 @@ export default function SettingsPanel({ onClose }) {
                     <img
                       src={accountDraft.avatar_url}
                       alt="Tu foto de perfil"
+                      draggable="false"
+                      decoding="async"
+                      style={framingStyle(
+                        resolveFraming(
+                          accountDraft.avatarFraming,
+                          accountDraft.avatar_url,
+                          DEFAULT_FRAMING,
+                        ),
+                      )}
                     />
                     <span className="account-avatar__hint" aria-hidden="true">
                       <Maximize2 size={11} />
@@ -1027,6 +1242,19 @@ export default function SettingsPanel({ onClose }) {
                   </button>
                 ) : (
                   <UserRound size={34} aria-hidden="true" />
+                )}
+
+                {accountDraft.avatar_url && (
+                  <button
+                    type="button"
+                    className="account-avatar__adjust"
+                    onClick={() => openAccountAdjust('avatar')}
+                    disabled={avatarBusy || cropBusy}
+                    aria-label="Ajustar el encuadre de la foto de perfil"
+                    title="Ajustar encuadre"
+                  >
+                    <Scan size={12} aria-hidden="true" />
+                  </button>
                 )}
 
                 <label className="account-avatar__upload">
@@ -1570,6 +1798,30 @@ export default function SettingsPanel({ onClose }) {
                     }
                   />
                 </label>
+
+                {draft.banner && (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm profile-adjust-btn"
+                    onClick={() => openAdjustCrop('banner')}
+                    disabled={isBusy || cropBusy}
+                  >
+                    <Scan size={14} aria-hidden="true" />
+                    Ajustar banner
+                  </button>
+                )}
+
+                {draft.photo && (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm profile-adjust-btn"
+                    onClick={() => openAdjustCrop('photo')}
+                    disabled={isBusy || cropBusy}
+                  >
+                    <Scan size={14} aria-hidden="true" />
+                    Ajustar foto
+                  </button>
+                )}
               </div>
 
               <p className="profile-editor__hint">
@@ -2010,16 +2262,19 @@ export default function SettingsPanel({ onClose }) {
               ? 'Ajusta tu banner'
               : 'Ajusta tu foto'
           }
+          initialFraming={cropSource.initialFraming ?? DEFAULT_FRAMING}
           description="Arrastra y acerca para elegir el área visible"
           hint={
             cropSource.target === 'banner'
-              ? 'El recuadro marca el área que se verá en tu banner.'
-              : 'El recuadro marca el área que se verá en tu foto de perfil.'
+              ? 'El recuadro marca el área visible del banner. La imagen original se conserva intacta.'
+              : 'El recuadro marca el área visible de tu foto. La imagen original se conserva intacta.'
           }
           applyLabel={
-            cropSource.target === 'banner'
-              ? 'Usar este banner'
-              : 'Usar esta foto'
+            cropSource.existing
+              ? 'Guardar encuadre'
+              : cropSource.target === 'banner'
+                ? 'Usar este banner'
+                : 'Usar esta foto'
           }
             busy={cropBusy}
             onCancel={handleCropCancel}
@@ -2042,16 +2297,19 @@ export default function SettingsPanel({ onClose }) {
               ? 'Ajusta tu banner'
               : 'Ajusta tu foto'
           }
+          initialFraming={accountCrop.initialFraming ?? DEFAULT_FRAMING}
           description="Arrastra y acerca para elegir el área visible"
           hint={
             accountCrop.target === 'banner'
-              ? 'El recuadro marca el área que se verá en tu banner.'
-              : 'El recuadro marca el área que se verá en tu foto de perfil.'
+              ? 'El recuadro marca el área visible del banner. La imagen original se sube intacta.'
+              : 'El recuadro marca el área visible de tu foto. La imagen original se sube intacta.'
           }
           applyLabel={
-            accountCrop.target === 'banner'
-              ? 'Usar este banner'
-              : 'Usar esta foto'
+            accountCrop.existing
+              ? 'Guardar encuadre'
+              : accountCrop.target === 'banner'
+                ? 'Usar este banner'
+                : 'Usar esta foto'
           }
             busy={cropBusy}
             onCancel={handleAccountCropCancel}

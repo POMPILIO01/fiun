@@ -1,3 +1,4 @@
+import { DEFAULT_FRAMING, resolveFraming } from '../utils/framing'
 import { CURRENT_USER } from './devAuth'
 
 export const PROFILE_STORAGE_KEY = 'fiun-profile'
@@ -20,8 +21,10 @@ export const DEFAULT_PROFILE = Object.freeze({
   phrase: '',
   photo: '',
   photoOriginal: '',
+  photoFraming: { ...DEFAULT_FRAMING },
   banner: '',
   bannerOriginal: '',
+  bannerFraming: { ...DEFAULT_FRAMING },
 })
 
 function normalizeImage(value) {
@@ -38,6 +41,18 @@ export function normalizeProfile(rawProfile, authUser = null) {
     authUser?.user_metadata?.full_name || authUser?.user_metadata?.name
   const photo = normalizeImage(raw.photo)
   const banner = normalizeImage(raw.banner)
+  // El encuadre se guarda aparte: el archivo original queda intacto y puede
+  // recuperarse aunque el perfil se vuelva a cargar o sincronizar.
+  const photoFraming = resolveFraming(
+    raw.photoFraming ?? raw.avatarFraming,
+    photo,
+    DEFAULT_FRAMING,
+  )
+  const bannerFraming = resolveFraming(
+    raw.bannerFraming,
+    banner,
+    DEFAULT_FRAMING,
+  )
 
   return {
     id: authUser?.id ?? DEFAULT_PROFILE.id,
@@ -55,8 +70,10 @@ export function normalizeProfile(rawProfile, authUser = null) {
     photo,
     // Compatibilidad con perfiles antiguos que solo guardaban el recorte.
     photoOriginal: normalizeImage(raw.photoOriginal) || photo,
+    photoFraming,
     banner,
     bannerOriginal: normalizeImage(raw.bannerOriginal) || banner,
+    bannerFraming,
   }
 }
 

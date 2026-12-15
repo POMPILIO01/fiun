@@ -6,6 +6,11 @@ import usePaintSettled from '../hooks/usePaintSettled'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import useVideoPoster from '../hooks/useVideoPoster'
 import { formatAudioTime } from '../utils/audio'
+import {
+  STATUS_DEFAULT_FRAMING,
+  framingStyle,
+  resolveFraming,
+} from '../utils/framing'
 import { formatChatListTime } from '../utils/format'
 import {
   formatStatusExpiry,
@@ -102,6 +107,12 @@ function StatusSlideMedia({
   }
 
   if (status.image) {
+    const framing = resolveFraming(
+      status.framing,
+      status.image,
+      STATUS_DEFAULT_FRAMING,
+    )
+
     return (
       <>
         <img
@@ -110,6 +121,7 @@ function StatusSlideMedia({
           alt={status.imageAlt ?? `Estado de ${status.author}`}
           draggable="false"
           decoding="async"
+          style={framingStyle(framing)}
         />
         <span className="status-slide__shade" aria-hidden="true" />
       </>

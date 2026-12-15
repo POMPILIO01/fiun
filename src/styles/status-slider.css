@@ -614,17 +614,8 @@
     );
 }
 
-.status-viewer__backdrop {
-  position: absolute;
-  inset: -8%;
-  width: 116%;
-  height: 116%;
-  object-fit: cover;
-  object-position: center;
-  filter: blur(28px) saturate(1.12) brightness(0.48);
-  transform: scale(1.04);
-  pointer-events: none;
-}
+/* El fondo del visor usa solo el degradado de `.status-viewer__bg`: nada de
+   imágenes desenfocadas ni filtros pesados durante la reproducción o el scroll. */
 
 .status-viewer__stage {
   position: absolute;

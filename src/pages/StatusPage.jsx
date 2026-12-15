@@ -20,6 +20,7 @@ export default function StatusPage() {
     quickStatusId,
     seenStatusIds,
     statuses,
+    stores,
   } = useApp()
   const [composerOpen, setComposerOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
@@ -57,6 +58,17 @@ export default function StatusPage() {
       ),
     [activeStatuses, currentUser.id],
   )
+
+  // Color de perfil de cada contacto para pintar su anillo de estados.
+  const contactAccents = useMemo(() => {
+    const accents = new Map()
+
+    for (const store of stores ?? []) {
+      if (store?.id) accents.set(store.id, store.accent)
+    }
+
+    return accents
+  }, [stores])
 
   const quickStatus =
     statuses.find((status) => status.id === quickStatusId) ?? null
@@ -100,6 +112,7 @@ export default function StatusPage() {
             <StatusBubbleCarousel
               statuses={otherStatuses}
               seenStatusIds={seenStatusIds}
+              contactAccents={contactAccents}
               onOpen={openQuickStatus}
               paused={Boolean(quickStatus) || composerOpen}
             />

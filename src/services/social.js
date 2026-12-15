@@ -190,3 +190,37 @@ export async function uploadProfileImage(userId, dataUrl, prefix = 'avatar') {
 export function uploadAvatar(userId, dataUrl) {
   return uploadProfileImage(userId, dataUrl, 'avatar')
 }
+
+/**
+ * Sube el archivo original tal cual (sin canvas ni recompresión). El encuadre
+ * visible se guarda después en la URL y se aplica con CSS.
+ */
+export async function uploadProfileFile(userId, file, prefix = 'avatar') {
+  const client = await getSupabase()
+  if (!client || !userId) {
+    throw new Error('Necesitas iniciar sesión.')
+  }
+
+  if (!file?.size) throw new Error('La imagen está vacía.')
+
+  const type = String(file.type || 'image/jpeg').toLowerCase()
+  const extension =
+    type === 'image/png'
+      ? 'png'
+      : type === 'image/webp'
+        ? 'webp'
+        : type === 'image/gif'
+          ? 'gif'
+          : 'jpg'
+  const path = `${userId}/${prefix}-${Date.now()}.${extension}`
+  const { error } = await client.storage.from('avatars').upload(path, file, {
+    contentType: type,
+    cacheControl: '3600',
+    upsert: false,
+  })
+
+  if (error) throw error
+
+  const { data } = client.storage.from('avatars').getPublicUrl(path)
+  return data.publicUrl
+}

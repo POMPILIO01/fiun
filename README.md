@@ -134,7 +134,11 @@ El visor de estados incluye un botón **Compartir**. Abre una hoja con accesos d
 
 ## Perfil
 
-La tabla `profiles` guarda `avatar_url` y `banner_url`. En **Configuración → Cuenta** se puede subir o cambiar el banner y la foto; al elegir una imagen se abre un recuadro de recorte (cuadrado para la foto y 3:1 para el banner) donde se arrastra y se acerca para elegir el área visible. Ambos quedan en el borrador y se aplican con **Guardar cambios**. Tocar la foto o el banner en **Configuración → Cuenta** abre la imagen ampliada a pantalla completa; dentro de un chat, tocar el banner o la foto de perfil también abre la imagen ampliada.
+La tabla `profiles` guarda `avatar_url` y `banner_url`. En **Configuración → Cuenta** se puede subir o cambiar el banner y la foto; al elegir una imagen se abre un cuadro para elegir el encuadre (posición y zoom) sin recortar ni recomprimir el archivo original. El encuadre queda guardado (en la URL remota como `#fiun-frame=x,y,zoom` y en el perfil local como `photoFraming`/`bannerFraming`) y se aplica con CSS `object-fit: cover` + `object-position`, de modo que volver a cargar o sincronizar el perfil nunca lo pierde. Los botones **Ajustar banner** y **Ajustar foto** permiten cambiar solo el encuadre cuando la imagen ya está subida.
+
+Los estados de foto funcionan igual: al elegir una foto se abre el ajuste de encuadre, que se guarda junto al archivo original y se aplica en el compositor, las tarjetas y el carrusel. Los archivos originales se conservan intactos y se cachean localmente.
+
+Tocar la foto de perfil, el banner o un estado (propio o de un contacto) en cualquier parte de la app abre el visor a pantalla completa con la imagen original completa, sin recortes (`object-fit: contain`) y con su calidad original. El visor usa la caché local para abrir al instante y no emplea fondos desenfocados ni `backdrop-filter` costosos, pensando en teléfonos de gama baja.
 
 ## Verificación de correo
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   Check,
   Download,
@@ -9,6 +9,7 @@ import {
   LocateFixed,
   MapPin,
   Music2,
+  Scan,
   Send,
   Users,
   Video,
@@ -19,7 +20,17 @@ import {
   normalizeStatusBackground,
 } from '../config/statusPalettes'
 import { useApp } from '../context/AppContext'
-import { prepareStatusImage } from '../utils/images'
+import {
+  DEFAULT_FRAMING,
+  framingStyle,
+  normalizeFraming,
+  resolveFraming,
+} from '../utils/framing'
+import {
+  prepareStatusImage,
+  readImageFile,
+  releaseImageSource,
+} from '../utils/images'
 import { getStatusTextFontSize } from '../utils/status'
 import {
   prepareStatusVideo,
@@ -31,7 +42,29 @@ import {
 } from '../utils/video'
 import SafeVideo from './SafeVideo'
 
+const ImageCropDialog = lazy(() => import('./ImageCropDialog'))
+
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024
+const STATUS_IMAGE_CROP_ASPECT = 4 / 5
+const DIRECT_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+])
+
+function canUploadImageDirectly(file) {
+  const type = String(file?.type ?? '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim()
+
+  if (DIRECT_IMAGE_TYPES.has(type)) return true
+  if (type) return false
+
+  return /\.(png|jpe?g|webp|gif)$/i.test(String(file?.name ?? ''))
+}
 
 /** Convierte coordenadas en un nombre legible; si falla, devuelve cadena vacía. */
 async function reverseGeocode(latitude, longitude) {
@@ -98,10 +131,12 @@ export default function StatusComposer({ onClose }) {
   const [locating, setLocating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [busyLabel, setBusyLabel] = useState('')
+  const [cropSource, setCropSource] = useState(null)
   const photoInputRef = useRef(null)
   const videoInputRef = useRef(null)
   const textareaRef = useRef(null)
   const mediaRef = useRef(null)
+  const cropSourceRef = useRef(null)
 
   // El teclado solo debe abrirse cuando la persona toca el lienzo del estado.
   // Nunca enfocamos el editor al abrir el compositor.
@@ -118,10 +153,22 @@ export default function StatusComposer({ onClose }) {
     mediaRef.current = media
   }, [media])
 
+  useEffect(() => {
+    cropSourceRef.current = cropSource
+  }, [cropSource])
+
   useEffect(
     () => () => {
       const current = mediaRef.current
       if (current?.url) URL.revokeObjectURL(current.url)
+
+      const crop = cropSourceRef.current
+      if (crop) {
+        releaseImageSource(crop.source)
+        if (crop.mode === 'new' && crop.previewUrl) {
+          URL.revokeObjectURL(crop.previewUrl)
+        }
+      }
     },
     [],
   )
@@ -166,9 +213,8 @@ export default function StatusComposer({ onClose }) {
       return
     }
 
-    const url = URL.createObjectURL(file)
-
     if (isVideo) {
+      const url = URL.createObjectURL(file)
       const info = await readVideoInfo(url)
 
       if (!info.duration || info.duration <= 0) {
@@ -212,19 +258,84 @@ export default function StatusComposer({ onClose }) {
     setMediaNotice('')
     let imageFile = file
 
-    try {
-      imageFile = await prepareStatusImage(file)
-    } catch {
-      // Si el teléfono no puede recomprimir la foto, subimos el original.
-      imageFile = file
+    // Los formatos habituales se conservan tal cual: nada de canvas ni
+    // recompresiones pesadas al elegir la foto. Solo los formatos que el
+    // almacenamiento no acepta se convierten como respaldo.
+    if (!canUploadImageDirectly(file)) {
+      try {
+        imageFile = await prepareStatusImage(file)
+      } catch {
+        imageFile = file
+      }
     }
 
-    setMedia({
+    let source = null
+
+    try {
+      source = await readImageFile(imageFile)
+    } catch {
+      showToast('No se pudo leer la foto seleccionada.')
+      return
+    }
+
+    const previewUrl = URL.createObjectURL(imageFile)
+
+    setCropSource({
+      mode: 'new',
+      source,
+      previewUrl,
       file: imageFile,
+    })
+  }
+
+  function handleCropApply(framing) {
+    if (!cropSource) return
+
+    const nextFraming = normalizeFraming(framing, DEFAULT_FRAMING)
+
+    if (cropSource.mode === 'adjust') {
+      releaseImageSource(cropSource.source)
+      setMedia((previous) =>
+        previous ? { ...previous, framing: nextFraming } : previous,
+      )
+      setCropSource(null)
+      return
+    }
+
+    releaseImageSource(cropSource.source)
+    setMedia({
+      file: cropSource.file,
       type: 'image',
-      url,
+      url: cropSource.previewUrl,
+      framing: nextFraming,
+      width: cropSource.source.width,
+      height: cropSource.source.height,
       durationMs: null,
     })
+    setCropSource(null)
+  }
+
+  function handleCropCancel() {
+    if (!cropSource) return
+
+    releaseImageSource(cropSource.source)
+
+    if (cropSource.mode === 'new') {
+      if (cropSource.previewUrl) URL.revokeObjectURL(cropSource.previewUrl)
+    }
+
+    setCropSource(null)
+  }
+
+  async function handleAdjustFraming() {
+    if (busy || media?.type !== 'image' || !media.file) return
+
+    try {
+      const source = await readImageFile(media.file)
+      setCropSource({ mode: 'adjust', source })
+    } catch {
+      showToast('No se pudo abrir el encuadre de la foto.')
+    }
   }
 
   function handleFileInput(event) {
@@ -335,6 +446,10 @@ export default function StatusComposer({ onClose }) {
         location,
         music,
         allowDownload,
+        framing:
+          media?.type === 'image'
+            ? resolveFraming(media.framing, null, DEFAULT_FRAMING)
+            : null,
       })
 
       if (published) onClose()
@@ -355,6 +470,14 @@ export default function StatusComposer({ onClose }) {
     previewText || '¿Qué estás pensando?',
     'carousel',
   )
+  const imageFraming =
+    media?.type === 'image'
+      ? resolveFraming(media.framing, null, DEFAULT_FRAMING)
+      : DEFAULT_FRAMING
+  const cropInitialFraming =
+    cropSource?.mode === 'adjust' && media?.type === 'image'
+      ? resolveFraming(media.framing, null, DEFAULT_FRAMING)
+      : DEFAULT_FRAMING
   const videoNeedsTrim = Boolean(
     media?.type === 'video' &&
       media.durationMs > (STATUS_VIDEO_MAX_SECONDS + 0.6) * 1000,
@@ -440,6 +563,9 @@ export default function StatusComposer({ onClose }) {
                   className="status-composer__preview-media"
                   src={media.url}
                   alt="Vista previa del estado"
+                  draggable="false"
+                  decoding="async"
+                  style={framingStyle(imageFraming)}
                 />
               </>
             )}
@@ -485,9 +611,22 @@ export default function StatusComposer({ onClose }) {
                   className="status-composer__preview-remove"
                   onClick={resetMedia}
                   aria-label="Quitar archivo"
+                  disabled={busy}
                 >
                   <X size={15} aria-hidden="true" />
                 </button>
+                {media.type === 'image' && (
+                  <button
+                    type="button"
+                    className="status-composer__preview-adjust"
+                    onClick={handleAdjustFraming}
+                    disabled={busy}
+                    aria-label="Ajustar el encuadre de la foto"
+                  >
+                    <Scan size={13} aria-hidden="true" />
+                    Ajustar encuadre
+                  </button>
+                )}
                 <span className="status-composer__preview-meta">
                   {media.type === 'video' ? (
                     <>
@@ -782,6 +921,23 @@ export default function StatusComposer({ onClose }) {
           onChange={handleFileInput}
         />
       </form>
+
+      {cropSource && (
+        <Suspense fallback={null}>
+          <ImageCropDialog
+            source={cropSource.source}
+            aspect={STATUS_IMAGE_CROP_ASPECT}
+            initialFraming={cropInitialFraming}
+            title="Ajusta tu estado"
+            description="Arrastra y acerca para elegir el área visible"
+            hint="El encuadre se aplica en las tarjetas y el visor muestra siempre la foto original completa."
+            applyLabel="Usar esta foto"
+            busy={busy}
+            onCancel={handleCropCancel}
+            onApply={handleCropApply}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

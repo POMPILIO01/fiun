@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   acquireStatusMediaUrl,
+  getRecentStatusMediaUrl,
   readStatusMedia,
 } from '../services/statusMediaCache'
 
@@ -22,9 +23,9 @@ function resolveMediaKind(status, kind) {
 /**
  * Devuelve la URL que debe usar un `<img>` o `<video>` para un estado.
  *
- * Primero intenta leer el archivo completo de la caché multimedia y crea un
- * ObjectURL temporal; si no está cacheado, usa la URL remota de Supabase. El
- * ObjectURL se revoca al desmontar el componente o al cambiar de estado.
+ * Primero usa el Blob que ya está en memoria (apertura instantánea), luego la
+ * caché multimedia completa en disco y, por último, la URL remota de Supabase.
+ * Los ObjectURL temporales se revocan al desmontar el componente.
  */
 export default function useStatusMediaUrl(status, kind = 'auto', enabled = true) {
   const statusId = status?.id ?? null
@@ -34,18 +35,21 @@ export default function useStatusMediaUrl(status, kind = 'auto', enabled = true)
     enabled && statusId && mediaKind && remoteUrl
       ? `${statusId}|${mediaKind}|${remoteUrl}`
       : null
-  // Los recursos locales (assets de desarrollo, data: o blob:) no necesitan
-  // pasar por IndexedDB: se muestran en el primer render sin esperas.
-  const isRemoteMedia = /^https?:\/\//i.test(remoteUrl)
-  const needsCache = Boolean(mediaKey && isRemoteMedia)
+  // Los assets empaquetados o data: no necesitan pasar por la caché. Las URL
+  // remotas y los blob: (que caducan al recargar) sí: así un estado propio
+  // guardado en caché se sigue viendo tras cerrar y abrir la app.
+  const cacheableMedia = /^(https?:|blob:)/i.test(remoteUrl)
+  const needsCache = Boolean(mediaKey && cacheableMedia)
+  const syncUrl = needsCache ? getRecentStatusMediaUrl(statusId) : ''
   const [resolved, setResolved] = useState(null)
-  const source = resolved && resolved.key === mediaKey ? resolved.url : null
+  const source =
+    syncUrl || (resolved && resolved.key === mediaKey ? resolved.url : null)
 
   useEffect(() => {
     let cancelled = false
     let acquired = null
 
-    if (!needsCache) return undefined
+    if (!needsCache || syncUrl) return undefined
 
     readStatusMedia(statusId)
       .then((blob) => {
@@ -69,9 +73,9 @@ export default function useStatusMediaUrl(status, kind = 'auto', enabled = true)
       cancelled = true
       acquired?.release()
     }
-  }, [mediaKey, needsCache, remoteUrl, statusId])
+  }, [mediaKey, needsCache, remoteUrl, statusId, syncUrl])
 
   if (!enabled || !mediaKey) return null
-  if (!isRemoteMedia) return remoteUrl
+  if (!cacheableMedia) return remoteUrl
   return source ?? remoteUrl
 }

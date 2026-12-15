@@ -41,7 +41,6 @@ import {
 } from '../utils/status'
 import ContactAvatar from './ContactAvatar'
 import StatusShareSheet from './StatusShareSheet'
-import UserAvatar from './UserAvatar'
 
 const TEXT_STATUS_MS = 6000
 const IMAGE_STATUS_MS = 7000
@@ -778,6 +777,7 @@ export default function StatusQuickView({
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchCancel}
     >
+      {/* Fondo degradado ligero: sin imágenes desenfocadas ni filtros costosos. */}
       <div
         className="status-viewer__bg"
         style={
@@ -786,16 +786,7 @@ export default function StatusQuickView({
             : undefined
         }
         aria-hidden="true"
-      >
-        {(isImage || (isVideo && videoPoster)) && (
-          <img
-            className="status-viewer__backdrop"
-            src={(isVideo ? videoPoster : imageSrc) ?? undefined}
-            alt=""
-            aria-hidden="true"
-          />
-        )}
-      </div>
+      />
 
       <div
         className="status-viewer__stage"
@@ -845,6 +836,7 @@ export default function StatusQuickView({
               activeStatus.imageAlt ?? `Estado de ${activeStatus.author}`
             }
             draggable="false"
+            decoding="async"
           />
         )}
       </div>
@@ -892,11 +884,7 @@ export default function StatusQuickView({
             className="status-viewer__avatar-ring"
             style={{ '--viewer-accent': activeStatus.accent ?? '#0b6fd1' }}
           >
-            {isOwn ? (
-              <UserAvatar name={activeStatus.author} size="md" />
-            ) : (
-              <ContactAvatar contact={activeStatus} size="md" />
-            )}
+            <ContactAvatar contact={activeStatus} size="md" />
           </span>
 
           <div className="status-viewer__who">

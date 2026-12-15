@@ -11,6 +11,11 @@ import { getStatusBackground } from '../config/statusPalettes'
 import usePaintSettled from '../hooks/usePaintSettled'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import useVideoPoster from '../hooks/useVideoPoster'
+import {
+  STATUS_DEFAULT_FRAMING,
+  framingStyle,
+  resolveFraming,
+} from '../utils/framing'
 import { formatChatListTime } from '../utils/format'
 import {
   formatStatusExpiry,
@@ -79,16 +84,23 @@ function OwnStatusMedia({ status, variant = 'hero', ready }) {
     Boolean(status.video) && ready,
   )
   const isHero = variant === 'hero'
+  const framing = resolveFraming(
+    status.framing,
+    status.image,
+    STATUS_DEFAULT_FRAMING,
+  )
 
   if (status.image) {
     return (
       <img
-        className={isHero ? 'status-own__media' : undefined}
+        className={isHero ? 'status-own__media' : 'status-own__chip-poster'}
         src={imageSrc ?? undefined}
         alt=""
         aria-hidden="true"
         draggable="false"
         decoding="async"
+        loading={isHero ? undefined : 'lazy'}
+        style={framingStyle(framing)}
       />
     )
   }
@@ -171,6 +183,8 @@ export default function StatusOwnSpotlight({
   const ownContact = {
     name: currentUser?.nombre ?? 'Tú',
     photo: currentUser?.photo ?? '',
+    photoOriginal: currentUser?.photoOriginal || currentUser?.photo || '',
+    photoFraming: currentUser?.photoFraming ?? null,
     emoji: '🙂',
     accent: '#1379d8',
   }

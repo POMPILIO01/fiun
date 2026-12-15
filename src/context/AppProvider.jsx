@@ -140,6 +140,12 @@ import {
 } from '../services/statuses'
 import { normalizeText } from '../utils/format'
 import { isVideoMessage, messagePreview } from '../utils/chat'
+import {
+  STATUS_DEFAULT_FRAMING,
+  normalizeFraming,
+  resolveFraming,
+  sameFraming,
+} from '../utils/framing'
 import { prepareStatusImage } from '../utils/images'
 import { prefetchStatusVideoPosters } from '../utils/videoPoster'
 import { isBrowserOnline, isNetworkError } from '../utils/network'
@@ -394,8 +400,10 @@ function sameStoreList(next, previous) {
       current.name === store.name &&
       current.photo === store.photo &&
       current.photoOriginal === store.photoOriginal &&
+      sameFraming(current.photoFraming, store.photoFraming) &&
       current.banner === store.banner &&
       current.bannerOriginal === store.bannerOriginal &&
+      sameFraming(current.bannerFraming, store.bannerFraming) &&
       current.online === store.online &&
       current.presenceNote === store.presenceNote &&
       current.phrase === store.phrase &&
@@ -434,6 +442,11 @@ function sameStatusList(next, previous) {
       current.videoDurationMs !== stored.videoDurationMs ||
       current.author !== stored.author ||
       current.photo !== stored.photo ||
+      !sameFraming(
+        current.photoFraming,
+        stored.photoFraming,
+      ) ||
+      !sameFraming(current.framing, stored.framing) ||
       current.userId !== stored.userId ||
       current.bgColor !== stored.bgColor ||
       current.accent !== stored.accent ||
@@ -538,9 +551,17 @@ export function AppProvider({ children, authUser = null }) {
       photo: authProfile.avatar_url ?? '',
       photoOriginal:
         authProfile.avatar_original_url || authProfile.avatar_url || '',
+      photoFraming: resolveFraming(
+        null,
+        authProfile.avatar_url || authProfile.avatar_original_url,
+      ),
       banner: authProfile.banner_url ?? '',
       bannerOriginal:
         authProfile.banner_original_url || authProfile.banner_url || '',
+      bannerFraming: resolveFraming(
+        null,
+        authProfile.banner_url || authProfile.banner_original_url,
+      ),
       username: authProfile.username ?? null,
       status: authProfile.status ?? 'online',
       statusMessage: authProfile.status_message ?? '',
@@ -2783,6 +2804,7 @@ export function AppProvider({ children, authUser = null }) {
                 id: authorId,
                 name: status.author || 'Contacto',
                 photo: status.photo ?? '',
+                photoFraming: status.photoFraming ?? null,
                 emoji:
                   String(status.author ?? '')
                     .trim()
@@ -5244,6 +5266,10 @@ export function AppProvider({ children, authUser = null }) {
         allowDownload: draft.allowDownload,
         allow_download: draft.allow_download,
       })
+      const framing =
+        mediaType === 'image'
+          ? normalizeFraming(draft.framing, STATUS_DEFAULT_FRAMING)
+          : null
 
       if (mediaType === 'text' && !text) {
         showToast('Escribe algo antes de publicar tu estado.')
@@ -5270,6 +5296,7 @@ export function AppProvider({ children, authUser = null }) {
             location,
             music,
             allowDownload,
+            framing,
           })
 
           if (status) {
@@ -5316,10 +5343,14 @@ export function AppProvider({ children, authUser = null }) {
         userId: currentUser.id,
         author: currentUser.nombre,
         name: currentUser.nombre,
+        photo: currentUser.photo ?? '',
+        photoOriginal: currentUser.photoOriginal || currentUser.photo || '',
+        photoFraming: currentUser.photoFraming ?? null,
         emoji: '🙂',
         accent,
         bgColor,
         mediaType,
+        framing,
         image: mediaType === 'image' ? localUrl : null,
         video: mediaType === 'video' ? localUrl : null,
         videoDurationMs,

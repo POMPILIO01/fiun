@@ -1,7 +1,6 @@
 export const PROFILE_PHOTO_SIZE = 360
 export const BANNER_IMAGE_WIDTH = 1200
 export const BANNER_IMAGE_HEIGHT = 400
-const PREVIEW_IMAGE_MAX_SIZE = 1600
 const ORIGINAL_IMAGE_MAX_SIZE = 2048
 
 function loadImage(source) {
@@ -27,24 +26,6 @@ function createCanvas(width, height) {
   context.imageSmoothingQuality = 'high'
 
   return { canvas, context }
-}
-
-function createPreviewDataUrl(image) {
-  const naturalWidth = image.naturalWidth || image.width
-  const naturalHeight = image.naturalHeight || image.height
-  const scale = Math.min(
-    1,
-    PREVIEW_IMAGE_MAX_SIZE / Math.max(naturalWidth, naturalHeight),
-  )
-  const width = Math.max(1, Math.round(naturalWidth * scale))
-  const height = Math.max(1, Math.round(naturalHeight * scale))
-  const { canvas, context } = createCanvas(width, height)
-
-  context.fillStyle = '#ffffff'
-  context.fillRect(0, 0, width, height)
-  context.drawImage(image, 0, 0, width, height)
-
-  return canvas.toDataURL('image/jpeg', 0.9)
 }
 
 /**
@@ -87,9 +68,9 @@ function drawCover(context, image, width, height) {
 }
 
 /**
- * Lee el archivo y devuelve la imagen decodificada junto con una vista previa
- * optimizada. No se rechazan archivos grandes: la app reduce y comprime la
- * imagen automáticamente al generar el banner o la foto de perfil.
+ * Lee el archivo original sin pasar por canvas ni recomprimirlo. Devuelve una
+ * URL temporal (para la vista previa del encuadre) y las dimensiones reales.
+ * Quien recibe la fuente debe llamar a `releaseImageSource` al terminar.
  */
 export async function readImageFile(file) {
   if (!file?.type?.startsWith('image/')) {
@@ -108,14 +89,57 @@ export async function readImageFile(file) {
     }
 
     return {
-      dataUrl: createPreviewDataUrl(image),
+      dataUrl: objectUrl,
+      objectUrl,
+      file,
       image,
       width,
       height,
     }
-  } finally {
+  } catch (error) {
     URL.revokeObjectURL(objectUrl)
+    throw error
   }
+}
+
+/** Libera la URL temporal creada por `readImageFile` (si existe). */
+export function releaseImageSource(source) {
+  if (!source?.objectUrl) return
+
+  try {
+    URL.revokeObjectURL(source.objectUrl)
+  } catch {
+    // La URL ya estaba liberada.
+  }
+}
+
+/** Convierte el archivo original a data URL sin modificar su contenido. */
+export function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      reject(new Error('No se pudo leer la imagen.'))
+      return
+    }
+
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () =>
+      reject(new Error('No se pudo leer la imagen seleccionada.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+/** Mide una imagen ya existente (URL remota, data URL o blob) sin procesarla. */
+export async function readImageDimensions(source) {
+  const image = await loadImage(source)
+  const width = image.naturalWidth || image.width
+  const height = image.naturalHeight || image.height
+
+  if (!width || !height) {
+    throw new Error('La imagen seleccionada no es válida.')
+  }
+
+  return { width, height }
 }
 
 /**

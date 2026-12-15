@@ -543,6 +543,7 @@
   align-items: flex-end;
   min-height: 136px;
   padding: 14px;
+  overflow: hidden;
   background:
     radial-gradient(
       80% 120% at 88% 0%,
@@ -566,6 +567,20 @@
 
 .profile-cover__banner.has-image {
   background-color: #0b2a4a;
+}
+
+.profile-cover__banner-img {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .profile-cover__scrim {
@@ -863,7 +878,7 @@
 .crop-overlay {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 120;
   display: flex;
   align-items: center;
   justify-content: center;

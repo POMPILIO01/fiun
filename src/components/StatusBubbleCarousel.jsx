@@ -18,6 +18,11 @@ import { getStatusBackground } from '../config/statusPalettes'
 import { STATUS_PREVIEW_INTERVAL_MS } from '../config/statusConfig'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import useVideoPoster from '../hooks/useVideoPoster'
+import {
+  STATUS_DEFAULT_FRAMING,
+  framingStyle,
+  resolveFraming,
+} from '../utils/framing'
 import { formatChatListTime } from '../utils/format'
 import { afterPaint } from '../utils/scheduling'
 import {
@@ -25,9 +30,10 @@ import {
   groupStatusesByAuthor,
 } from '../utils/status'
 
-const RING_THEMES = ['gold', 'blue', 'green', 'violet', 'rose', 'teal']
 const DECO_BUBBLES = ['a', 'b', 'c', 'd', 'e']
 const EMPTY_SEEN_STATUS_IDS = new Set()
+const EMPTY_CONTACT_ACCENTS = new Map()
+const DEFAULT_RING_ACCENT = '#0b6fd1'
 const RING_RADIUS = 44.5
 const RING_STROKE = 5.2
 
@@ -47,15 +53,62 @@ function isImageStatus(status) {
   )
 }
 
-function themeForId(id) {
-  const text = String(id ?? '')
-  let hash = 0
+function parseHexColor(value) {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(value ?? '').trim())
 
-  for (let index = 0; index < text.length; index += 1) {
-    hash = (hash * 31 + text.charCodeAt(index)) >>> 0
+  if (!match) return null
+
+  const hex =
+    match[1].length === 3
+      ? match[1]
+          .split('')
+          .map((char) => char + char)
+          .join('')
+      : match[1]
+
+  return {
+    r: Number.parseInt(hex.slice(0, 2), 16),
+    g: Number.parseInt(hex.slice(2, 4), 16),
+    b: Number.parseInt(hex.slice(4, 6), 16),
   }
+}
 
-  return RING_THEMES[hash % RING_THEMES.length]
+function mixChannel(from, to, weight) {
+  return Math.round(from + (to - from) * weight)
+}
+
+function rgbToHex({ r, g, b }) {
+  return `#${[r, g, b]
+    .map((channel) => channel.toString(16).padStart(2, '0'))
+    .join('')}`
+}
+
+/**
+ * Tema del anillo a partir del color de perfil del contacto. Devuelve `null`
+ * cuando no hay color personalizado para conservar el azul Neo-Aero de CSS.
+ */
+function ringPaletteForAccent(accent) {
+  const rgb = parseHexColor(accent)
+
+  if (!rgb) return null
+
+  const mid = rgbToHex(rgb)
+  if (mid === DEFAULT_RING_ACCENT) return null
+
+  return {
+    '--ring-hi': rgbToHex({
+      r: mixChannel(rgb.r, 255, 0.68),
+      g: mixChannel(rgb.g, 255, 0.68),
+      b: mixChannel(rgb.b, 255, 0.68),
+    }),
+    '--ring-mid': mid,
+    '--ring-deep': rgbToHex({
+      r: mixChannel(rgb.r, 0, 0.3),
+      g: mixChannel(rgb.g, 0, 0.3),
+      b: mixChannel(rgb.b, 0, 0.3),
+    }),
+    '--ring-glow': `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.5)`,
+  }
 }
 
 function polarPoint(angleDeg, radius = RING_RADIUS) {
@@ -249,6 +302,12 @@ const BubblePreviewLayer = memo(function BubblePreviewLayer({
       )
     }
   } else if (image) {
+    const framing = resolveFraming(
+      status.framing,
+      status.image,
+      STATUS_DEFAULT_FRAMING,
+    )
+
     content = (
       <>
         <span
@@ -264,6 +323,7 @@ const BubblePreviewLayer = memo(function BubblePreviewLayer({
           draggable="false"
           decoding="async"
           loading="lazy"
+          style={framingStyle(framing)}
           onError={(event) => {
             event.currentTarget.style.opacity = '0'
           }}
@@ -303,13 +363,15 @@ const StatusBubble = memo(function StatusBubble({
   group,
   isActive,
   previewIndex,
-  theme,
+  accent,
   seenStatusIds,
   registerItem,
   onPick,
 }) {
   const status = group.latest
   const total = group.statuses.length
+  const hasUnseen = group.unseenCount > 0
+  const ringPalette = ringPaletteForAccent(accent)
   const place = String(status.location ?? '').trim()
   const music = String(status.music ?? '').trim()
   const timeLabel = isActive
@@ -328,12 +390,15 @@ const StatusBubble = memo(function StatusBubble({
     <button
       type="button"
       ref={setRef}
-      className={`status-bubble status-bubble--${theme} ${
-        isActive ? 'is-active' : ''
-      } ${group.seen ? 'is-seen' : ''} ${
+      className={`status-bubble ${isActive ? 'is-active' : ''} ${
+        group.seen ? 'is-seen' : ''
+      } ${hasUnseen ? 'has-unseen' : ''} ${
         isVideoStatus(status) ? 'is-video' : ''
       }`.trim()}
-      style={{ '--bubble-accent': status.accent ?? '#0b6fd1' }}
+      style={{
+        '--bubble-accent': accent ?? DEFAULT_RING_ACCENT,
+        ...(ringPalette ?? {}),
+      }}
       onClick={() => onPick(group)}
       aria-current={isActive ? 'true' : undefined}
       aria-label={`Ver ${total === 1 ? 'el estado' : `los ${total} estados`} de ${
@@ -363,6 +428,9 @@ const StatusBubble = memo(function StatusBubble({
             </span>
             <span className="status-bubble__shine" />
             <span className="status-bubble__rim" />
+            {hasUnseen && (
+              <span className="status-bubble__glint" aria-hidden="true" />
+            )}
           </span>
 
           <span className="status-bubble__type">
@@ -402,6 +470,7 @@ const StatusBubble = memo(function StatusBubble({
 export default function StatusBubbleCarousel({
   statuses,
   seenStatusIds = EMPTY_SEEN_STATUS_IDS,
+  contactAccents = EMPTY_CONTACT_ACCENTS,
   onOpen,
   paused = false,
 }) {
@@ -445,6 +514,10 @@ export default function StatusBubbleCarousel({
 
   const hasMultiple = useMemo(
     () => groups.some((group) => group.statuses.length > 1),
+    [groups],
+  )
+  const hasUnseen = useMemo(
+    () => groups.some((group) => group.unseenCount > 0),
     [groups],
   )
   const orderSignature = useMemo(
@@ -720,6 +793,11 @@ export default function StatusBubbleCarousel({
 
   const cycleEnabled =
     hasMultiple && isReady && inView && pageVisible && !paused && !reduceMotion
+  // El destello del anillo solo se mueve mientras la vista de Estados está
+  // realmente visible: fuera de pantalla, con la pestaña oculta, con el visor
+  // abierto o con movimiento reducido se detiene por completo.
+  const glintEnabled =
+    hasUnseen && isReady && inView && pageVisible && !paused && !reduceMotion
 
   useEffect(() => {
     if (!cycleEnabled) return undefined
@@ -776,7 +854,9 @@ export default function StatusBubbleCarousel({
   return (
     <section
       ref={sectionRef}
-      className={`status-bubbles ${isReady ? 'is-ready' : ''}`.trim()}
+      className={`status-bubbles ${isReady ? 'is-ready' : ''} ${
+        glintEnabled ? 'is-glinting' : ''
+      }`.trim()}
       aria-label="Carrusel de estados"
     >
       <span className="status-bubbles__wave" aria-hidden="true" />
@@ -807,7 +887,7 @@ export default function StatusBubbleCarousel({
                 group={group}
                 isActive={isActive}
                 previewIndex={previewIndex}
-                theme={themeForId(group.id)}
+                accent={contactAccents.get(group.id)}
                 seenStatusIds={seenStatusIds}
                 registerItem={registerItem}
                 onPick={handlePick}

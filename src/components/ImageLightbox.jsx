@@ -255,6 +255,9 @@ export default function ImageLightbox({
   useEffect(() => {
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
+        // El visor está por encima de cualquier hoja o panel: Escape solo
+        // debe cerrar la imagen, no también la pantalla que la abrió.
+        event.stopPropagation()
         if (menuOpen) {
           setMenuOpen(false)
           return
@@ -271,8 +274,8 @@ export default function ImageLightbox({
       }
     }
 
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
+    document.addEventListener('keydown', handleKeyDown, true)
+    return () => document.removeEventListener('keydown', handleKeyDown, true)
   }, [activeIndex, goTo, items.length, menuOpen])
 
   useEffect(() => {
@@ -523,6 +526,8 @@ export default function ImageLightbox({
             src={activeItem.src}
             alt={activeItem.alt || displayTitle}
             draggable="false"
+            decoding="async"
+            fetchPriority="high"
             onLoad={handleImageLoad}
             onDragStart={(event) => event.preventDefault()}
           />

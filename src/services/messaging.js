@@ -1,4 +1,5 @@
 import { getSupabase, getSupabaseSync } from '../config/supabase'
+import { parseFramingFromUrl } from '../utils/framing'
 import { isNetworkError } from '../utils/network'
 import { presenceLabel } from './social'
 
@@ -88,8 +89,16 @@ export function mapProfileToContact(profile) {
     username: profile.username ?? null,
     photo: profile.avatar_url ?? '',
     photoOriginal: profile.avatar_original_url || profile.avatar_url || '',
+    photoFraming:
+      parseFramingFromUrl(profile.avatar_url) ||
+      parseFramingFromUrl(profile.avatar_original_url) ||
+      null,
     banner: profile.banner_url ?? '',
     bannerOriginal: profile.banner_original_url || profile.banner_url || '',
+    bannerFraming:
+      parseFramingFromUrl(profile.banner_url) ||
+      parseFramingFromUrl(profile.banner_original_url) ||
+      null,
     emoji: name.charAt(0).toUpperCase(),
     accent: '#0b6fd1',
     online: status === 'online',

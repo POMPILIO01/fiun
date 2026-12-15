@@ -1,3 +1,5 @@
+import { framingStyle, resolveFraming } from '../utils/framing'
+
 export default function ContactAvatar({
   contact,
   size = 'md',
@@ -6,6 +8,7 @@ export default function ContactAvatar({
   const face =
     contact?.emoji ?? contact?.name?.charAt(0)?.toUpperCase() ?? '💬'
   const photo = contact?.photo
+  const framing = resolveFraming(contact?.photoFraming, photo)
 
   return (
     <span
@@ -24,6 +27,7 @@ export default function ContactAvatar({
           draggable="false"
           loading="lazy"
           decoding="async"
+          style={framingStyle(framing)}
         />
       ) : (
         <span className="contact-avatar__face">{face}</span>

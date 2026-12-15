@@ -1,12 +1,77 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Scan, X, ZoomIn, ZoomOut } from 'lucide-react'
-
-const MIN_ZOOM = 1
-const MAX_ZOOM = 3
+import {
+  MAX_FRAMING_ZOOM,
+  MIN_FRAMING_ZOOM,
+  formatFramingToken,
+  normalizeFraming,
+} from '../utils/framing'
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value))
+}
+
+function offsetFromFraming(framing, stageWidth, stageHeight, width, height) {
+  const value = normalizeFraming(framing)
+  const baseScale = Math.max(stageWidth / width, stageHeight / height)
+  const scale = baseScale * value.zoom
+  const baseWidth = stageWidth / baseScale
+  const baseHeight = stageHeight / baseScale
+  const visibleFractionX = Math.min(1, baseWidth / (value.zoom * width))
+  const visibleFractionY = Math.min(1, baseHeight / (value.zoom * height))
+  const centerX = 0.5 * visibleFractionX + (value.x / 100) * (1 - visibleFractionX)
+  const centerY = 0.5 * visibleFractionY + (value.y / 100) * (1 - visibleFractionY)
+  const maxOffsetX = Math.max(0, (width * scale - stageWidth) / 2)
+  const maxOffsetY = Math.max(0, (height * scale - stageHeight) / 2)
+
+  return {
+    zoom: value.zoom,
+    x: clamp(
+      scale * width * (0.5 - centerX),
+      -maxOffsetX,
+      maxOffsetX,
+    ),
+    y: clamp(
+      scale * height * (0.5 - centerY),
+      -maxOffsetY,
+      maxOffsetY,
+    ),
+  }
+}
+
+function framingFromView({
+  zoom,
+  offset,
+  stageWidth,
+  stageHeight,
+  width,
+  height,
+}) {
+  const baseScale = Math.max(stageWidth / width, stageHeight / height)
+  const scale = baseScale * zoom
+  const visibleFractionX = clamp((stageWidth / scale) / width, 0, 1)
+  const visibleFractionY = clamp((stageHeight / scale) / height, 0, 1)
+  const centerX = clamp(0.5 - offset.x / (scale * width), 0, 1)
+  const centerY = clamp(0.5 - offset.y / (scale * height), 0, 1)
+  const x =
+    visibleFractionX >= 0.9999
+      ? 0.5
+      : clamp(
+          (centerX - 0.5 * visibleFractionX) / (1 - visibleFractionX),
+          0,
+          1,
+        )
+  const y =
+    visibleFractionY >= 0.9999
+      ? 0.5
+      : clamp(
+          (centerY - 0.5 * visibleFractionY) / (1 - visibleFractionY),
+          0,
+          1,
+        )
+
+  return normalizeFraming({ x: x * 100, y: y * 100, zoom })
 }
 
 export default function ImageCropDialog({
@@ -18,16 +83,25 @@ export default function ImageCropDialog({
   applyLabel = 'Usar esta foto',
   busyLabel = 'Aplicando…',
   busy = false,
+  initialFraming = null,
   onCancel,
   onApply,
 }) {
   const stageRef = useRef(null)
   const dragRef = useRef(null)
+  const initializedKeyRef = useRef('')
   const [stage, setStage] = useState({ width: 0, height: 0 })
   const [zoom, setZoom] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
 
   const { dataUrl, width, height } = source
+  const sourceKey =
+    dataUrl.length > 256
+      ? `${dataUrl.slice(0, 32)}:${dataUrl.length}:${dataUrl.slice(-24)}`
+      : dataUrl
+  const initialKey = `${sourceKey}|${width}x${height}|${formatFramingToken(
+    normalizeFraming(initialFraming),
+  )}`
 
   useEffect(() => {
     const node = stageRef.current
@@ -56,6 +130,30 @@ export default function ImageCropDialog({
 
     return () => observer.disconnect()
   }, [])
+
+  useEffect(() => {
+    if (stage.width <= 0 || stage.height <= 0) return
+    if (initializedKeyRef.current === initialKey) return
+
+    initializedKeyRef.current = initialKey
+    const initial = offsetFromFraming(
+      initialFraming,
+      stage.width,
+      stage.height,
+      width,
+      height,
+    )
+
+    setZoom(initial.zoom)
+    setOffset({ x: initial.x, y: initial.y })
+  }, [
+    height,
+    initialFraming,
+    initialKey,
+    stage.height,
+    stage.width,
+    width,
+  ])
 
   useEffect(() => {
     function handleKeyDown(event) {
@@ -139,15 +237,16 @@ export default function ImageCropDialog({
   function handleApply() {
     if (!ready || busy) return
 
-    const sourceWidth = stageWidth / scale
-    const sourceHeight = stageHeight / scale
-
-    onApply({
-      x: width / 2 - sourceWidth / 2 - x / scale,
-      y: height / 2 - sourceHeight / 2 - y / scale,
-      width: sourceWidth,
-      height: sourceHeight,
-    })
+    onApply(
+      framingFromView({
+        zoom,
+        offset: { x, y },
+        stageWidth,
+        stageHeight,
+        width,
+        height,
+      }),
+    )
   }
 
   const canApply = ready && !busy
@@ -178,7 +277,7 @@ export default function ImageCropDialog({
             type="button"
             className="crop-dialog__close"
             onClick={onCancel}
-            aria-label="Cancelar recorte"
+            aria-label="Cancelar encuadre"
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -201,6 +300,7 @@ export default function ImageCropDialog({
                 src={dataUrl}
                 alt=""
                 draggable="false"
+                decoding="async"
                 style={{
                   width: `${displayWidth}px`,
                   height: `${displayHeight}px`,
@@ -217,8 +317,8 @@ export default function ImageCropDialog({
           <ZoomOut size={16} aria-hidden="true" />
           <input
             type="range"
-            min={MIN_ZOOM}
-            max={MAX_ZOOM}
+            min={MIN_FRAMING_ZOOM}
+            max={MAX_FRAMING_ZOOM}
             step={0.01}
             value={zoom}
             onChange={handleZoomChange}

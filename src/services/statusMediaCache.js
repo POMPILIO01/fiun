@@ -23,6 +23,7 @@ const CACHE_KEY_PREFIX = '/__fiun-status-media__/'
 export const STATUS_MEDIA_CACHE_MAX_BYTES = 100 * 1024 * 1024
 const CACHE_TARGET_RATIO = 0.9
 const MEMORY_FALLBACK_MAX_BYTES = 24 * 1024 * 1024
+const RECENT_BLOB_MAX_ENTRIES = 8
 const PREFETCH_CONCURRENCY = 2
 const TOUCH_INTERVAL_MS = 60 * 1000
 
@@ -34,6 +35,11 @@ const memoizedMeta = new Map()
 const pendingBlobs = new Map()
 // Último recurso si ni Cache Storage ni IndexedDB funcionan.
 const memoryBlobs = new Map()
+// Copia en memoria de los últimos Blobs usados: el visor abre al instante sin
+// esperar a Cache Storage/IndexedDB. Se limita por entradas para no retener
+// memoria en teléfonos de gama baja.
+const recentBlobs = new Map()
+const recentUrls = new Map()
 const liveObjectUrls = new Map()
 const prefetchQueue = []
 const prefetching = new Map()
@@ -263,6 +269,63 @@ async function readAllMeta() {
   return [...records.values()]
 }
 
+function forgetRecentUrl(statusId) {
+  const url = recentUrls.get(statusId)
+  if (!url) return
+
+  recentUrls.delete(statusId)
+  try {
+    URL.revokeObjectURL(url)
+  } catch {
+    // La URL ya estaba liberada.
+  }
+}
+
+function rememberRecentBlob(statusId, blob) {
+  if (!statusId || !(blob instanceof Blob) || blob.size <= 0) return
+
+  if (recentBlobs.get(statusId) !== blob) {
+    forgetRecentUrl(statusId)
+  }
+  if (recentBlobs.has(statusId)) recentBlobs.delete(statusId)
+  recentBlobs.set(statusId, blob)
+
+  while (recentBlobs.size > RECENT_BLOB_MAX_ENTRIES) {
+    const oldestKey = recentBlobs.keys().next().value
+    recentBlobs.delete(oldestKey)
+    forgetRecentUrl(oldestKey)
+  }
+}
+
+/**
+ * URL de objeto ya disponible en memoria para un estado (o cadena vacía).
+ * Permite que el visor pinte la imagen cacheada en el primer render.
+ */
+export function getRecentStatusMediaUrl(statusId) {
+  if (!statusId) return ''
+
+  const blob = pendingBlobs.get(statusId) || recentBlobs.get(statusId)
+  if (!blob) return ''
+
+  if (recentBlobs.has(statusId)) {
+    recentBlobs.delete(statusId)
+    recentBlobs.set(statusId, blob)
+  }
+
+  let url = recentUrls.get(statusId)
+
+  if (!url) {
+    try {
+      url = URL.createObjectURL(blob)
+    } catch {
+      return ''
+    }
+    recentUrls.set(statusId, url)
+  }
+
+  return url
+}
+
 function keepInMemory(statusId, blob) {
   let total = blob.size
   memoryBlobs.forEach((entry) => {
@@ -295,6 +358,8 @@ async function removeStoredMedia(statusId) {
   pendingBlobs.delete(statusId)
   memoizedMeta.delete(statusId)
   memoryBlobs.delete(statusId)
+  recentBlobs.delete(statusId)
+  forgetRecentUrl(statusId)
 
   await Promise.all([
     removeBlobFromCache(statusId),
@@ -331,6 +396,7 @@ export async function cacheStatusMedia(status, blob, { sourceUrl = '' } = {}) {
   }
 
   pendingBlobs.set(status.id, blob)
+  rememberRecentBlob(status.id, blob)
   memoizedMeta.set(status.id, record)
 
   try {
@@ -367,8 +433,16 @@ export async function readStatusMedia(statusId) {
   const pending = pendingBlobs.get(statusId)
   if (pending) return pending
 
+  const recent = recentBlobs.get(statusId)
+  if (recent) {
+    recentBlobs.delete(statusId)
+    recentBlobs.set(statusId, recent)
+    return recent
+  }
+
   const cached = await readBlobFromCache(statusId)
   if (cached) {
+    rememberRecentBlob(statusId, cached)
     touchRecord(await readMeta(statusId)).catch(() => {})
     return cached
   }
@@ -377,11 +451,13 @@ export async function readStatusMedia(statusId) {
     store.get(statusId),
   )
   if (stored?.blob instanceof Blob) {
+    rememberRecentBlob(statusId, stored.blob)
     touchRecord(await readMeta(statusId)).catch(() => {})
     return stored.blob
   }
 
   const fallback = memoryBlobs.get(statusId)
+  if (fallback?.blob) rememberRecentBlob(statusId, fallback.blob)
   return fallback?.blob ?? null
 }
 

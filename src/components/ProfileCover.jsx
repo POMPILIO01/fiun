@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
 import { Maximize2 } from 'lucide-react'
+import { framingStyle, resolveFraming } from '../utils/framing'
 import { getInitials } from '../utils/format'
 
 const ImageLightbox = lazy(() => import('./ImageLightbox'))
@@ -17,7 +18,11 @@ export default function ProfileCover({
   const hasPhoto = Boolean(profile?.photo)
   const accent = profile?.accent
   const fallbackFace = profile?.avatarEmoji || getInitials(name)
-  const canPreview = !placeholder && !bannerInputId && !photoInputId
+  // La imagen original se muestra con su encuadre guardado y, al tocarla, se
+  // abre a pantalla completa sin recortes (object-contain en el visor).
+  const canPreview = hasBanner || hasPhoto
+  const bannerFraming = resolveFraming(profile?.bannerFraming, profile?.banner)
+  const photoFraming = resolveFraming(profile?.photoFraming, profile?.photo)
 
   if (!placeholder && !hasBanner && !hasPhoto && !phrase) return null
 
@@ -32,12 +37,18 @@ export default function ProfileCover({
       >
         <div
           className={`profile-cover__banner ${hasBanner ? 'has-image' : ''}`}
-          style={
-            hasBanner
-              ? { backgroundImage: `url("${profile.banner}")` }
-              : undefined
-          }
         >
+          {hasBanner && (
+            <img
+              className="profile-cover__banner-img"
+              src={profile.banner}
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+              decoding="async"
+              style={framingStyle(bannerFraming)}
+            />
+          )}
           <span className="profile-cover__scrim" aria-hidden="true" />
 
           {hasBanner && canPreview && (
@@ -48,6 +59,7 @@ export default function ProfileCover({
                 setPreview({
                   src: profile.bannerOriginal || profile.banner,
                   alt: `Banner de ${name}`,
+                  title: `Banner de ${name}`,
                 })
               }
               aria-label={`Ampliar el banner de ${name}`}
@@ -89,6 +101,7 @@ export default function ProfileCover({
                     setPreview({
                       src: profile.photoOriginal || profile.photo,
                       alt: `Foto de perfil de ${name}`,
+                      title: `Foto de perfil de ${name}`,
                     })
                   }
                   aria-label={`Ampliar la foto de perfil de ${name}`}
@@ -99,6 +112,9 @@ export default function ProfileCover({
                     src={profile.photo}
                     alt=""
                     draggable="false"
+                    loading="lazy"
+                    decoding="async"
+                    style={framingStyle(photoFraming)}
                   />
                 </button>
               ) : (
@@ -107,6 +123,9 @@ export default function ProfileCover({
                   src={profile.photo}
                   alt=""
                   draggable="false"
+                  loading="lazy"
+                  decoding="async"
+                  style={framingStyle(photoFraming)}
                 />
               )
             ) : (
@@ -119,7 +138,7 @@ export default function ProfileCover({
             )}
             <span className="profile-cover__presence" aria-hidden="true" />
 
-            {photoInputId && (
+            {photoInputId && !hasPhoto && (
               <label
                 className="profile-cover__pick profile-cover__pick--photo"
                 htmlFor={photoInputId}
@@ -129,7 +148,7 @@ export default function ProfileCover({
             )}
           </span>
 
-          {bannerInputId && (
+          {bannerInputId && !hasBanner && (
             <label
               className="profile-cover__pick profile-cover__pick--banner"
               htmlFor={bannerInputId}
@@ -145,6 +164,7 @@ export default function ProfileCover({
           <ImageLightbox
             image={preview.src}
             alt={preview.alt}
+            title={preview.title}
             onClose={() => setPreview(null)}
           />
         </Suspense>

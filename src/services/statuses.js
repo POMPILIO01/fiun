@@ -5,6 +5,10 @@ import {
 } from '../config/statusPalettes'
 import { STATUS_TTL_HOURS } from '../config/statusConfig'
 import { STATUS_REACTION_KEYS } from '../config/statusReactions'
+import {
+  applyFramingToUrl,
+  parseFramingFromUrl,
+} from '../utils/framing'
 import { statusAllowsDownload } from '../utils/status'
 
 const STATUS_COLUMNS = `
@@ -100,6 +104,8 @@ export function mapStatusRow(row) {
   const mediaType =
     row.media_type || (row.media_url ? 'image' : 'text')
   const mediaUrl = row.media_url || null
+  const framing =
+    mediaType === 'image' && mediaUrl ? parseFramingFromUrl(mediaUrl) : null
   const bgColor = normalizeStatusBackground(
     row.bg_color || row.background || DEFAULT_STATUS_BG_COLOR,
   )
@@ -111,10 +117,12 @@ export function mapStatusRow(row) {
     author: name,
     name,
     photo: author?.avatar_url ?? '',
+    photoFraming: parseFramingFromUrl(author?.avatar_url) || null,
     emoji: '💬',
     accent: row.background || '#0b6fd1',
     bgColor,
     mediaType,
+    framing,
     image: mediaType === 'image' ? mediaUrl : null,
     video: mediaType === 'video' ? mediaUrl : null,
     videoDurationMs: row.media_duration_ms ?? null,
@@ -341,6 +349,7 @@ function mapStatusCommentRow(row) {
     authorId: row.author_id,
     author: name,
     photo: author?.avatar_url ?? '',
+    photoFraming: parseFramingFromUrl(author?.avatar_url) || null,
     body: row.body ?? '',
     createdAt: row.created_at,
   }
@@ -440,6 +449,7 @@ export async function createStatus(
     location = '',
     music = '',
     allowDownload = true,
+    framing = null,
   } = {},
 ) {
   const client = await getSupabase()
@@ -463,12 +473,21 @@ export async function createStatus(
     throw new Error('Adjunta la foto o el vídeo de tu estado.')
   }
 
+  // La foto se sube original; el encuadre visible viaja en el fragmento de la
+  // URL para que el resto de dispositivos lo aplique con CSS sin recompresiones.
+  const storedMediaUrl =
+    type === 'text'
+      ? null
+      : type === 'image' && framing
+        ? applyFramingToUrl(mediaUrl, framing)
+        : mediaUrl
+
   const { data, error } = await client
     .from('statuses')
     .insert({
       profile_id: userId,
       body,
-      media_url: type === 'text' ? null : mediaUrl,
+      media_url: storedMediaUrl,
       media_type: type,
       media_duration_ms:
         type === 'video' && Number.isFinite(videoDurationMs)

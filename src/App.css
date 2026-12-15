@@ -1604,6 +1604,35 @@
   background: rgba(180, 30, 20, 0.85);
 }
 
+.status-composer__preview-adjust {
+  position: absolute;
+  bottom: 9px;
+  left: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 999px;
+  background: rgba(4, 18, 32, 0.68);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+}
+
+.status-composer__preview-adjust:hover:not(:disabled) {
+  background: rgba(10, 62, 116, 0.9);
+}
+
+.status-composer__preview-adjust:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
 .status-composer__preview-meta {
   position: absolute;
   top: 9px;
@@ -2901,10 +2930,11 @@
 
 .status-bubble {
   --bubble-orb: 148px;
-  --ring-hi: #fff0bd;
-  --ring-mid: #ffc44d;
-  --ring-deep: #e89212;
-  --ring-glow: rgba(245, 166, 40, 0.55);
+  /* Azul Neo-Aero por defecto; el color de perfil del contacto lo sobrescribe. */
+  --ring-hi: #d6f3ff;
+  --ring-mid: #57b9f2;
+  --ring-deep: #0f6ec2;
+  --ring-glow: rgba(50, 160, 235, 0.56);
   --ring-seen: #a9bdd2;
   position: relative;
   display: flex;
@@ -2919,41 +2949,6 @@
   color: #0e355e;
   text-align: center;
   scroll-snap-align: center;
-}
-
-.status-bubble--blue {
-  --ring-hi: #d6f3ff;
-  --ring-mid: #57b9f2;
-  --ring-deep: #0f6ec2;
-  --ring-glow: rgba(50, 160, 235, 0.56);
-}
-
-.status-bubble--green {
-  --ring-hi: #e0fde8;
-  --ring-mid: #55ca86;
-  --ring-deep: #188754;
-  --ring-glow: rgba(52, 178, 108, 0.52);
-}
-
-.status-bubble--violet {
-  --ring-hi: #f0e7ff;
-  --ring-mid: #a98cf4;
-  --ring-deep: #5c38c2;
-  --ring-glow: rgba(122, 86, 224, 0.52);
-}
-
-.status-bubble--rose {
-  --ring-hi: #ffe4ef;
-  --ring-mid: #f47fac;
-  --ring-deep: #c13870;
-  --ring-glow: rgba(228, 96, 150, 0.5);
-}
-
-.status-bubble--teal {
-  --ring-hi: #dbfcf8;
-  --ring-mid: #45c8c0;
-  --ring-deep: #10808c;
-  --ring-glow: rgba(46, 178, 176, 0.5);
 }
 
 .status-bubble__lift {
@@ -3213,6 +3208,58 @@
   box-shadow:
     0 3px 8px -4px rgba(6, 40, 85, 0.45),
     inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+/* Destello luminoso del anillo: solo transform: rotate() sobre una capa
+   pequena promotida, sin filtros ni sombras animadas. */
+.status-bubble__glint {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: none;
+  border-radius: 50%;
+  pointer-events: none;
+  transform: rotate(0deg);
+  transform-origin: 50% 50%;
+}
+
+.status-bubble.has-unseen .status-bubble__glint {
+  display: block;
+}
+
+.status-bubble__glint::before {
+  position: absolute;
+  top: 2.7%;
+  left: 50%;
+  width: 23%;
+  height: 5.8%;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--ring-hi) 38%,
+    #ffffff 66%,
+    var(--ring-hi) 84%,
+    transparent 100%
+  );
+  opacity: 0.92;
+  transform: translateX(-50%);
+  content: '';
+}
+
+.status-bubbles.is-glinting .status-bubble.has-unseen .status-bubble__glint {
+  animation: status-ring-glint 5.6s linear infinite;
+  will-change: transform;
+}
+
+@keyframes status-ring-glint {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .status-bubble__type svg {
@@ -3615,8 +3662,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .status-bubbles__bubble,
-  .status-bubble.is-active .status-bubble__aura {
-    animation: none;
+  .status-bubble.is-active .status-bubble__aura,
+  .status-bubble__glint {
+    animation: none !important;
   }
 
   .status-bubble__orb,

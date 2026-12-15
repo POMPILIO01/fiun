@@ -49,6 +49,7 @@ import {
   messagePreview,
   resolvePresence,
 } from '../utils/chat'
+import { framingStyle, resolveFraming } from '../utils/framing'
 import { formatTime, normalizeText } from '../utils/format'
 import ChatBackgroundArt from './ChatBackgroundArt'
 import ChatMediaPreview from './ChatMediaPreview'
@@ -1278,6 +1279,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   const banner = String(store.banner ?? '').trim()
   const bannerOriginal = String(store.bannerOriginal || banner).trim()
   const photoOriginal = String(store.photoOriginal || store.photo || '').trim()
+  const bannerFraming = resolveFraming(store.bannerFraming, banner)
 
   return (
     <div className="chat-thread">
@@ -1289,10 +1291,14 @@ export default function ChatThread({ conversation, store, onBack }) {
       >
         {banner && (
           <>
-            <div
+            <img
               className="thread-head__banner"
-              style={{ backgroundImage: `url("${banner}")` }}
+              src={banner}
+              alt=""
               aria-hidden="true"
+              draggable="false"
+              decoding="async"
+              style={framingStyle(bannerFraming)}
             />
             <button
               type="button"
@@ -1301,6 +1307,7 @@ export default function ChatThread({ conversation, store, onBack }) {
                 setPreview({
                   src: bannerOriginal,
                   alt: `Banner de ${store.name}`,
+                  title: `Banner de ${store.name}`,
                 })
               }
               aria-label={`Ampliar el banner de ${store.name}`}
@@ -1359,6 +1366,7 @@ export default function ChatThread({ conversation, store, onBack }) {
                   setPreview({
                     src: photoOriginal,
                     alt: `Foto de perfil de ${store.name}`,
+                    title: `Foto de perfil de ${store.name}`,
                   })
                 }
                 aria-label={`Ampliar la foto de perfil de ${store.name}`}
@@ -2670,6 +2678,8 @@ export default function ChatThread({ conversation, store, onBack }) {
           <ImageLightbox
             image={preview.src}
             alt={preview.alt}
+            title={preview.title}
+            subtitle={preview.subtitle}
             onClose={() => setPreview(null)}
           />
         </Suspense>

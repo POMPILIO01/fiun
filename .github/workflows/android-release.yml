@@ -120,11 +120,10 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Nuevo carrusel "Estados de tus contactos" con anillo circular SVG segmentado por cada estado activo: brillante en los no vistos y gris en los ya vistos.
-            - Sin burbujas numeradas: el círculo muestra la vista previa real del estado (foto, fotograma congelado de vídeo o texto).
-            - Orden automático: primero los contactos con estados sin ver por su publicación más reciente; al completar todos sus estados pasan al final y vuelven al inicio si publican algo nuevo.
-            - Transiciones de vista previa con transform/opacity acelerados por GPU y un único intervalo pausado fuera de pantalla, con pestaña oculta o visor abierto.
-            - Optimizado para gama baja: sin backdrop-filter ni filtros pesados en el carrusel y renders aislados por globo.
+            - Anillo segmentado de "Estados de tus contactos" con el color de perfil de cada contacto (azul Neo-Aero como respaldo) y segmentos vistos apagados.
+            - Destello luminoso giratorio en el borde del anillo solo para contactos con estados sin ver, animado únicamente con transform: rotate() y pausado cuando la vista de Estados no está visible.
+            - Optimizado para gama baja: sin filtros, sombras animadas ni capas costosas en el carrusel.
+            - Ajuste de encuadre sin recorte para fotos de perfil, banner y estados, con visor de imagen original.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true
