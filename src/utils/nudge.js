@@ -192,15 +192,15 @@ export function setNudgeVisualTargets(shell, overlay) {
 // Solo se anima translate3d para que todo ocurra en el compositor de GPU.
 const SHAKE_STEPS = [
   [0, 0, 0],
-  [0.08, -14, 3],
-  [0.18, 13, -3],
-  [0.28, -11, 2],
-  [0.38, 10, -2],
-  [0.48, -8, 2],
-  [0.58, 7, -1],
-  [0.68, -5, 1],
-  [0.78, 3, -1],
-  [0.88, -2, 0],
+  [0.07, 24, 4],
+  [0.16, -23, -4],
+  [0.26, 21, 3],
+  [0.36, -19, -3],
+  [0.47, 16, 2],
+  [0.58, -13, -2],
+  [0.69, 10, 1],
+  [0.8, -6, -1],
+  [0.9, 3, 0],
   [1, 0, 0],
 ]
 
@@ -277,7 +277,14 @@ function cleanupNudgeVisual() {
 
   if (shell) {
     shell.style.willChange = ''
-    shell.style.transform = ''
+    // Vuelve exactamente al origen; en el siguiente frame se retira el inline
+    // para no dejar un contexto de transform que afecte a modales fixed.
+    shell.style.transform = 'translate3d(0, 0, 0)'
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        if (!cancelActiveVisual) shell.style.transform = ''
+      })
+    }
   }
 
   if (overlay) {

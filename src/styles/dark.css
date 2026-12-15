@@ -7,7 +7,8 @@
  */
 
 [data-mode=dark] .app-backdrop {
-  background:radial-gradient(900px 520px at 10% -12%, hsla(calc(var(--ui-h,210) - 4), 52%, 32%, .28), transparent 62%), radial-gradient(780px 520px at 108% 112%, hsla(calc(var(--ui-h,210) - 2.2), 60%, 42%, .18), transparent 64%), linear-gradient(158deg, hsl(calc(var(--ui-h,210) - 5.5), 20%, 7.2%) 0%, hsl(calc(var(--ui-h,210) - 2), 24%, 4.6%) 52%, hsl(calc(var(--ui-h,210) - .9), 18%, 3.2%) 100%)
+  background:radial-gradient(900px 520px at 10% -12%, hsla(calc(var(--ui-h,210) - 4), 52%, 32%, .28), transparent 62%), radial-gradient(780px 520px at 108% 112%, hsla(calc(var(--ui-h,210) - 2.2), 60%, 42%, .18), transparent 64%), linear-gradient(158deg, hsl(calc(var(--ui-h,210) - 5.5), 20%, 7.2%) 0%, hsl(calc(var(--ui-h,210) - 2), 24%, 4.6%) 52%, hsl(calc(var(--ui-h,210) - .9), 18%, 3.2%) 100%);
+  background-color:var(--bg)
 }
 
 

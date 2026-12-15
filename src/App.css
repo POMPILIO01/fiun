@@ -8,6 +8,7 @@
     radial-gradient(900px 520px at 10% -12%, rgba(255, 255, 255, 0.9), transparent 62%),
     radial-gradient(780px 520px at 108% 112%, hsla(calc(var(--ui-h, 210) - 2.2), 73.6%, 56.9%, 0.32), transparent 64%),
     linear-gradient(158deg, hsl(calc(var(--ui-h, 210) - 5.5), 100%, 95.7%) 0%, hsl(calc(var(--ui-h, 210) - 2), 100%, 91.2%) 52%, hsl(calc(var(--ui-h, 210) - 0.9), 100%, 86.3%) 100%);
+  background-color: var(--bg);
 }
 
 .app-shell {
@@ -4356,6 +4357,15 @@
 
 
 /* ---------- Zumbido (nudge) ---------- */
+
+/* En móvil el shell ocupa todo el viewport: el fondo que queda al descubierto
+   durante la sacudida lateral es sólido para que no asome un borde vacío. */
+@media (max-width: 899px) {
+  .app-backdrop,
+  [data-mode='dark'] .app-backdrop {
+    background: var(--bg);
+  }
+}
 
 /* Overlay rojo montado en reposo con `hidden`: no gasta textura GPU hasta
    que el zumbido lo muestra durante ~280 ms y anima solo su opacidad. */
