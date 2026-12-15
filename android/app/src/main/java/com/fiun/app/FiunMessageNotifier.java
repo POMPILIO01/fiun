@@ -24,6 +24,8 @@ import android.os.VibratorManager;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,7 +45,9 @@ final class FiunMessageNotifier {
     // Tono por defecto: MP3 ligero incluido en res/raw. Independiente del
     // sonido de zumbido (que usa su propia preferencia "nudgeSound").
     private static final String DEFAULT_SOUND = "fiun";
-    private static final int DEFAULT_SOUND_RAW = R.raw.fiun_notification_default;
+    // Tonos MP3 incluidos en res/raw. Deben coincidir con los ids de
+    // src/utils/notificationSound.js; los que no estén aquí usan el bip.
+    private static final Map<String, Integer> SOUND_RESOURCES = buildSoundResources();
     private static final long WAKE_LOCK_MS = 4_000;
     private static final AtomicInteger NEXT_NOTIFICATION = new AtomicInteger(8300);
     private static final Handler handler = new Handler(Looper.getMainLooper());
@@ -177,8 +181,36 @@ final class FiunMessageNotifier {
         );
     }
 
+    private static Map<String, Integer> buildSoundResources() {
+        Map<String, Integer> sounds = new HashMap<>();
+        sounds.put(DEFAULT_SOUND, R.raw.fiun_notification_default);
+        sounds.put("campana-cristalina", R.raw.fiun_snd_campana_cristalina);
+        sounds.put("campana-clasica", R.raw.fiun_snd_campana_clasica);
+        sounds.put("campanilla", R.raw.fiun_snd_campanilla);
+        sounds.put("timbre", R.raw.fiun_snd_timbre);
+        sounds.put("aviso-dragon", R.raw.fiun_snd_aviso_dragon);
+        sounds.put("aviso-loverespect", R.raw.fiun_snd_aviso_loverespect);
+        sounds.put("aviso-07", R.raw.fiun_snd_aviso_07);
+        sounds.put("aviso-08", R.raw.fiun_snd_aviso_08);
+        sounds.put("aviso-09", R.raw.fiun_snd_aviso_09);
+        sounds.put("aviso-013", R.raw.fiun_snd_aviso_013);
+        sounds.put("aviso-014", R.raw.fiun_snd_aviso_014);
+        sounds.put("aviso-015", R.raw.fiun_snd_aviso_015);
+        sounds.put("aviso-020", R.raw.fiun_snd_aviso_020);
+        sounds.put("aviso-029", R.raw.fiun_snd_aviso_029);
+        sounds.put("aviso-033", R.raw.fiun_snd_aviso_033);
+        sounds.put("aviso-046", R.raw.fiun_snd_aviso_046);
+        sounds.put("aviso-047", R.raw.fiun_snd_aviso_047);
+        sounds.put("aviso-054", R.raw.fiun_snd_aviso_054);
+        sounds.put("aviso-055", R.raw.fiun_snd_aviso_055);
+        sounds.put("aviso-059", R.raw.fiun_snd_aviso_059);
+        sounds.put("aviso-062", R.raw.fiun_snd_aviso_062);
+        sounds.put("aviso-064", R.raw.fiun_snd_aviso_064);
+        return sounds;
+    }
+
     private static boolean isAssetSound(String sound) {
-        return DEFAULT_SOUND.equals(sound);
+        return SOUND_RESOURCES.containsKey(sound);
     }
 
     /** Clip de audio sintetizado para el preset "Bip clásico". */
@@ -231,8 +263,8 @@ final class FiunMessageNotifier {
         }
     }
 
-    /** Crea un único reproductor precargado para el MP3 ligero por defecto. */
-    private static MediaPlayer buildAssetPlayer(Context context)
+    /** Crea un único reproductor precargado para el MP3 elegido. */
+    private static MediaPlayer buildAssetPlayer(Context context, int soundRaw)
         throws Exception {
         AudioAttributes attributes = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
@@ -240,7 +272,7 @@ final class FiunMessageNotifier {
             .build();
         MediaPlayer player = MediaPlayer.create(
             context,
-            DEFAULT_SOUND_RAW,
+            soundRaw,
             attributes,
             0
         );
@@ -286,8 +318,13 @@ final class FiunMessageNotifier {
             return cachedAssetPlayer;
         }
 
+        Integer soundRaw = SOUND_RESOURCES.get(sound);
+        if (soundRaw == null) {
+            throw new IllegalStateException("Tono desconocido: " + sound);
+        }
+
         releaseCachedSoundLocked();
-        MediaPlayer player = buildAssetPlayer(context);
+        MediaPlayer player = buildAssetPlayer(context, soundRaw);
         cachedSoundId = sound;
         cachedAssetPlayer = player;
         return player;

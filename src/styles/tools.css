@@ -403,13 +403,24 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+  /* Fondo estático tipo vidrio: sin backdrop-filter ni capas animadas. */
   background:
     radial-gradient(
-      circle at 100% 0,
-      rgba(72, 164, 255, 0.18),
+      circle at 8% 0,
+      rgba(255, 255, 255, 0.92),
+      transparent 42%
+    ),
+    radial-gradient(
+      circle at 96% 16%,
+      rgba(98, 189, 255, 0.32),
       transparent 46%
     ),
-    linear-gradient(180deg, #f9fcff 0%, #e8f3ff 100%);
+    radial-gradient(
+      circle at 18% 92%,
+      rgba(126, 205, 255, 0.26),
+      transparent 48%
+    ),
+    linear-gradient(180deg, rgba(247, 252, 255, 0.82) 0%, rgba(223, 241, 255, 0.78) 100%);
 }
 
 .nudge-sound-picker__messenger {
@@ -418,12 +429,16 @@
   flex-shrink: 0;
   gap: 10px;
   padding: 9px 11px;
-  border: 1px solid #9ecdf5;
+  border: 1px solid rgba(255, 255, 255, 0.85);
   border-radius: 12px;
-  background: linear-gradient(180deg, #ffffff 0%, #e5f3ff 100%);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(232, 245, 255, 0.52) 100%
+  );
   box-shadow:
-    inset 0 1px 0 #ffffff,
-    0 4px 12px -10px #0b4c8f;
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 6px 16px -14px rgba(11, 76, 143, 0.7);
 }
 
 .nudge-sound-picker__logo {
@@ -484,6 +499,13 @@
   margin: 0;
   padding: 0;
   list-style: none;
+  background: transparent;
+}
+
+/* Fuera de pantalla el navegador puede saltarse el pintado de filas. */
+.nudge-sound-list > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
 }
 
 .nudge-sound-option {
@@ -492,36 +514,55 @@
   width: 100%;
   gap: 10px;
   padding: 9px 10px;
-  border: 1px solid #cde6fb;
+  border: 1px solid rgba(255, 255, 255, 0.82);
   border-radius: 12px;
-  background: linear-gradient(180deg, #ffffff 0%, #f3f9ff 100%);
+  /* Cristal ligero: transparencia por color, sin blur ni filtros. */
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(238, 248, 255, 0.42) 100%
+  );
   text-align: left;
-  box-shadow: 0 2px 6px -4px #0b4c8f;
-  transition: border-color 150ms ease, background 150ms ease,
-    box-shadow 150ms ease, transform 150ms ease;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 5px 14px -12px rgba(11, 76, 143, 0.65);
+  transition: transform 140ms ease, opacity 140ms ease;
 }
 
 .nudge-sound-option:hover {
-  border-color: #9ccdf5;
-  background: #f0f8ff;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(232, 245, 255, 0.56) 100%
+  );
 }
 
 .nudge-sound-option:active {
-  transform: scale(0.99);
+  transform: scale(0.985);
+}
+
+.nudge-sound-option:focus-visible {
+  outline: 2px solid #1e88e5;
+  outline-offset: 2px;
 }
 
 .nudge-sound-option.is-selected {
-  border-color: #4aa3ee;
+  border-color: rgba(74, 163, 238, 0.85);
   background:
     radial-gradient(
       120% 150% at 100% -20%,
-      rgba(72, 164, 255, 0.18),
+      rgba(72, 164, 255, 0.22),
       transparent 62%
     ),
-    linear-gradient(180deg, #eef8ff 0%, #d9edff 100%);
+    linear-gradient(
+      135deg,
+      rgba(238, 249, 255, 0.82) 0%,
+      rgba(196, 227, 255, 0.56) 100%
+    );
   box-shadow:
     inset 3px 0 0 #1e88e5,
-    0 4px 12px -8px rgba(11, 92, 192, 0.7);
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 16px -12px rgba(11, 92, 192, 0.7);
 }
 
 .nudge-sound-option__index {
@@ -530,15 +571,18 @@
   flex: none;
   width: 32px;
   height: 32px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
   border-radius: 9px;
-  background: linear-gradient(180deg, #67c2ff 0%, #0b74d6 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(103, 194, 255, 0.92) 0%,
+    rgba(11, 116, 214, 0.9) 100%
+  );
   color: #ffffff;
   font-size: 11px;
   font-weight: 850;
   letter-spacing: 0.04em;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.6),
-    0 3px 7px -5px #063d75;
+  box-shadow: 0 3px 7px -5px rgba(6, 61, 117, 0.8);
 }
 
 .nudge-sound-option__copy {
@@ -549,17 +593,43 @@
   min-width: 0;
 }
 
-.nudge-sound-option__copy strong {
+.nudge-sound-option__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nudge-sound-option__title strong {
+  overflow: hidden;
   color: #0b3f75;
   font-size: 12.5px;
   font-weight: 800;
   line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.nudge-sound-option__copy > span {
-  color: #5b7fa3;
+.nudge-sound-option__badge {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid rgba(30, 136, 229, 0.28);
+  border-radius: 999px;
+  background: rgba(226, 243, 255, 0.75);
+  color: #0b5fb0;
+  font-size: 8.5px;
+  font-weight: 850;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.nudge-sound-option__desc {
+  overflow: hidden;
+  color: #4f7397;
   font-size: 10.5px;
   line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nudge-sound-option__action {
@@ -568,8 +638,9 @@
   flex: none;
   gap: 4px;
   padding: 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
   border-radius: 999px;
-  background: #e8f4ff;
+  background: rgba(232, 245, 255, 0.7);
   color: #0b6cc4;
   font-size: 10px;
   font-weight: 800;
@@ -577,11 +648,11 @@
 }
 
 .nudge-sound-option:hover .nudge-sound-option__action {
-  background: #d8edff;
+  background: rgba(216, 237, 255, 0.82);
 }
 
 .nudge-sound-option.is-selected .nudge-sound-option__action {
-  background: #e6f7ec;
+  background: rgba(230, 247, 236, 0.82);
   color: #237a3c;
 }
 

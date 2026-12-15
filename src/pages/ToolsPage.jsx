@@ -369,8 +369,17 @@ export default function ToolsPage() {
                       </span>
 
                       <span className="nudge-sound-option__copy">
-                        <strong>{preset.name}</strong>
-                        <span>{preset.description}</span>
+                        <span className="nudge-sound-option__title">
+                          <strong>{preset.name}</strong>
+                          {preset.isDefault && (
+                            <span className="nudge-sound-option__badge">
+                              Por defecto
+                            </span>
+                          )}
+                        </span>
+                        <span className="nudge-sound-option__desc">
+                          {preset.description}
+                        </span>
                       </span>
 
                       <span
