@@ -1,9 +1,11 @@
 .stores-layout {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
   height: 100%;
+  overflow: hidden;
 }
 
 .stores-list-pane {
@@ -727,13 +729,19 @@
     display: none;
   }
 
+  /* La lista sigue pintada debajo del perfil: el gesto de retroceso desliza
+     solo el detalle y descubre la lista real de tiendas. */
   .stores-layout.has-detail .stores-list-pane {
-    display: none;
+    display: flex;
   }
 
   .stores-layout.has-detail .store-detail-pane {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
     display: block;
     overflow-y: auto;
+    background: var(--surface);
   }
 }
 

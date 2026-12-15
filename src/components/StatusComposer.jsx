@@ -20,6 +20,7 @@ import {
   normalizeStatusBackground,
 } from '../config/statusPalettes'
 import { useApp } from '../context/AppContext'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 import {
   DEFAULT_FRAMING,
   framingStyle,
@@ -132,11 +133,24 @@ export default function StatusComposer({ onClose }) {
   const [busy, setBusy] = useState(false)
   const [busyLabel, setBusyLabel] = useState('')
   const [cropSource, setCropSource] = useState(null)
+  const overlayRef = useRef(null)
   const photoInputRef = useRef(null)
   const videoInputRef = useRef(null)
   const textareaRef = useRef(null)
   const mediaRef = useRef(null)
   const cropSourceRef = useRef(null)
+
+  useBackOverlay(
+    true,
+    () => {
+      if (!busy) onClose()
+    },
+    {
+      kind: 'sheet',
+      getElement: () => overlayRef.current,
+      canBack: () => !busy,
+    },
+  )
 
   // El teclado solo debe abrirse cuando la persona toca el lienzo del estado.
   // Nunca enfocamos el editor al abrir el compositor.
@@ -175,12 +189,12 @@ export default function StatusComposer({ onClose }) {
 
   useEffect(() => {
     function handleKeyDown(event) {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape' && !busy) onClose()
     }
 
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [busy, onClose])
 
   function resetMedia() {
     setMediaNotice('')
@@ -507,6 +521,7 @@ export default function StatusComposer({ onClose }) {
 
   return (
     <div
+      ref={overlayRef}
       className="status-composer-overlay"
       onMouseDown={handleBackdrop}
       role="presentation"

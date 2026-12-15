@@ -30,6 +30,15 @@ export default function ContactActionsSheet({ contact, onClose }) {
     }
   }
 
+  function handleBack() {
+    if (busy) return
+    if (confirming) {
+      setConfirming(false)
+      return
+    }
+    onClose()
+  }
+
   async function handleUnblock() {
     if (busy) return
 
@@ -47,6 +56,8 @@ export default function ContactActionsSheet({ contact, onClose }) {
       title="Opciones del contacto"
       subtitle={name}
       onClose={onClose}
+      backHandler={handleBack}
+      canBack={() => !busy}
       className="sheet--contact-actions"
     >
       <div className="sheet__body contact-actions-sheet">

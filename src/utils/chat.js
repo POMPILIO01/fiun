@@ -77,13 +77,125 @@ export function isVideoMessage(message) {
 }
 
 /**
+ * Campos que identifican a un archivo dentro de un álbum enviado en grupo.
+ * Se guardan en `status_meta` para que el chat pueda agruparlos aunque cada
+ * archivo viaje y se encole por separado.
+ */
+export function albumStatusMeta(album) {
+  const albumId = String(album?.id ?? album?.albumId ?? '').trim()
+  if (!albumId) return null
+
+  const total = Math.max(1, Math.round(Number(album?.total ?? album?.albumTotal) || 1))
+  const rawIndex = Number(album?.index ?? album?.albumIndex)
+  const index = Number.isFinite(rawIndex)
+    ? Math.min(Math.max(Math.round(rawIndex), 0), total - 1)
+    : 0
+
+  return { albumId, albumIndex: index, albumTotal: total }
+}
+
+/** Recupera la información de álbum desde un `statusMeta` ya guardado. */
+export function albumFromStatusMeta(meta) {
+  const fields = albumStatusMeta({
+    id: meta?.albumId,
+    index: meta?.albumIndex,
+    total: meta?.albumTotal,
+  })
+  if (!fields) return null
+  return {
+    id: fields.albumId,
+    index: fields.albumIndex,
+    total: fields.albumTotal,
+  }
+}
+
+export function albumIdFromMessage(message) {
+  if (!message) return ''
+  if (message.kind !== 'image' && !isVideoMessage(message)) return ''
+  return String(message.statusMeta?.albumId ?? '').trim()
+}
+
+function albumIndexFromMessage(message) {
+  const index = Number(message?.statusMeta?.albumIndex)
+  return Number.isFinite(index) && index >= 0 ? Math.floor(index) : 0
+}
+
+function pickAlbumStatus(items) {
+  const statuses = items.map((item) => item.status)
+  if (statuses.includes('pending')) return 'pending'
+  if (statuses.includes('failed')) return 'failed'
+  if (statuses.includes('sent')) return 'sent'
+  if (statuses.includes('delivered')) return 'delivered'
+  return statuses[statuses.length - 1] ?? 'sent'
+}
+
+/**
+ * Colapsa mensajes consecutivos del mismo álbum en una sola entrada visual.
+ * Cada archivo sigue existiendo como mensaje real (y en la cola offline), pero
+ * el hilo los pinta juntos en un único bloque con su contador y sus pies.
+ */
+export function collapseAlbumMessages(messages) {
+  const entries = []
+
+  for (const message of messages ?? []) {
+    const albumId = albumIdFromMessage(message)
+    const last = entries[entries.length - 1]
+
+    if (
+      albumId &&
+      last?.type === 'album' &&
+      last.albumId === albumId &&
+      last.senderId === message.senderId
+    ) {
+      last.items.push(message)
+      continue
+    }
+
+    if (albumId) {
+      entries.push({
+        type: 'album',
+        albumId,
+        senderId: message.senderId,
+        items: [message],
+      })
+      continue
+    }
+
+    entries.push({ type: 'message', message })
+  }
+
+  return entries.map((entry) => {
+    if (entry.type === 'message') return entry.message
+    if (entry.items.length === 1) return entry.items[0]
+
+    const items = [...entry.items].sort(
+      (first, second) =>
+        albumIndexFromMessage(first) - albumIndexFromMessage(second),
+    )
+    const first = items[0]
+    const last = items[items.length - 1]
+
+    return {
+      ...first,
+      sentAt: last.sentAt ?? first.sentAt,
+      status: pickAlbumStatus(items),
+      pending: items.some((item) => item.pending),
+      failed: items.some((item) => item.failed),
+      albumItems: items,
+    }
+  })
+}
+
+/**
  * Texto corto que representa un mensaje en citas, reenvíos y vistas previas.
  */
 export function messagePreview(message) {
   if (!message) return ''
 
   if (message.kind === 'audio') return 'Nota de voz'
-  if (message.kind === 'image') return 'Foto'
+  if (message.kind === 'image') {
+    return message.statusMeta?.mediaType === 'sticker' ? 'Sticker' : 'Foto'
+  }
   if (message.kind === 'nudge') return 'Zumbido'
   if (isVideoMessage(message)) return 'Vídeo'
   if (message.kind === 'file') return 'Archivo'
@@ -125,7 +237,9 @@ export function incomingMessagePreview(message) {
   const text = collapsePreviewText(message.text ?? message.body)
 
   if (kind === 'audio') return 'Nota de voz'
-  if (kind === 'image') return 'Foto'
+  if (kind === 'image') {
+    return meta.mediaType === 'sticker' ? 'Sticker' : 'Foto'
+  }
   if (kind === 'nudge') return 'Zumbido'
   if (
     kind === 'video' ||

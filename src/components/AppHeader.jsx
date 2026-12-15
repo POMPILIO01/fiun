@@ -15,6 +15,7 @@ import { APP_CONFIG } from '../config/appConfig'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
 import { useUpdate } from '../context/update'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 import { scheduleIdle } from '../utils/scheduling'
 
 const AdminPanel = lazy(() => import('./AdminPanel'))
@@ -35,7 +36,13 @@ function HeaderActions({
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef(null)
+  const menuPopoverRef = useRef(null)
   const { openTools } = useApp()
+
+  useBackOverlay(menuOpen, () => setMenuOpen(false), {
+    kind: 'popover',
+    getElement: () => menuPopoverRef.current,
+  })
   const {
     available: updateAvailable,
     postponed: updatePostponed,
@@ -174,7 +181,7 @@ function HeaderActions({
         </button>
 
         {menuOpen && (
-          <div className="header-menu" role="menu">
+          <div ref={menuPopoverRef} className="header-menu" role="menu">
             <button
               type="button"
               className="header-menu__item header-menu__item--personalize"
@@ -254,7 +261,6 @@ function HeaderActions({
 
 export default function AppHeader() {
   const {
-    activeConversationId,
     activeTab,
     closeSearch,
     currentUser,
@@ -272,11 +278,7 @@ export default function AppHeader() {
   const [contactOptions, setContactOptions] = useState(null)
 
   const isMainChat =
-    activeTab === 'chats' &&
-    !activeConversationId &&
-    !panel &&
-    !searchOpen &&
-    !quickStatusId
+    activeTab === 'chats' && !panel && !searchOpen && !quickStatusId
 
   function handlePickContact(storeId) {
     openChatForStore(storeId)

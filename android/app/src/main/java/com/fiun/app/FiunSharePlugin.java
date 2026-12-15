@@ -1,6 +1,7 @@
 package com.fiun.app;
 
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -38,6 +39,7 @@ public class FiunSharePlugin extends Plugin {
 
     private static final String TAG = "FiunShare";
     private static final String SHARE_CACHE_DIR = "fiun_share";
+    private static final String CLIPBOARD_CACHE_DIR = "fiun_clipboard";
 
     private static volatile Intent pendingIntent;
     private static WeakReference<FiunSharePlugin> instanceRef = new WeakReference<>(
@@ -129,6 +131,71 @@ public class FiunSharePlugin extends Plugin {
         } catch (Exception ignored) {
             // Si la actividad ya no existe no hay intent que limpiar.
         }
+    }
+
+    /**
+     * Lee imágenes o stickers copiados en el portapapeles del sistema (por
+     * ejemplo desde el teclado o desde WhatsApp) y devuelve archivos en la
+     * caché privada listos para que la WebView los pegue como sticker.
+     */
+    @PluginMethod
+    public void readClipboardFiles(PluginCall call) {
+        JSONArray files = new JSONArray();
+
+        try {
+            Context context = getContext();
+            ClipboardManager clipboard = (ClipboardManager) context.getSystemService(
+                Context.CLIPBOARD_SERVICE
+            );
+
+            if (clipboard != null && clipboard.hasPrimaryClip()) {
+                ClipData clip = clipboard.getPrimaryClip();
+
+                if (clip != null) {
+                    File root = new File(context.getCacheDir(), CLIPBOARD_CACHE_DIR);
+                    deleteRecursively(root);
+                    File clipDir = new File(
+                        root,
+                        "clip_" + System.currentTimeMillis()
+                    );
+
+                    for (int index = 0; index < clip.getItemCount(); index++) {
+                        ClipData.Item item = clip.getItemAt(index);
+                        if (item == null) continue;
+
+                        Uri uri = item.getUri();
+                        if (uri == null && item.getIntent() != null) {
+                            uri = item.getIntent().getData();
+                        }
+                        if (uri == null) continue;
+
+                        try {
+                            JSObject file = copyUriToCache(
+                                context,
+                                uri,
+                                clipDir,
+                                index,
+                                ""
+                            );
+                            if (file != null) files.put(file);
+                        } catch (Exception error) {
+                            Log.w(
+                                TAG,
+                                "No se pudo leer un archivo del portapapeles",
+                                error
+                            );
+                        }
+                    }
+                }
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "No se pudo acceder al portapapeles", error);
+        }
+
+        JSObject payload = new JSObject();
+        payload.put("available", files.length() > 0);
+        payload.put("files", files);
+        call.resolve(payload);
     }
 
     private JSObject parseShareIntent(Intent intent) throws Exception {

@@ -1,4 +1,4 @@
-import { createElement, lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Ban,
   CheckCheck,
@@ -25,15 +25,10 @@ import {
 } from '../utils/chat'
 import { formatLastSeen } from '../utils/format'
 import { scheduleIdle } from '../utils/scheduling'
-import {
-  getLoadedChatThread,
-  loadChatThread,
-  preloadChatThread,
-} from '../utils/chatThreadLoader'
+import { preloadChatThread } from '../utils/chatThreadLoader'
 import { getStatusAuthorId, groupStatusesByAuthor, isStatusActive } from '../utils/status'
 
 const ChatDecorSheet = lazy(() => import('../components/ChatDecorSheet'))
-const LazyChatThread = lazy(loadChatThread)
 const ContactActionsSheet = lazy(() => import('../components/ContactActionsSheet'))
 const ContactPickerPanel = lazy(() => import('../components/ContactPickerPanel'))
 const StatusCarouselRestrictions = lazy(
@@ -105,7 +100,6 @@ const ActiveContactButton = memo(function ActiveContactButton({
 
 export default function ChatsPage({ active = true }) {
   const {
-    activeConversationId,
     blockedUserIds,
     chatDecorations,
     closePanel,
@@ -174,8 +168,6 @@ export default function ChatsPage({ active = true }) {
       ),
     [],
   )
-
-  const loadedChatThread = getLoadedChatThread()
 
   const storesById = useMemo(
     () => new Map(stores.map((store) => [store.id, store])),
@@ -317,18 +309,8 @@ export default function ChatsPage({ active = true }) {
     storesById,
   ])
 
-  const activeConversation =
-    conversations.find(
-      (conversation) => conversation.id === activeConversationId,
-    ) ?? null
-
-  const activeStore = activeConversation
-    ? storesById.get(activeConversation.storeId) ?? null
-    : null
-
-  const hasActiveThread = Boolean(activeConversation && activeStore)
   const showCarousel =
-    showStatusSlider && !hasActiveThread && carouselStatuses.length > 0
+    showStatusSlider && carouselStatuses.length > 0
 
   const quickStatus =
     statuses.find((status) => status.id === quickStatusId) ?? null
@@ -389,7 +371,7 @@ export default function ChatsPage({ active = true }) {
       )}
 
       <div
-        className={`chats-layout ${hasActiveThread ? 'is-thread-open' : ''} ${
+        className={`chats-layout ${
           showActiveUsers ? '' : 'is-actives-hidden'
         }`}
       >
@@ -405,20 +387,16 @@ export default function ChatsPage({ active = true }) {
 
             <div className="actives-scroll">
               <ul className="actives-list">
-                {visibleContacts.map((store) => {
-                  const isActive = activeStore?.id === store.id
-
-                  return (
-                    <li key={store.id}>
-                      <ActiveContactButton
-                        store={store}
-                        isActive={isActive}
-                        onSelect={openChatForStore}
-                        onLongPress={setPendingContact}
-                      />
-                    </li>
-                  )
-                })}
+                {visibleContacts.map((store) => (
+                  <li key={store.id}>
+                    <ActiveContactButton
+                      store={store}
+                      isActive={false}
+                      onSelect={openChatForStore}
+                      onLongPress={setPendingContact}
+                    />
+                  </li>
+                ))}
                 {remainingContacts > 0 && (
                   <li>
                     <button
@@ -452,35 +430,7 @@ export default function ChatsPage({ active = true }) {
         )}
 
         <section className="chat-pane" aria-label="Chats">
-          {hasActiveThread ? (
-            <Suspense
-              fallback={
-                <div
-                  className="chat-thread-loading"
-                  role="status"
-                  aria-label="Abriendo chat"
-                />
-              }
-            >
-              {loadedChatThread ? (
-                createElement(loadedChatThread, {
-                  key: activeConversation.id,
-                  conversation: activeConversation,
-                  store: activeStore,
-                  onBack: () => selectConversation(null),
-                })
-              ) : (
-                <LazyChatThread
-                  key={activeConversation.id}
-                  conversation={activeConversation}
-                  store={activeStore}
-                  onBack={() => selectConversation(null)}
-                />
-              )}
-            </Suspense>
-          ) : (
-            <>
-              <header className="chat-pane__head">
+          <header className="chat-pane__head">
                 <div className="chat-pane__head-row">
                   <div>
                     <h2>Chat</h2>
@@ -569,7 +519,7 @@ export default function ChatsPage({ active = true }) {
                           store={store}
                           decoration={chatDecorations[conversation.storeId]}
                           muted={mutedConversationIds.has(conversation.id)}
-                          isActive={conversation.id === activeConversationId}
+                          isActive={false}
                           currentUserId={currentUser.id}
                           onSelect={selectConversation}
                           onLongPress={openChatOptions}
@@ -594,24 +544,20 @@ export default function ChatsPage({ active = true }) {
                   </ul>
                 )}
               </div>
-            </>
-          )}
 
-          {!hasActiveThread && (
-            <button
-              type="button"
-              className="vetoed-fab"
-              onClick={() => setVetoedOpen(true)}
-              aria-label={`Abrir Vetados: solicitudes, mensajes y bloqueados${
-                vetoedContactCount > 0
-                  ? `, ${vetoedContactCount} pendientes`
-                  : ''
-              }`}
-              title="Vetados"
-            >
-              <ShieldAlert size={20} aria-hidden="true" />
-            </button>
-          )}
+          <button
+            type="button"
+            className="vetoed-fab"
+            onClick={() => setVetoedOpen(true)}
+            aria-label={`Abrir Vetados: solicitudes, mensajes y bloqueados${
+              vetoedContactCount > 0
+                ? `, ${vetoedContactCount} pendientes`
+                : ''
+            }`}
+            title="Vetados"
+          >
+            <ShieldAlert size={20} aria-hidden="true" />
+          </button>
         </section>
 
         {panel === 'contacts' && (

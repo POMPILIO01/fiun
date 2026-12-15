@@ -17,7 +17,13 @@
       "files": [
         {
           "name": "files",
-          "accept": ["image/*", "video/*"]
+          "accept": [
+            "image/webp",
+            "image/png",
+            "image/gif",
+            "image/*",
+            "video/*"
+          ]
         }
       ]
     }

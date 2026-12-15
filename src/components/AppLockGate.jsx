@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { App as CapacitorApp } from '@capacitor/app'
 import { Fingerprint, KeyRound, LoaderCircle, LockKeyhole } from 'lucide-react'
 import fiunLogo from '../assets/fiun-logo.png'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 import { notifyAppReady } from '../utils/appReady'
 import {
   APP_LOCK_MAX_PIN,
@@ -176,7 +177,13 @@ export default function AppLockGate({ userId, children, deferChildren = false })
     }
   }, [config, userId])
 
-  // Mientras está bloqueado, el botón atrás de Android no cierra la app.
+  // Mientras está bloqueado, el botón atrás de Android no cierra la app ni
+  // navega por debajo; el gesto de borde tampoco debe mover la tarjeta.
+  useBackOverlay(locked, () => {}, {
+    animate: false,
+    swipe: false,
+  })
+
   useEffect(() => {
     if (!locked) return undefined
 

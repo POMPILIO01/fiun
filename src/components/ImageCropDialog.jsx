@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 import { Check, Scan, X, ZoomIn, ZoomOut } from 'lucide-react'
 import {
   MAX_FRAMING_ZOOM,
@@ -88,11 +89,17 @@ export default function ImageCropDialog({
   onApply,
 }) {
   const stageRef = useRef(null)
+  const overlayRef = useRef(null)
   const dragRef = useRef(null)
   const initializedKeyRef = useRef('')
   const [stage, setStage] = useState({ width: 0, height: 0 })
   const [zoom, setZoom] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
+
+  useBackOverlay(true, onCancel, {
+    kind: 'sheet',
+    getElement: () => overlayRef.current,
+  })
 
   const { dataUrl, width, height } = source
   const sourceKey =
@@ -253,6 +260,7 @@ export default function ImageCropDialog({
 
   return createPortal(
     <div
+      ref={overlayRef}
       className="crop-overlay"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCancel()

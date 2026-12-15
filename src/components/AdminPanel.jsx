@@ -276,12 +276,27 @@ export default function AdminPanel({ onClose }) {
       ? 'Modifica los datos de esta cuenta'
       : 'Usuarios registrados en Fiun'
 
+  function handleSheetBack() {
+    if (saving || deleting) return
+    if (confirmDelete) {
+      setConfirmDelete(false)
+      return
+    }
+    if (view === 'edit') {
+      closeEditor()
+      return
+    }
+    onClose()
+  }
+
   return (
     <Sheet
       title={title}
       subtitle={subtitle}
       onClose={onClose}
       onBack={view === 'edit' ? closeEditor : undefined}
+      backHandler={handleSheetBack}
+      canBack={() => !saving && !deleting}
       className="sheet--admin"
     >
       <div className="sheet__body admin-panel">

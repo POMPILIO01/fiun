@@ -29,6 +29,8 @@ function ConversationListItem({
   ).length
   const isNudge = lastMessage?.kind === 'nudge'
   const isAudio = lastMessage?.kind === 'audio'
+  const isSticker =
+    lastMessage?.kind === 'image' && lastMessage?.statusMeta?.mediaType === 'sticker'
   const isImage = lastMessage?.kind === 'image'
   const isVideo = isVideoMessage(lastMessage)
   const isStatusReaction = lastMessage?.kind === 'status_reaction'
@@ -48,11 +50,13 @@ function ConversationListItem({
         : `${isOwnLastMessage ? 'Tú: ' : ''}${
             isAudio
               ? 'Nota de voz'
-              : isImage
-                ? 'Foto'
-                : isVideo
-                  ? 'Vídeo'
-                  : lastMessage.text
+              : isSticker
+                ? 'Sticker'
+                : isImage
+                  ? 'Foto'
+                  : isVideo
+                    ? 'Vídeo'
+                    : lastMessage.text
           }`
     : 'Inicia la conversación'
 

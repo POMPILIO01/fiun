@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { App as CapacitorApp } from '@capacitor/app'
-import { Capacitor } from '@capacitor/core'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 import {
   ArrowDown,
   ArrowLeft,
@@ -20,8 +19,11 @@ import {
   Share,
   X,
 } from 'lucide-react'
+import useChatMediaSrc from '../hooks/useChatMediaSrc'
 import { useVideoMedia } from '../hooks/useVideoPoster'
+import { isChatMediaCachedSync } from '../services/chatMediaCache'
 import { downloadImage, downloadMedia, shareImage } from '../utils/media'
+import { isBrowserOnline } from '../utils/network'
 import { VIDEO_PLACEHOLDER_POSTER } from '../utils/videoPoster'
 import '../styles/media-viewer.css'
 
@@ -68,8 +70,8 @@ function normalizeItems({ items, image, kind, alt, title, subtitle }) {
 }
 
 /** Vídeo del visor con póster real y controles nativos integrados. */
-function ViewerVideo({ item, title, onMeta }) {
-  const media = useVideoMedia(`chat:${item.id || item.src}`, item.src)
+function ViewerVideo({ item, src, title, onMeta }) {
+  const media = useVideoMedia(`chat:${item.id || item.src}`, src)
 
   return (
     <div
@@ -78,7 +80,7 @@ function ViewerVideo({ item, title, onMeta }) {
     >
       <video
         className="media-viewer__video"
-        src={item.src}
+        src={src || undefined}
         poster={media.poster || VIDEO_PLACEHOLDER_POSTER}
         controls
         autoPlay
@@ -142,6 +144,13 @@ export default function ImageLightbox({
   const rawIndex = controlled ? indexProp : internalIndex
   const activeIndex = Math.min(Math.max(rawIndex, 0), Math.max(items.length - 1, 0))
   const activeItem = items[activeIndex] ?? null
+  const activeKind = activeItem?.kind === 'video' ? 'video' : 'image'
+  // Primero la copia guardada en el teléfono. Las fotos se cachean al verse y
+  // los vídeos al abrirlos en el visor (hasta el tope de la caché).
+  const localSrc = useChatMediaSrc(activeItem?.src ?? '', {
+    kind: activeKind,
+    mode: activeKind === 'video' ? 'force' : 'auto',
+  })
 
   const [menuOpen, setMenuOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -229,70 +238,36 @@ export default function ImageLightbox({
     document.body.style.overflow = 'hidden'
     backRef.current?.focus({ preventScroll: true })
 
-    function close() {
-      onCloseRef.current?.()
-    }
-
-    // Android envía este evento antes de navegar; si el visor lo captura, el
-    // botón atrás cierra solo la foto y no el chat.
-    function handleNativeBack(event) {
-      event.preventDefault()
-      close()
-    }
-
-    window.addEventListener('fiun:back', handleNativeBack)
-
-    // En la web apilamos una entrada propia para que el atrás del navegador
-    // también cierre el visor sin abandonar el chat.
-    const token = `fiun-lightbox-${Date.now()}-${Math.random()}`
-    const canStackHistory =
-      !Capacitor.isNativePlatform() && Boolean(window.history.state?.fiun)
-    if (canStackHistory) {
-      window.history.pushState(
-        { ...window.history.state, fiunLightbox: token },
-        '',
-      )
-    }
-
-    function handlePopState() {
-      close()
-    }
-
-    if (canStackHistory) {
-      window.addEventListener('popstate', handlePopState)
-    }
-
-    // Respaldo por si el botón atrás llega desde el plugin nativo.
-    let backHandle = null
-    let active = true
-
-    if (Capacitor.isNativePlatform()) {
-      CapacitorApp.addListener('backButton', close)
-        .then((handle) => {
-          if (active) backHandle = handle
-          else handle.remove()
-        })
-        .catch(() => {})
-    }
-
     return () => {
-      active = false
       document.body.style.overflow = previousOverflow
-      window.removeEventListener('fiun:back', handleNativeBack)
-      window.removeEventListener('popstate', handlePopState)
-      backHandle?.remove()
       window.clearTimeout(noticeTimerRef.current)
 
       if (previousFocus && document.contains(previousFocus)) {
         previousFocus.focus({ preventScroll: true })
       }
-
-      // Al cerrar con la X o tocando fuera, quitamos solo nuestra entrada.
-      if (canStackHistory && window.history.state?.fiunLightbox === token) {
-        window.history.back()
-      }
     }
   }, [])
+
+  // El botón Atrás de Android, el atrás del navegador y el gesto de borde
+  // cierran primero el menú/detalles del visor y después el visor completo.
+  const handleLightboxBack = useCallback(() => {
+    if (menuOpen) {
+      setMenuOpen(false)
+      return
+    }
+
+    if (detailsOpen) {
+      setDetailsOpen(false)
+      return
+    }
+
+    onCloseRef.current?.()
+  }, [detailsOpen, menuOpen])
+
+  useBackOverlay(true, handleLightboxBack, {
+    getElement: () => rootRef.current,
+    kind: 'viewer',
+  })
 
   useEffect(() => {
     function handleKeyDown(event) {
@@ -334,12 +309,15 @@ export default function ImageLightbox({
       document.removeEventListener('pointerdown', handleOutside, true)
   }, [menuOpen])
 
-  // Precarga las fotos vecinas para que el cambio sea instantáneo.
+  // Precarga las fotos vecinas para que el cambio sea instantáneo (solo con
+  // red; sin conexión cada archivo se resuelve desde la caché local).
   useEffect(() => {
-    if (items.length < 2) return
+    if (items.length < 2 || !isBrowserOnline()) return
     ;[activeIndex - 1, activeIndex + 1].forEach((neighbor) => {
       const src = items[neighbor]?.src
-      if (!src) return
+      // Las que ya están en el teléfono se abren desde la caché al deslizar:
+      // no hace falta gastar datos descargándolas otra vez.
+      if (!src || isChatMediaCachedSync(src)) return
       const preload = new window.Image()
       preload.decoding = 'async'
       preload.src = src
@@ -365,13 +343,14 @@ export default function ImageLightbox({
     setDownloading(true)
     flashNotice('Preparando descarga…')
     try {
+      const downloadSrc = localSrc || activeItem.src
       const result = isVideo
-        ? await downloadMedia(activeItem.src, {
+        ? await downloadMedia(downloadSrc, {
             fileName: activeItem.fileName,
             prefix: 'fiun-video',
             kind: 'video',
           })
-        : await downloadImage(activeItem.src, {
+        : await downloadImage(downloadSrc, {
             fileName: activeItem.fileName,
           })
       flashNotice(result?.message || `${mediaWordCap} descargada.`)
@@ -387,7 +366,7 @@ export default function ImageLightbox({
     setMenuOpen(false)
     setSharing(true)
     try {
-      const result = await shareImage(activeItem.src, {
+      const result = await shareImage(localSrc || activeItem.src, {
         title:
           displayTitle === 'Tú'
             ? `${mediaWordCap} enviado en Fiun`
@@ -840,16 +819,17 @@ export default function ImageLightbox({
           <ViewerVideo
             key={activeItem.id ?? activeItem.src}
             item={activeItem}
+            src={localSrc}
             title={displayTitle}
             onMeta={(size) =>
               setNaturalSize({ src: activeItem.src, ...size })
             }
           />
-        ) : (
+        ) : localSrc ? (
           <img
             key={activeItem.id ?? activeItem.src}
             className="media-viewer__image"
-            src={activeItem.src}
+            src={localSrc}
             alt={activeItem.alt || displayTitle}
             draggable="false"
             decoding="async"
@@ -857,6 +837,12 @@ export default function ImageLightbox({
             style={imageStyle}
             onLoad={handleImageLoad}
             onDragStart={(event) => event.preventDefault()}
+          />
+        ) : (
+          <span
+            className="media-viewer__image"
+            aria-hidden="true"
+            style={imageStyle}
           />
         )}
       </div>

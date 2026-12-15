@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   AtSign,
@@ -26,6 +26,7 @@ import {
 } from '../config/profile'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 import {
   accountEmail,
   accountHasPassword,
@@ -176,6 +177,13 @@ export default function SettingsPanel({ onClose }) {
   const [removePinDraft, setRemovePinDraft] = useState('')
   const [lockError, setLockError] = useState('')
   const [lockBusy, setLockBusy] = useState(false)
+  const deleteRef = useRef(null)
+
+  useBackOverlay(Boolean(deleteOpen), closeDeleteAccount, {
+    kind: 'sheet',
+    getElement: () => deleteRef.current,
+    canBack: () => !deleteBusy && !deleteCodeBusy,
+  })
   const isBusy = Boolean(busyField)
 
   const deleteFingerprintAvailable = Boolean(
@@ -619,6 +627,26 @@ export default function SettingsPanel({ onClose }) {
     setView('menu')
   }
 
+  function handleSheetBack() {
+    if (deleteOpen) {
+      closeDeleteAccount()
+      return
+    }
+    if (pinFormOpen) {
+      cancelPinForm()
+      return
+    }
+    if (removePinOpen) {
+      cancelRemovePin()
+      return
+    }
+    if (view !== 'menu') {
+      handleBack()
+      return
+    }
+    handleClose()
+  }
+
   function handleCancel() {
     resetDraft()
     setView('menu')
@@ -1047,6 +1075,8 @@ export default function SettingsPanel({ onClose }) {
       subtitle={SHEET_COPY[view].subtitle}
       onClose={handleClose}
       onBack={view === 'menu' ? undefined : handleBack}
+      backHandler={handleSheetBack}
+      canBack={() => !lockBusy}
       className="sheet--settings"
       escapeDisabled={Boolean(cropSource || accountCrop || accountPreview)}
     >
@@ -1899,6 +1929,7 @@ export default function SettingsPanel({ onClose }) {
 
       {deleteOpen && (
         <div
+          ref={deleteRef}
           className="veto-confirm-backdrop msn-confirm-backdrop account-delete-backdrop"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) closeDeleteAccount()

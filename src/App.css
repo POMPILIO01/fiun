@@ -22,6 +22,24 @@
   background: var(--bg);
 }
 
+/* Entrada de la vista padre tras un retroceso (solo transform/opacity). */
+.app-shell.is-back-enter {
+  animation: fiun-back-enter 190ms cubic-bezier(0.22, 0.85, 0.25, 1);
+  will-change: transform, opacity;
+}
+
+@keyframes fiun-back-enter {
+  from {
+    transform: translate3d(-14%, 0, 0);
+    opacity: 0.72;
+  }
+
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
 .app-main {
   position: relative;
   flex: 1;
@@ -38,6 +56,80 @@
 :root[data-mode='dark'] .app-main {
   background-color: var(--bg);
   background-image: linear-gradient(180deg, hsl(calc(var(--ui-h, 210) - 1.6), 18%, 9.4%) 0%, hsl(calc(var(--ui-h, 210) - 3.3), 18%, 7%) 65%, hsl(calc(var(--ui-h, 210) - 1.9), 16%, 5.8%) 100%);
+}
+
+/* Pila de vistas: la base de Chats permanece pintada debajo de la vista
+   activa (Chat, Estados, Tiendas…) para que el gesto de retroceso revele
+   siempre la pantalla real y nunca el fondo vacío. Solo hay dos capas. */
+.app-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-view-layer {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-view-layer--base {
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.app-view-layer--base > .signature-banner {
+  flex-shrink: 0;
+}
+
+.app-view-layer--base > .chats-page {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.app-view-layer--base.is-backgrounded {
+  pointer-events: none;
+}
+
+/* En segundo plano no se anima nada de la vista base para ahorrar GPU. */
+.app-view-layer--base.is-backgrounded *,
+.app-view-layer--base.is-backgrounded *::before,
+.app-view-layer--base.is-backgrounded *::after {
+  animation-play-state: paused !important;
+}
+
+.app-view-layer--active {
+  z-index: 1;
+  background: var(--bg);
+}
+
+/* El chat ocupa todo el shell (incluida la cabecera) por encima de la base. */
+.app-chat-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.app-chat-layer > .chat-thread,
+.app-chat-layer > .chat-thread-loading,
+.app-chat-layer > .page-loading {
+  flex: 1;
+  height: auto;
+  min-height: 0;
 }
 
 /* Cada pestaña principal vive en su propia capa montada en caché. La inactiva
@@ -972,6 +1064,29 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-bottom: 4px;
+}
+
+/*
+ * El borde izquierdo pertenece al gesto de retroceso. En los contenedores que
+ * solo se desplazan en vertical dejamos pan-y para que el navegador no cancele
+ * el pointermove horizontal a mitad del gesto; el scroll vertical sigue igual.
+ */
+.thread-body,
+.chat-scroll,
+.actives-scroll,
+.stores-scroll,
+.store-detail-pane,
+.tools-page__scroll,
+.sheet__body,
+.msn-actions-menu__list,
+.media-preview__stage,
+.media-preview__compose {
+  touch-action: pan-y;
+}
+
+/* El panel de compartir conserva sus carruseles horizontales de medios. */
+.sheet--share-target .sheet__body {
+  touch-action: auto;
 }
 
 .sheet-search {

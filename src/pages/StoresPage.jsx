@@ -158,6 +158,7 @@ export default function StoresPage() {
       <section
         key={selectedStore?.id ?? 'empty'}
         className="store-detail-pane"
+        data-app-back-layer={selectedStore ? 'true' : undefined}
         aria-label="Perfil de tienda"
       >
         {selectedStore ? (

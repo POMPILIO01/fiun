@@ -23,7 +23,7 @@ La WebView es el **único cliente que renueva el refresh token**. El plugin nati
 
 La entrada autenticada de la app va incluida en el bundle principal: el primer render ya tiene la interfaz, los estilos y la caché local (localStorage + IndexedDB) sin esperar a un chunk dinámico ni mostrar un contenedor vacío.
 
-Las pestañas principales (**Chat**, **Estados**, **Tiendas** y **Herramientas**) se montan una sola vez y se conservan en memoria, ocultas con `hidden`, para que al cambiar entre ellas se pinten al instante conservando su estado y su scroll. Los chunks de las pestañas que aún no están en memoria se descargan en paralelo tras el primer pintado y su montaje oculto se reparte en turnos de tiempo libre; las animaciones, vídeos y temporizadores de la pestaña oculta se pausan. El contenedor base (`.app-shell` / `.app-main`) usa siempre el fondo de la app y la ventana nativa del WebView se pinta con el color del splash (claro u oscuro) para evitar destellos blancos al abrir desde cero.
+La vista principal de **Chat** permanece montada y pintada como capa base; encima solo se monta la vista activa (**Chat**, **Estados**, **Tiendas** o **Herramientas**), sin acumular pantallas ni chats en memoria. El gesto de retroceso por el borde desliza únicamente la capa activa con `transform` y `opacity`, revelando directamente la vista real que hay debajo (la base de Chats o la lista de Tiendas en el perfil de una tienda) y sincronizando el estado de navegación para que no haya saltos ni destellos. Los chunks de las vistas secundarias se descargan en tiempo libre; las animaciones, vídeos y temporizadores de la vista base se pausan mientras está en segundo plano. El contenedor base (`.app-shell` / `.app-main`) usa siempre el fondo de la app y la ventana nativa del WebView se pinta con el color del splash (claro u oscuro) para evitar destellos blancos al abrir desde cero.
 
 ## Funcionamiento sin conexión
 
@@ -34,22 +34,37 @@ aunque no haya señal.
 - **Almacenamiento:** IndexedDB (`fiun-offline-v1`) es la fuente principal y
   localStorage guarda una copia compacta que permite pintar la interfaz en el
   primer render sin esperar a que abra la base de datos. Todas las claves incluyen
-  el `id` del usuario y se borran al cerrar sesión.
+  el `id` del usuario y se borran al cerrar sesión. Al iniciar sesión se pide
+  almacenamiento persistente al sistema para que el teléfono no borre la caché
+  cuando quede poco espacio. La «foto» se escribe también al ocultar o cerrar la
+  app para no perder los últimos mensajes si Android mata el WebView.
 - **Carga cache-first / stale-while-revalidate:** al arrancar o abrir un chat se
   hidrata primero el estado guardado y después se consulta Supabase. Si la
   petición responde, la UI y la caché se actualizan; si falla por falta de red,
   las listas y los mensajes ya cargados se conservan.
+- **Multimedia del chat (`fiun-chat-media-v1`):** fotos, notas de voz, vídeos y
+  archivos se guardan en el teléfono (Cache Storage con respaldo en IndexedDB).
+  Las vistas de chat, galería y visor leen primero la copia local y solo usan la
+  red cuando falta. Las fotos y notas de voz recientes se precargan en tiempo
+  libre, de dos en dos y con tope de 96 MB (LRU); los vídeos y archivos se
+  guardan al abrirlos o al enviarlos. El índice sincrónico de URLs evita
+  descargar dos veces lo que ya está en el dispositivo y no se leen todos los
+  Blobs al arrancar, pensando en teléfonos de gama baja.
 - **Estados:** se guardan los estados activos con sus metadatos y URL de foto o
   vídeo. En la web, el service worker (`public/sw.js`) mantiene también los
   archivos multimedia públicos ya vistos para que puedan mostrarse offline.
 - **Aviso de conexión:** una banda fina estilo Windows Live Messenger aparece al
   perder la conexión («Sin conexión · Mostrando datos guardados») y muestra
   «Conexión restablecida» durante unos segundos al volver.
-- **Mensajes pendientes:** si envías un texto sin conexión, se guarda en una
-  cola local, se muestra como **Pendiente** y se envía automáticamente al
-  recuperar la red. Si el servidor rechaza el envío, la burbuja queda como
-  **No enviado** para no reintentarlo en bucle. Las notas de voz requieren
-  conexión para subir el archivo.
+- **Mensajes pendientes (texto, audio, foto, vídeo y archivo):** lo que se envía
+  sin conexión se guarda en una cola local en orden; los adjuntos se almacenan
+  como Blob en `outbox_attachments` (IndexedDB) y la burbuja aparece al instante
+  como **Pendiente**, con la foto, el audio o el vídeo visible desde el propio
+  archivo local. La cola y los adjuntos sobreviven a recargas y a que se cierre
+  la app. Al recuperar la red se envían de uno en uno, sin bloquear la interfaz:
+  cada mensaje pasa a **Enviado** y el archivo queda en la caché multimedia del
+  chat para seguir disponible sin conexión. Si el servidor rechaza un envío, la
+  burbuja queda como **No enviado** para no reintentarlo en bucle.
 
 En Android los archivos de la app ya viven dentro del WebView, así que la
 recarga sin conexión funciona sin depender del service worker. En la web de

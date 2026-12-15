@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Mic, Pause, Play, RotateCcw } from 'lucide-react'
+import useChatMediaSrc from '../hooks/useChatMediaSrc'
 import { audioDurationSeconds, formatAudioTime } from '../utils/audio'
 
 const WAVE_BARS = [
@@ -27,6 +28,9 @@ export default function AudioMessagePlayer({
   const seekGestureRef = useRef(null)
   const onSeekingChangeRef = useRef(onSeekingChange)
   const fallbackDuration = audioDurationSeconds(durationMs)
+  // Lee primero la copia guardada en el teléfono; sin conexión una nota de
+  // voz ya descargada o enviada se sigue reproduciendo.
+  const resolvedSrc = useChatMediaSrc(src, { kind: 'audio', mode: 'auto' })
   const [duration, setDuration] = useState(fallbackDuration)
   const [current, setCurrent] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -43,6 +47,7 @@ export default function AudioMessagePlayer({
 
     setCurrent(0)
     setPlaying(false)
+    setFailed(false)
 
     function pauseFromAnotherPlayer() {
       if (!audio.paused) audio.pause()
@@ -111,7 +116,7 @@ export default function AudioMessagePlayer({
       audio.removeEventListener('ended', handleEnded)
       audio.removeEventListener('error', handleError)
     }
-  }, [src])
+  }, [resolvedSrc])
 
   const safeDuration = duration > 0 ? duration : fallbackDuration
   const displayCurrent =
@@ -202,7 +207,7 @@ export default function AudioMessagePlayer({
 
   function handleSeekPointerDown(event) {
     event.stopPropagation()
-    if (failed || !src) return
+    if (failed || !resolvedSrc) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
 
     const ratio = ratioFromPointer(event)
@@ -316,7 +321,7 @@ export default function AudioMessagePlayer({
       role="group"
       aria-label={label}
     >
-      <audio ref={audioRef} src={src} preload="metadata" />
+      <audio ref={audioRef} src={resolvedSrc || undefined} preload="metadata" />
 
       <button
         type="button"
@@ -324,7 +329,7 @@ export default function AudioMessagePlayer({
         onClick={togglePlayback}
         aria-label={playing ? 'Pausar nota de voz' : 'Reproducir nota de voz'}
         aria-pressed={playing}
-        disabled={!src || failed}
+        disabled={!resolvedSrc || failed}
       >
         {playing ? (
           <Pause size={17} fill="currentColor" aria-hidden="true" />
@@ -359,7 +364,7 @@ export default function AudioMessagePlayer({
           aria-valuetext={`${formatAudioTime(displayCurrent)} de ${formatAudioTime(
             safeDuration,
           )}`}
-          aria-disabled={failed || !src}
+          aria-disabled={failed || !resolvedSrc}
           onPointerDown={handleSeekPointerDown}
           onPointerMove={handleSeekPointerMove}
           onPointerUp={finishScrub}
@@ -406,7 +411,7 @@ export default function AudioMessagePlayer({
         onClick={skipBackward}
         aria-label={`Retroceder ${SKIP_SECONDS} segundos`}
         title={`Retroceder ${SKIP_SECONDS} segundos`}
-        disabled={!src || failed}
+        disabled={!resolvedSrc || failed}
       >
         <RotateCcw size={12} aria-hidden="true" />
         <span>{SKIP_SECONDS}s</span>

@@ -24,6 +24,7 @@ import { getStatusBackground } from '../config/statusPalettes'
 import { STATUS_REACTIONS } from '../config/statusReactions'
 import SafeVideo from './SafeVideo'
 import { useApp } from '../context/AppContext'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 import useStatusMediaUrl from '../hooks/useStatusMediaUrl'
 import useVideoPoster from '../hooks/useVideoPoster'
 import {
@@ -120,6 +121,7 @@ export default function StatusQuickView({
   const [videoMuted, setVideoMuted] = useState(false)
   const [holding, setHolding] = useState(false)
   const closeButtonRef = useRef(null)
+  const viewerRef = useRef(null)
   const surfaceRef = useRef(null)
   const videoRef = useRef(null)
   const registerVideoElement = useCallback((node) => {
@@ -137,6 +139,71 @@ export default function StatusQuickView({
     statusId: null,
     remaining: 0,
     startedAt: 0,
+  })
+
+  const handleViewerBack = useCallback(() => {
+    if (shareOpen) {
+      setShareOpen(false)
+      return
+    }
+
+    if (deleteOpen) {
+      setDeleteOpen(false)
+      return
+    }
+
+    if (viewersOpen) {
+      setViewersOpen(false)
+      return
+    }
+
+    if (menuOpen) {
+      setMenuOpen(false)
+      return
+    }
+
+    if (emojiPickerOpen) {
+      setEmojiPickerOpen(false)
+      return
+    }
+
+    if (replyFocused) {
+      replyInputRef.current?.blur()
+      setReplyFocused(false)
+      return
+    }
+
+    onClose()
+  }, [
+    deleteOpen,
+    emojiPickerOpen,
+    menuOpen,
+    onClose,
+    replyFocused,
+    shareOpen,
+    viewersOpen,
+  ])
+
+  // Cada subpanel del visor se cierra primero; el visor completo se cierra al
+  // final. El gesto de borde arrastra solo el panel visible en ese momento.
+  useBackOverlay(true, handleViewerBack, {
+    kind: 'viewer',
+    getElement: () => {
+      const root = viewerRef.current
+      if (!root) return null
+      if (shareOpen || viewersOpen) {
+        return root.querySelector('.status-viewer__sheet-backdrop')
+      }
+      if (deleteOpen) {
+        return root.querySelector('.status-viewer__confirm-backdrop')
+      }
+      if (menuOpen) {
+        return root.querySelector('.status-viewer__menu-backdrop')
+      }
+      if (emojiPickerOpen) return emojiPopRef.current
+      if (replyFocused) return null
+      return root
+    },
   })
 
   const activeIndex = Math.min(index, viewerList.length - 1)
@@ -765,6 +832,7 @@ export default function StatusQuickView({
 
   return (
     <div
+      ref={viewerRef}
       className={`status-viewer ${isTextOnly ? 'is-text' : 'is-media'} ${
         isVideo ? 'is-video' : ''
       } ${playbackPaused ? 'is-paused' : ''} ${

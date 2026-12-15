@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Ban,
   Check,
@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 import { mapProfileToContact } from '../services/messaging'
 import { CONNECTION } from '../services/follows'
 import { connectionForStore, isVideoMessage } from '../utils/chat'
@@ -54,7 +55,9 @@ function profileContact(profile, stores) {
 function messagePreview(message) {
   if (!message) return 'Sin mensajes todavía'
   if (message.kind === 'audio') return 'Nota de voz'
-  if (message.kind === 'image') return 'Foto'
+  if (message.kind === 'image') {
+    return message.statusMeta?.mediaType === 'sticker' ? 'Sticker' : 'Foto'
+  }
   if (message.kind === 'nudge') return 'Zumbido'
   if (isVideoMessage(message)) return 'Vídeo'
   return message.text || 'Mensaje'
@@ -124,17 +127,87 @@ export default function VetoedPanel({ onClose }) {
   const [deletingId, setDeletingId] = useState(null)
   const [unblockingId, setUnblockingId] = useState(null)
   const [actionsFor, setActionsFor] = useState(null)
+  const actionsRef = useRef(null)
+  const confirmingRef = useRef(null)
+  const confirmDeleteRef = useRef(null)
+  const confirmBlockRef = useRef(null)
+
+  useBackOverlay(Boolean(actionsFor), () => setActionsFor(null), {
+    kind: 'sheet',
+    getElement: () => actionsRef.current,
+  })
+
+  useBackOverlay(
+    Boolean(confirming),
+    () => {
+      if (!busy) setConfirming(null)
+    },
+    {
+      kind: 'sheet',
+      getElement: () => confirmingRef.current,
+      canBack: () => !busy,
+    },
+  )
+
+  useBackOverlay(
+    Boolean(confirmDelete),
+    () => {
+      if (!deletingForever) setConfirmDelete(null)
+    },
+    {
+      kind: 'sheet',
+      getElement: () => confirmDeleteRef.current,
+      canBack: () => !deletingForever,
+    },
+  )
+
+  useBackOverlay(
+    Boolean(confirmBlock),
+    () => {
+      if (!blocking) setConfirmBlock(null)
+    },
+    {
+      kind: 'sheet',
+      getElement: () => confirmBlockRef.current,
+      canBack: () => !blocking,
+    },
+  )
 
   useEffect(() => {
-    if (!actionsFor) return undefined
+    if (!actionsFor && !confirming && !confirmDelete && !confirmBlock) {
+      return undefined
+    }
 
     function handleKeyDown(event) {
-      if (event.key === 'Escape') setActionsFor(null)
+      if (event.key !== 'Escape') return
+      if (actionsFor) {
+        setActionsFor(null)
+        return
+      }
+      if (confirming && !busy) {
+        setConfirming(null)
+        return
+      }
+      if (confirmDelete && !deletingForever) {
+        setConfirmDelete(null)
+        return
+      }
+      if (confirmBlock && !blocking) {
+        setConfirmBlock(null)
+      }
     }
 
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [actionsFor])
+  }, [
+    actionsFor,
+    blocking,
+    busy,
+    confirmBlock,
+    confirmDelete,
+    confirming,
+    deletingForever,
+  ])
 
   const blockedIds = useMemo(
     () => new Set(blockedUsers.map((contact) => contact.id)),
@@ -728,7 +801,9 @@ export default function VetoedPanel({ onClose }) {
         subtitle="Tu lista de contactos que esperan respuesta"
         onClose={onClose}
         className="sheet--vetoed msn-sheet"
-        escapeDisabled={Boolean(actionsFor)}
+        escapeDisabled={Boolean(
+          actionsFor || confirming || confirmDelete || confirmBlock,
+        )}
       >
         <div className="sheet__body vetoed-panel msn-veto">
           <div className="msn-veto__bar">
@@ -984,6 +1059,7 @@ export default function VetoedPanel({ onClose }) {
 
       {actionsFor && (
         <div
+          ref={actionsRef}
           className="veto-confirm-backdrop msn-actions-backdrop"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) closeActions()
@@ -1049,6 +1125,7 @@ export default function VetoedPanel({ onClose }) {
 
       {confirming && (
         <div
+          ref={confirmingRef}
           className="veto-confirm-backdrop msn-confirm-backdrop"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !busy) {
@@ -1118,6 +1195,7 @@ export default function VetoedPanel({ onClose }) {
       )}
       {confirmDelete && (
         <div
+          ref={confirmDeleteRef}
           className="veto-confirm-backdrop msn-confirm-backdrop"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !deletingForever) {
@@ -1179,6 +1257,7 @@ export default function VetoedPanel({ onClose }) {
 
       {confirmBlock && (
         <div
+          ref={confirmBlockRef}
           className="veto-confirm-backdrop msn-confirm-backdrop"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !blocking) {

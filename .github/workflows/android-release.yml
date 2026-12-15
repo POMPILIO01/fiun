@@ -121,9 +121,9 @@ jobs:
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
             - Arranque directo con la entrada de la app en el bundle principal: sin esperas de chunks ni destellos blancos.
-            - Caché de vistas por área: Chat, Estados, Tiendas y Herramientas se pre-montan en tiempo libre y se conservan en memoria al cambiar de pestaña.
-            - Fondo de la app siempre sólido en el contenedor base y en la ventana nativa del WebView (claro u oscuro), sin huecos blancos.
-            - Animaciones, vídeos y temporizadores de las pestañas ocultas se pausan para mantener la fluidez en teléfonos de gama baja.
+            - Vista base de Chats siempre pintada debajo de Chat, Estados y Tiendas: el retroceso por el borde revela la pantalla real sin huecos ni parpadeos.
+            - Solo se montan la vista base y la vista activa, con `transform` y `opacity` ligeros por GPU y sin `backdrop-filter: blur()`.
+            - Animaciones, vídeos y temporizadores de la vista base se pausan en segundo plano para mantener la fluidez en teléfonos de gama baja.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

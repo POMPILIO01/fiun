@@ -1,10 +1,13 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { memo, useEffect, useId, useRef, useState } from 'react'
+import { useBackOverlay } from '../hooks/useBackOverlay'
+
 import {
   Camera,
   Images,
   Loader2,
   Send,
   Trash2,
+  Type,
   Video,
   X,
 } from 'lucide-react'
@@ -19,8 +22,10 @@ const CAPTION_MAX = 1000
 /**
  * Escenario del archivo activo. Se monta con `key` por elemento para que solo
  * exista una URL de objeto (la del archivo visible) y se libere al cambiar.
+ * Está memorizado para que escribir el pie no vuelva a renderizar ni a tocar
+ * la foto o el vídeo que se está mostrando.
  */
-function MediaPreviewStage({
+const MediaPreviewStage = memo(function MediaPreviewStage({
   item,
   detail,
   isVideo,
@@ -45,7 +50,12 @@ function MediaPreviewStage({
   const stageUrl = sourceUrl || localUrl
 
   return (
-    <div className="media-preview__stage">
+    <div
+      className={`media-preview__stage ${
+        isVideo ? 'is-video' : 'is-image'
+      }`.trim()}
+      data-kind={isVideo ? 'video' : 'image'}
+    >
       {isVideo ? (
         stageUrl ? (
           <div className="media-preview__video-wrap">
@@ -96,7 +106,71 @@ function MediaPreviewStage({
       <span className="media-preview__meta">{detail}</span>
     </div>
   )
-}
+})
+
+/**
+ * Miniatura memorizada: al escribir el pie solo se actualiza el editor; las
+ * demás miniaturas conservan sus props y no se vuelven a renderizar.
+ */
+const MediaPreviewThumb = memo(function MediaPreviewThumb({
+  item,
+  index,
+  active,
+  thumb,
+  sending,
+  total,
+  onSelect,
+}) {
+  const isVideo = item.kind === 'video'
+
+  return (
+    <button
+      type="button"
+      className={`media-preview__thumb ${active ? 'is-active' : ''}`.trim()}
+      onClick={() => onSelect?.(index)}
+      disabled={sending}
+      aria-pressed={active}
+      aria-label={`Ver archivo ${index + 1} de ${total}: ${
+        isVideo ? 'video' : 'foto'
+      }${active ? ' (en vista previa)' : ''}`}
+      title={`${index + 1}. ${isVideo ? 'Video' : 'Foto'}`}
+    >
+      {isVideo ? (
+        thumb ? (
+          <>
+            <img
+              src={thumb}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              decoding="async"
+            />
+            <span className="media-preview__thumb-play" aria-hidden="true">
+              <Video size={13} />
+            </span>
+          </>
+        ) : (
+          <span className="media-preview__thumb-video" aria-hidden="true">
+            <Video size={18} />
+          </span>
+        )
+      ) : thumb ? (
+        <img
+          src={thumb}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          decoding="async"
+        />
+      ) : (
+        <span className="media-preview__thumb-skeleton" aria-hidden="true" />
+      )}
+      <span className="media-preview__thumb-order" aria-hidden="true">
+        {index + 1}
+      </span>
+    </button>
+  )
+})
 
 export default function ChatMediaPreview({
   items = [],
@@ -108,19 +182,36 @@ export default function ChatMediaPreview({
   onSelect,
   onRemove,
 }) {
-  const [caption, setCaption] = useState('')
+  // Cada archivo guarda su propio pie por id (sin copiarlo a los demás).
+  // Al cambiar de miniatura el campo lee directamente el pie de ese archivo.
+  const [captions, setCaptions] = useState({})
   const [thumbs, setThumbs] = useState({})
   const thumbsRef = useRef(new Map())
   const titleId = useId()
+  const overlayRef = useRef(null)
   const inputRef = useRef(null)
+
+  useBackOverlay(
+    true,
+    () => {
+      if (!sending) onClose?.()
+    },
+    {
+      kind: 'sheet',
+      getElement: () => overlayRef.current,
+      canBack: () => !sending,
+    },
+  )
 
   const total = items.length
   const safeIndex = total
     ? Math.min(Math.max(Number(activeIndex) || 0, 0), total - 1)
     : 0
   const activeItem = items[safeIndex] ?? null
+  const activeId = activeItem?.id ?? ''
   const isVideo = activeItem?.kind === 'video'
   const multi = total > 1
+  const caption = captions[activeId] ?? ''
 
   useEffect(() => {
     function handleKeyDown(event) {
@@ -174,10 +265,20 @@ export default function ChatMediaPreview({
     if (event.target === event.currentTarget && !sending) onClose?.()
   }
 
+  function handleCaptionChange(event) {
+    if (!activeId) return
+    const value = event.target.value.slice(0, CAPTION_MAX)
+    setCaptions((previous) =>
+      previous[activeId] === value
+        ? previous
+        : { ...previous, [activeId]: value },
+    )
+  }
+
   function handleSubmit(event) {
     event.preventDefault()
     if (sending || total === 0) return
-    onSend?.(caption.trim())
+    onSend?.(items.map((item) => captions[item.id] ?? ''))
   }
 
   const resolution = String(activeItem.resolution ?? '').trim()
@@ -195,7 +296,7 @@ export default function ChatMediaPreview({
       ? `Enviando ${progressCurrent} de ${total} en orden…`
       : 'Enviando…'
     : multi
-      ? `${total} archivos seleccionados · en orden`
+      ? `${total} archivos seleccionados · pie individual por archivo`
       : isVideo
         ? 'Video listo para enviar'
         : 'Foto lista para enviar'
@@ -209,6 +310,7 @@ export default function ChatMediaPreview({
 
   return (
     <div
+      ref={overlayRef}
       className="media-preview-overlay"
       role="presentation"
       onMouseDown={handleBackdrop}
@@ -285,99 +387,60 @@ export default function ChatMediaPreview({
               const active = index === safeIndex
               const thumb = item.thumbnailUrl || thumbs[item.id] || ''
               return (
-                <button
+                <MediaPreviewThumb
                   key={item.id}
-                  type="button"
-                  className={`media-preview__thumb ${
-                    active ? 'is-active' : ''
-                  }`.trim()}
-                  onClick={() => onSelect?.(index)}
-                  disabled={sending}
-                  aria-pressed={active}
-                  aria-label={`Ver archivo ${index + 1} de ${total}: ${
-                    item.kind === 'video' ? 'video' : 'foto'
-                  }${active ? ' (en vista previa)' : ''}`}
-                  title={`${index + 1}. ${
-                    item.kind === 'video' ? 'Video' : 'Foto'
-                  }`}
-                >
-                  {item.kind === 'video' ? (
-                    thumb ? (
-                      <>
-                        <img
-                          src={thumb}
-                          alt=""
-                          aria-hidden="true"
-                          draggable={false}
-                          decoding="async"
-                        />
-                        <span
-                          className="media-preview__thumb-play"
-                          aria-hidden="true"
-                        >
-                          <Video size={13} />
-                        </span>
-                      </>
-                    ) : (
-                      <span
-                        className="media-preview__thumb-video"
-                        aria-hidden="true"
-                      >
-                        <Video size={18} />
-                      </span>
-                    )
-                  ) : thumb ? (
-                    <img
-                      src={thumb}
-                      alt=""
-                      aria-hidden="true"
-                      draggable={false}
-                      decoding="async"
-                    />
-                  ) : (
-                    <span
-                      className="media-preview__thumb-skeleton"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span
-                    className="media-preview__thumb-order"
-                    aria-hidden="true"
-                  >
-                    {index + 1}
-                  </span>
-                </button>
+                  item={item}
+                  index={index}
+                  total={total}
+                  active={active}
+                  thumb={thumb}
+                  sending={sending}
+                  onSelect={onSelect}
+                />
               )
             })}
           </div>
         )}
 
         <div className="media-preview__compose">
+          <div className="media-preview__compose-head">
+            <span className="media-preview__compose-title">
+              <Type size={12} aria-hidden="true" />
+              {isVideo ? 'Pie del vídeo' : 'Pie de la foto'}
+              {multi ? ` ${safeIndex + 1} de ${total}` : ''}
+            </span>
+            <span className="media-preview__compose-note">
+              {multi ? 'Solo para este archivo' : 'Opcional'}
+            </span>
+          </div>
           <label className="sr-only" htmlFor={`${titleId}-caption`}>
             {multi
-              ? 'Añadir texto a los archivos seleccionados'
+              ? `Pie de foto o vídeo del archivo ${safeIndex + 1} de ${total}`
               : 'Añadir texto al mensaje'}
           </label>
-          <textarea
-            ref={inputRef}
-            id={`${titleId}-caption`}
-            className="media-preview__caption"
-            value={caption}
-            onChange={(event) =>
-              setCaption(event.target.value.slice(0, CAPTION_MAX))
-            }
-            placeholder={
-              multi
-                ? 'Añade un texto (opcional) para los archivos…'
-                : 'Añade un texto (opcional)…'
-            }
-            rows={2}
-            maxLength={CAPTION_MAX}
-            disabled={sending}
-          />
-          <span className="media-preview__count" aria-hidden="true">
-            {caption.length}/{CAPTION_MAX}
-          </span>
+          <div
+            className="media-preview__compose-body"
+            key={activeItem.id}
+          >
+            <textarea
+              ref={inputRef}
+              id={`${titleId}-caption`}
+              className="media-preview__caption"
+              value={caption}
+              onChange={handleCaptionChange}
+              placeholder={
+                multi
+                  ? 'Escribe un pie para este archivo (opcional)…'
+                  : 'Añade un texto (opcional)…'
+              }
+              rows={2}
+              maxLength={CAPTION_MAX}
+              disabled={sending}
+            />
+            <span className="media-preview__count" aria-hidden="true">
+              {caption.length}/{CAPTION_MAX}
+            </span>
+          </div>
         </div>
 
         <footer className="media-preview__foot">

@@ -82,7 +82,13 @@ import {
   uploadChatImage,
   uploadChatVideo,
 } from '../services/messaging'
+import {
+  cacheChatMediaFromBlob,
+  prefetchChatMedia,
+} from '../services/chatMediaCache'
 import { composeShareBody } from '../services/shareTarget'
+import { prepareStickerFile } from '../services/stickerStore'
+import { cleanStickerLabel, isStickerFile } from '../utils/stickerImport'
 import {
   beginOfflineSession,
   buildOfflineSnapshot,
@@ -162,6 +168,8 @@ import {
 } from '../services/statuses'
 import { normalizeText } from '../utils/format'
 import {
+  albumFromStatusMeta,
+  albumStatusMeta,
   incomingMessagePreview,
   isVideoMessage,
   isViewingChatFromSender,
@@ -181,6 +189,10 @@ import {
   getNotificationSoundPresetId,
   preloadNotificationSound,
 } from '../utils/notificationSound'
+import {
+  handleOverlayPopState,
+  markProgrammaticHistoryBack,
+} from '../utils/backNavigation'
 import { afterPaint, scheduleIdle } from '../utils/scheduling'
 import {
   buildStatusMessageMeta,
@@ -1090,6 +1102,7 @@ async function submitQueuedMessage(item, file, userId) {
       replyToId,
       forwarded,
       forwardQuote,
+      statusMeta: item.statusMeta ?? null,
     })
   }
 
@@ -1113,6 +1126,7 @@ async function submitQueuedMessage(item, file, userId) {
       replyToId,
       forwarded,
       forwardQuote,
+      album: albumFromStatusMeta(meta),
     })
   }
 
@@ -1121,6 +1135,90 @@ async function submitQueuedMessage(item, file, userId) {
     forwarded,
     forwardQuote,
   })
+}
+
+/**
+ * Guarda en la caché local del teléfono el archivo que se acaba de enviar,
+ * asociado a la URL real de Supabase. Así el remitente conserva sus fotos,
+ * notas de voz, vídeos y archivos disponibles sin conexión y no tiene que
+ * descargarlos otra vez.
+ */
+function cacheSentChatMedia(message, file) {
+  if (!message?.attachmentUrl || !(file instanceof Blob)) return null
+
+  const meta = message.statusMeta ?? {}
+  const mime = String(meta.mimeType || file.type || '').toLowerCase()
+  const kind =
+    message.kind === 'audio'
+      ? 'audio'
+      : message.kind === 'image'
+        ? 'image'
+        : meta.mediaType === 'video' || mime.startsWith('video/')
+          ? 'video'
+          : 'file'
+
+  return cacheChatMediaFromBlob(message.attachmentUrl, file, {
+    kind,
+    mime: meta.mimeType || file.type || '',
+    fileName: meta.fileName || file.name || '',
+  }).catch(() => false)
+}
+
+/**
+ * Selecciona fotos y notas de voz recientes para precargarlas en tiempo libre
+ * y que el chat se pueda abrir sin conexión. Los vídeos y archivos pesados no
+ * se descargan solos para cuidar datos, batería y almacenamiento.
+ */
+function chatMediaPrefetchCandidates(conversations, limit = 48) {
+  if (!Array.isArray(conversations) || conversations.length === 0) return []
+
+  const ordered = conversations
+    .map((conversation) => {
+      const messages = Array.isArray(conversation.messages)
+        ? conversation.messages
+        : []
+      const last = messages[messages.length - 1]
+      return {
+        messages,
+        time: new Date(last?.sentAt ?? 0).getTime() || 0,
+      }
+    })
+    .sort((first, second) => second.time - first.time)
+
+  const candidates = []
+  const seen = new Set()
+
+  for (const conversation of ordered) {
+    let perConversation = 0
+
+    for (
+      let index = conversation.messages.length - 1;
+      index >= 0 && perConversation < 12 && candidates.length < limit;
+      index -= 1
+    ) {
+      const message = conversation.messages[index]
+      if (!message || message.pending || message.failed) continue
+
+      const kind =
+        message.kind === 'image'
+          ? 'image'
+          : message.kind === 'audio'
+            ? 'audio'
+            : null
+      if (!kind) continue
+
+      const url = String(message.attachmentUrl ?? '').trim()
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) continue
+
+      seen.add(url)
+      candidates.push({ url, kind })
+      perConversation += 1
+    }
+
+    if (candidates.length >= limit) break
+  }
+
+  return candidates
 }
 
 /** Traduce errores crudos de Postgres/Supabase a algo entendible. */
@@ -1664,13 +1762,18 @@ export function AppProvider({ children, authUser = null }) {
     )
   }, [])
 
-  const currentNavigationRef = useRef(
+  const [initialNavigation] = useState(() =>
     normalizeNavigation({
       ...BASE_NAVIGATION,
       activeTab: 'chats',
       activeConversationId: bootCache.activeConversationId,
     }),
   )
+  const currentNavigationRef = useRef(initialNavigation)
+  // Copia en memoria de la pila de historial por profundidad. Permite aplicar
+  // el retroceso de forma síncrona (sin esperar al popstate asíncrono) para
+  // que la vista destino ya esté montada cuando termina el gesto de borde.
+  const navigationStackRef = useRef([initialNavigation])
   const pendingTabRef = useRef(null)
   const remoteConversationIdsRef = useRef(
     new Set(bootCache.conversations.map((conversation) => conversation.id)),
@@ -1873,6 +1976,9 @@ export function AppProvider({ children, authUser = null }) {
         '',
       )
 
+      const stack = navigationStackRef.current
+      stack.length = nextDepth + 1
+      stack[nextDepth] = next
       currentNavigationRef.current = next
       applyNavigation(next)
     },
@@ -1883,12 +1989,39 @@ export function AppProvider({ children, authUser = null }) {
     const depth = Number(window.history.state?.fiun?.depth ?? 0)
 
     if (depth > 0) {
+      const stack = navigationStackRef.current
+      const previous = stack[depth - 1]
+
+      if (previous) {
+        stack.length = depth
+        applyNavigation(previous)
+      }
+
+      markProgrammaticHistoryBack()
       window.history.back()
       return
     }
 
-    currentNavigationRef.current = BASE_NAVIGATION
-    applyNavigation(BASE_NAVIGATION)
+    const next = normalizeNavigation(BASE_NAVIGATION)
+    navigationStackRef.current = [next]
+    currentNavigationRef.current = next
+    applyNavigation(next)
+
+    try {
+      const currentState =
+        window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : {}
+      window.history.replaceState(
+        {
+          ...currentState,
+          fiun: { depth: 0, snapshot: next },
+        },
+        '',
+      )
+    } catch {
+      // Si el historial no está disponible, la vista ya volvió igualmente.
+    }
   }, [applyNavigation])
 
   useEffect(() => {
@@ -1909,16 +2042,22 @@ export function AppProvider({ children, authUser = null }) {
     )
 
     function handlePopState(event) {
+      if (handleOverlayPopState(event)) return
+
       const snapshot = normalizeNavigation(
         event.state?.fiun?.snapshot ?? BASE_NAVIGATION,
       )
+      const depth = Number(event.state?.fiun?.depth ?? 0)
+      const stack = navigationStackRef.current
+      stack.length = depth + 1
+      stack[depth] = snapshot
       applyNavigation(snapshot)
 
       const pendingTab = pendingTabRef.current
       if (!pendingTab) return
 
-      const depth = Number(event.state?.fiun?.depth ?? 0)
       if (depth > 0) {
+        markProgrammaticHistoryBack()
         window.history.go(-depth)
         return
       }
@@ -1926,6 +2065,7 @@ export function AppProvider({ children, authUser = null }) {
       pendingTabRef.current = null
       const next = normalizeNavigation({ activeTab: pendingTab })
       window.history.replaceState({ fiun: { depth: 0, snapshot: next } }, '')
+      navigationStackRef.current = [next]
       currentNavigationRef.current = next
       applyNavigation(next)
     }
@@ -2186,16 +2326,19 @@ export function AppProvider({ children, authUser = null }) {
 
         if (!active) return
 
-        if (pending.length > 0) {
-          replacePendingQueue(pending)
-          await hydratePendingAttachments(pending)
-        }
-
+        // La «foto» se aplica antes de hidratar los adjuntos pendientes: así
+        // las URL temporales de los archivos de la cola no se sobrescriben
+        // con la copia del snapshot (que no guarda URL blob:).
         if (snapshot && !networkFetchedRef.current) {
           const isNewer =
             (snapshot.savedAt ?? 0) >= (cachedSnapshot?.savedAt ?? 0)
 
           if (isNewer) applyCachedSnapshot(snapshot)
+        }
+
+        if (pending.length > 0) {
+          replacePendingQueue(pending)
+          await hydratePendingAttachments(pending)
         }
       } catch {
         // Sin IndexedDB seguimos con la copia de localStorage.
@@ -2221,12 +2364,39 @@ export function AppProvider({ children, authUser = null }) {
   ])
 
   // Guarda contactos, conversaciones, estados y seguimientos con un pequeño
-  // retardo para no escribir en cada render.
+  // retardo para no escribir en cada render. Al ocultar o cerrar la app se
+  // escribe de inmediato para no perder los últimos mensajes si el teléfono
+  // mata el WebView en segundo plano.
   useEffect(() => {
     if (!cacheUserId || !cacheReady) return undefined
 
     const immediate = flushCacheNowRef.current
     flushCacheNowRef.current = false
+
+    function persistSnapshot() {
+      const snapshot = buildOfflineSnapshot({
+        userId: cacheUserId,
+        contacts: stores,
+        conversations,
+        statuses,
+        followStates,
+        followRequests,
+        followContacts,
+        blockedUsers,
+      })
+
+      writeCachedSnapshot(cacheUserId, snapshot, {
+        normalized: true,
+      }).catch(() => {})
+    }
+
+    function handlePageHide() {
+      persistSnapshot()
+    }
+
+    function handleVisibility() {
+      if (document.visibilityState === 'hidden') persistSnapshot()
+    }
 
     let cancelIdle = null
     const timer = window.setTimeout(
@@ -2235,20 +2405,13 @@ export function AppProvider({ children, authUser = null }) {
         // se hace en tiempo libre para no congelar la lista al arrancar.
         cancelIdle = scheduleIdle(
           () => {
-            const snapshot = buildOfflineSnapshot({
-              userId: cacheUserId,
-              contacts: stores,
-              conversations,
-              statuses,
-              followStates,
-              followRequests,
-              followContacts,
-              blockedUsers,
-            })
+            persistSnapshot()
 
-            writeCachedSnapshot(cacheUserId, snapshot, {
-              normalized: true,
-            }).catch(() => {})
+            // Descarga en segundo plano, de una en una, las fotos y notas de
+            // voz recientes para que el chat esté disponible sin conexión.
+            if (remoteUserId) {
+              prefetchChatMedia(chatMediaPrefetchCandidates(conversations))
+            }
           },
           { timeout: 1600 },
         )
@@ -2256,9 +2419,14 @@ export function AppProvider({ children, authUser = null }) {
       immediate ? 0 : 750,
     )
 
+    window.addEventListener('pagehide', handlePageHide)
+    document.addEventListener('visibilitychange', handleVisibility)
+
     return () => {
       window.clearTimeout(timer)
       cancelIdle?.()
+      window.removeEventListener('pagehide', handlePageHide)
+      document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [
     blockedUsers,
@@ -2268,6 +2436,7 @@ export function AppProvider({ children, authUser = null }) {
     followContacts,
     followRequests,
     followStates,
+    remoteUserId,
     statuses,
     stores,
   ])
@@ -2665,8 +2834,9 @@ export function AppProvider({ children, authUser = null }) {
       ? nativeAppActiveRef.current && document.visibilityState === 'visible'
       : document.visibilityState === 'visible'
 
-    // Si la persona ya está dentro de este chat, no se muestra banner ni
-    // sacudida: solo un aviso suave y el contador del propio hilo.
+    // Si la persona ya está dentro de este chat, el zumbido se ejecuta
+    // completo (sonido/vibración + sacudida) sin banner flotante ni aviso
+    // suave. Los mensajes normales conservan su filtro de chat activo.
     const viewingChat =
       appVisible &&
       isViewingChatFromSender(
@@ -2676,8 +2846,8 @@ export function AppProvider({ children, authUser = null }) {
       )
 
     if (viewingChat) {
+      triggerNudgeEffect({ native: isNativeApp })
       if (isNativeApp) clearPendingNudge(message.id)
-      playReceiveBeep(0.38)
       return
     }
 
@@ -2980,6 +3150,9 @@ export function AppProvider({ children, authUser = null }) {
       )
 
       if (viewingChat) {
+        // El sonido y la vibración ya los ejecutó el proceso nativo; al abrir
+        // directamente el chat del remitente todavía debe sacudirse la pantalla.
+        shakeScreen()
         window.clearTimeout(nudgeTimerRef.current)
         nudgeTimerRef.current = window.setTimeout(() => {
           nudgeSeenRef.current.clear()
@@ -4179,6 +4352,7 @@ export function AppProvider({ children, authUser = null }) {
 
       if (depth > 0) {
         pendingTabRef.current = nextTab
+        markProgrammaticHistoryBack()
         window.history.go(-depth)
         return
       }
@@ -5326,11 +5500,19 @@ export function AppProvider({ children, authUser = null }) {
           }
 
           const row = await submitQueuedMessage(item, file, remoteUserId)
+          const message = mapMessage(row)
+
+          // Antes de borrar la copia de la cola, el archivo se guarda en la
+          // caché multimedia del chat: el mensaje enviado sigue disponible sin
+          // conexión y la burbuja no parpadea al pasar a «Enviado».
+          if (file && message.attachmentUrl) {
+            await cacheSentChatMedia(message, file)
+          }
 
           replacePendingWithServerMessage(
             item.conversationId,
             item.id,
-            mapMessage(row),
+            message,
           )
           forgetPendingMessage(item.id)
           sent += 1
@@ -5556,6 +5738,7 @@ export function AppProvider({ children, authUser = null }) {
             replyToId,
           })
           const message = mapMessage(row)
+          cacheSentChatMedia(message, file)
 
           setConversations((previous) =>
             previous.map((conversation) => {
@@ -5622,12 +5805,30 @@ export function AppProvider({ children, authUser = null }) {
     async (
       conversationId,
       file,
-      { replyToId = null, caption = '', silent = false } = {},
+      {
+        replyToId = null,
+        caption = '',
+        silent = false,
+        album = null,
+        stickerMeta = null,
+      } = {},
     ) => {
       if (!conversationId || !file) return false
 
+      const isSticker = Boolean(stickerMeta)
       const captionText = String(caption ?? '').trim().slice(0, 1000)
-      const body = captionText || 'Foto'
+      const body = isSticker ? 'Sticker' : captionText || 'Foto'
+      const statusMeta = isSticker
+        ? {
+            mediaType: 'sticker',
+            sticker: true,
+            stickerId: String(stickerMeta.id ?? '').slice(0, 120),
+            stickerLabel: String(stickerMeta.label ?? 'Sticker')
+              .trim()
+              .slice(0, 60) || 'Sticker',
+          }
+        : albumStatusMeta(album)
+      const noun = isSticker ? 'sticker' : 'foto'
 
       if (remoteUserId) {
         let prepared = file
@@ -5636,6 +5837,7 @@ export function AppProvider({ children, authUser = null }) {
           queuePendingAttachment(conversationId, prepared, {
             kind: 'image',
             text: body,
+            statusMeta,
             replyToId,
           })
         }
@@ -5644,7 +5846,9 @@ export function AppProvider({ children, authUser = null }) {
           queueImage()
           if (!silent) {
             showToast(
-              'Sin conexión. La foto quedó pendiente y se enviará al reconectar.',
+              isSticker
+                ? 'Sin conexión. El sticker quedó pendiente y se enviará al reconectar.'
+                : 'Sin conexión. La foto quedó pendiente y se enviará al reconectar.',
             )
           }
           return true
@@ -5654,7 +5858,9 @@ export function AppProvider({ children, authUser = null }) {
           // Las fotos de cámara y galería se envían originales (sin recortes
           // ni reducción de megapíxeles). Solo se convierten formatos no
           // compatibles o se ajusta el peso cuando supera el límite de subida.
-          prepared = await prepareChatImageForUpload(file)
+          prepared = isSticker
+            ? file
+            : await prepareChatImageForUpload(file)
           const imageUrl = await uploadChatImage(
             remoteUserId,
             conversationId,
@@ -5664,8 +5870,10 @@ export function AppProvider({ children, authUser = null }) {
             imageUrl,
             body,
             replyToId,
+            statusMeta,
           })
           const message = mapMessage(row)
+          cacheSentChatMedia(message, prepared)
 
           setConversations((previous) =>
             previous.map((conversation) => {
@@ -5691,7 +5899,7 @@ export function AppProvider({ children, authUser = null }) {
             queueImage()
             if (!silent) {
               showToast(
-                'No se pudo enviar la foto. Quedó pendiente y se reintentará.',
+                `No se pudo enviar el ${noun}. Quedó pendiente y se reintentará.`,
               )
             }
             return true
@@ -5699,8 +5907,7 @@ export function AppProvider({ children, authUser = null }) {
 
           if (!silent) {
             showToast(
-              error?.message ||
-                'No se pudo enviar la foto. Inténtalo de nuevo.',
+              error?.message || `No se pudo enviar el ${noun}. Inténtalo de nuevo.`,
             )
           }
           return false
@@ -5713,6 +5920,7 @@ export function AppProvider({ children, authUser = null }) {
         text: body,
         kind: 'image',
         attachmentUrl: URL.createObjectURL(file),
+        statusMeta,
         replyToId,
         sentAt: new Date().toISOString(),
         status: 'sent',
@@ -5731,11 +5939,24 @@ export function AppProvider({ children, authUser = null }) {
     [currentUser.id, queuePendingAttachment, remoteUserId, showToast],
   )
 
+  const sendStickerMessage = useCallback(
+    async (
+      conversationId,
+      file,
+      { replyToId = null, stickerId = '', label = 'Sticker' } = {},
+    ) =>
+      sendImageMessage(conversationId, file, {
+        replyToId,
+        stickerMeta: { id: stickerId, label },
+      }),
+    [sendImageMessage],
+  )
+
   const sendVideoMessage = useCallback(
     async (
       conversationId,
       file,
-      { replyToId = null, caption = '', silent = false } = {},
+      { replyToId = null, caption = '', silent = false, album = null } = {},
     ) => {
       if (!conversationId || !file) return false
 
@@ -5743,17 +5964,20 @@ export function AppProvider({ children, authUser = null }) {
       const mimeType = file.type || 'video/mp4'
       const captionText = String(caption ?? '').trim().slice(0, 1000)
       const body = captionText || 'Vídeo'
+      const albumFields = albumStatusMeta(album)
+      const statusMeta = {
+        mediaType: 'video',
+        fileName,
+        mimeType,
+        ...(albumFields ?? {}),
+      }
 
       if (remoteUserId) {
         const queueVideo = () => {
           queuePendingAttachment(conversationId, file, {
             kind: 'file',
             text: body,
-            statusMeta: {
-              mediaType: 'video',
-              fileName,
-              mimeType,
-            },
+            statusMeta,
             replyToId,
           })
         }
@@ -5781,8 +6005,10 @@ export function AppProvider({ children, authUser = null }) {
             mimeType,
             mediaType: 'video',
             replyToId,
+            album,
           })
           const message = mapMessage(row)
+          cacheSentChatMedia(message, file)
 
           setConversations((previous) =>
             previous.map((conversation) => {
@@ -5830,11 +6056,7 @@ export function AppProvider({ children, authUser = null }) {
         text: body,
         kind: 'file',
         attachmentUrl: URL.createObjectURL(file),
-        statusMeta: {
-          mediaType: 'video',
-          fileName,
-          mimeType,
-        },
+        statusMeta,
         replyToId,
         sentAt: new Date().toISOString(),
         status: 'sent',
@@ -5892,6 +6114,7 @@ export function AppProvider({ children, authUser = null }) {
             replyToId,
           })
           const message = mapMessage(row)
+          cacheSentChatMedia(message, file)
 
           setConversations((previous) =>
             previous.map((conversation) => {
@@ -6217,8 +6440,11 @@ export function AppProvider({ children, authUser = null }) {
           let row
 
           if (message.kind === 'image' && message.attachmentUrl) {
+            const isSticker = message.statusMeta?.mediaType === 'sticker'
             row = await createImageMessage(conversation.id, remoteUserId, {
               imageUrl: message.attachmentUrl,
+              body: isSticker ? 'Sticker' : body,
+              statusMeta: isSticker ? message.statusMeta : null,
               forwarded: true,
               forwardQuote,
             })
@@ -6411,7 +6637,22 @@ export function AppProvider({ children, authUser = null }) {
           }
 
           for (const file of imageFiles) {
-            const sent = await sendImageMessage(conversation.id, file)
+            let sent
+            if (isStickerFile(file)) {
+              const label = cleanStickerLabel(file.name, 'Sticker')
+              let stickerFile = file
+              try {
+                stickerFile = await prepareStickerFile(file, { label })
+              } catch {
+                // Si no se puede optimizar, se envía el archivo original.
+              }
+              sent = await sendStickerMessage(conversation.id, stickerFile, {
+                stickerId: '',
+                label,
+              })
+            } else {
+              sent = await sendImageMessage(conversation.id, file)
+            }
             if (!sent) targetOk = false
           }
 
@@ -6470,6 +6711,7 @@ export function AppProvider({ children, authUser = null }) {
       remoteUserId,
       sendImageMessage,
       sendMessage,
+      sendStickerMessage,
       sendVideoMessage,
       showToast,
     ],
@@ -7638,6 +7880,7 @@ export function AppProvider({ children, authUser = null }) {
     sendMessage,
     sendNudge,
     sendNudgeToStore,
+    sendStickerMessage,
     sendVideoMessage,
     shareStatusesInCarousels,
     shareWithContacts,

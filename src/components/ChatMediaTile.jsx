@@ -1,9 +1,18 @@
 import { Play } from 'lucide-react'
+import useChatMediaSrc from '../hooks/useChatMediaSrc'
 import { useVideoMedia } from '../hooks/useVideoPoster'
 import { formatAudioTime } from '../utils/audio'
 
 function VideoGalleryTile({ item }) {
-  const media = useVideoMedia(`chat:${item.id || item.src}`, item.src)
+  const resolvedSrc = useChatMediaSrc(item.src, {
+    kind: 'video',
+    mode: 'none',
+  })
+  const media = useVideoMedia(
+    `chat:${item.id || item.src}`,
+    resolvedSrc,
+    Boolean(resolvedSrc),
+  )
   const durationLabel =
     media.duration > 0 ? formatAudioTime(media.duration) : ''
 
@@ -32,11 +41,21 @@ function VideoGalleryTile({ item }) {
   )
 }
 
+function ImageGalleryTile({ item }) {
+  const src = useChatMediaSrc(item.src, { kind: 'image', mode: 'auto' })
+
+  if (!src) {
+    return <span className="chat-media__skeleton" aria-hidden="true" />
+  }
+
+  return <img src={src} alt={item.alt} loading="lazy" />
+}
+
 /** Miniatura de la galería del chat: fotos normales y vídeos con póster real. */
 export default function ChatMediaTile({ item }) {
   if (item.kind === 'video') {
     return <VideoGalleryTile item={item} />
   }
 
-  return <img src={item.src} alt={item.alt} loading="lazy" />
+  return <ImageGalleryTile item={item} />
 }

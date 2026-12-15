@@ -26,6 +26,7 @@ import {
   Bell,
   BellOff,
   BellRing,
+  BookmarkPlus,
   Camera,
   EllipsisVertical,
   FileAudio,
@@ -44,18 +45,28 @@ import {
   ShieldAlert,
   Smile,
   Square,
+  Sticker,
   Trash2,
   Users,
   Video,
   X,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 import useVoiceRecorder from '../hooks/useVoiceRecorder'
 import { getChatBackground } from '../config/chatBackgrounds'
 import { MESSAGE_REACTIONS } from '../config/messageReactions'
+import { readChatMediaBlob } from '../services/chatMediaCache'
+import {
+  getStickerFile,
+  prepareStickerFile,
+  saveSavedSticker,
+} from '../services/stickerStore'
 import { formatAudioTime } from '../utils/audio'
+import { extractClipboardImageFiles } from '../utils/clipboardImages'
 import {
   PRESENCE_LABELS,
+  collapseAlbumMessages,
   groupMessagesByDay,
   isVideoMessage,
   messagePreview,
@@ -77,15 +88,47 @@ import MessageBubble from './MessageBubble'
 import MessagePreview from './MessagePreview'
 import Sheet from './Sheet'
 
+const loadStickerPanel = () => import('./StickerPanel')
 const ChatBackgroundSheet = lazy(() => import('./ChatBackgroundSheet'))
 const ForwardSheet = lazy(() => import('./ForwardSheet'))
 const ImageLightbox = lazy(() => import('./ImageLightbox'))
+const StickerPanel = lazy(loadStickerPanel)
 
 // Ventana visible inicial de mensajes: los más antiguos se cargan al pedirlo.
 const MESSAGE_PAGE_SIZE = 40
 
+function isStickerMessage(message) {
+  return message?.kind === 'image' && message?.statusMeta?.mediaType === 'sticker'
+}
+
+/** Obtiene el archivo real de un sticker del chat, desde caché local o red. */
+async function readStickerMessageBlob(message) {
+  const url = String(message?.attachmentUrl ?? '').trim()
+  if (!url) throw new Error('Este sticker no tiene archivo disponible.')
+
+  if (url.startsWith('blob:') || url.startsWith('data:')) {
+    const response = await fetch(url)
+    if (!response.ok) throw new Error('No se pudo leer el sticker.')
+    return response.blob()
+  }
+
+  const cached = await readChatMediaBlob(url)
+  if (cached) return cached
+
+  if (!isBrowserOnline()) {
+    throw new Error(
+      'Sin conexión. Abre el sticker con internet para poder guardarlo.',
+    )
+  }
+
+  const response = await fetch(url, { mode: 'cors', credentials: 'omit' })
+  if (!response.ok) throw new Error('No se pudo descargar el sticker.')
+  return response.blob()
+}
+
 function vetoedBody(message) {
   if (message.kind === 'audio') return 'Nota de voz'
+  if (isStickerMessage(message)) return 'Sticker'
   if (message.kind === 'image') return 'Foto'
   if (message.kind === 'nudge') return 'Zumbido'
   return messagePreview(message)
@@ -94,6 +137,7 @@ function vetoedBody(message) {
 /** Texto legible de un mensaje para la búsqueda y los resultados. */
 function searchMessageText(message) {
   if (message.kind === 'audio') return 'Nota de voz'
+  if (isStickerMessage(message)) return `Sticker ${message.statusMeta?.stickerLabel ?? ''}`
   if (message.kind === 'image') return 'Foto'
   if (message.kind === 'nudge') return 'Zumbido'
   if (message.kind === 'file') return messagePreview(message)
@@ -482,6 +526,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     sendImageMessage,
     sendMessage,
     sendNudge,
+    sendStickerMessage,
     sendVideoMessage,
     showToast,
     toggleConversationMute,
@@ -491,6 +536,8 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [viewerMessageId, setViewerMessageId] = useState(null)
   const [vetoedOpen, setVetoedOpen] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
+  const [stickerOpen, setStickerOpen] = useState(false)
+  const [stickerClosing, setStickerClosing] = useState(false)
   const [toolsOpen, setToolsOpen] = useState(false)
   const [cameraMenuOpen, setCameraMenuOpen] = useState(false)
   const [capturingMedia, setCapturingMedia] = useState(false)
@@ -501,6 +548,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [locating, setLocating] = useState(false)
   const [replyTarget, setReplyTarget] = useState(null)
   const [actionsMessage, setActionsMessage] = useState(null)
+  const [savingSticker, setSavingSticker] = useState(false)
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedMessageIds, setSelectedMessageIds] = useState(
     () => new Set(),
@@ -528,12 +576,18 @@ export default function ChatThread({ conversation, store, onBack }) {
   const galleryInputRef = useRef(null)
   const cameraWrapRef = useRef(null)
   const cameraBusyRef = useRef(false)
+  const pastingStickerRef = useRef(false)
   const mediaPreviewRef = useRef(null)
   const emojiPanelRef = useRef(null)
+  const stickerPanelRef = useRef(null)
+  const stickerCloseTimerRef = useRef(0)
   const toolsPanelRef = useRef(null)
   const toolsButtonRef = useRef(null)
   const menuRef = useRef(null)
   const menuButtonRef = useRef(null)
+  const threadSearchRef = useRef(null)
+  const cameraMenuRef = useRef(null)
+  const selectBarRef = useRef(null)
   const searchInputRef = useRef(null)
   const highlightTimerRef = useRef(0)
   const pinnedToBottomRef = useRef(true)
@@ -543,6 +597,105 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [initialMessageIds] = useState(
     () => new Set(conversation.messages.map((message) => message.id)),
   )
+
+  const dismissStickerPanel = useCallback(() => {
+    window.clearTimeout(stickerCloseTimerRef.current)
+    setStickerOpen(false)
+    setStickerClosing(false)
+  }, [])
+
+  // Salida ágil con transform/opacidad: primero se anima el panel y 150 ms
+  // después se desmonta para no dejar animaciones corriendo en la cuadrícula.
+  const closeStickerPanel = useCallback(() => {
+    window.clearTimeout(stickerCloseTimerRef.current)
+    setStickerClosing(true)
+    stickerCloseTimerRef.current = window.setTimeout(() => {
+      setStickerOpen(false)
+      setStickerClosing(false)
+    }, 150)
+  }, [])
+
+  const openStickerPanel = useCallback(() => {
+    window.clearTimeout(stickerCloseTimerRef.current)
+    setStickerClosing(false)
+    setStickerOpen(true)
+  }, [])
+
+  // Precarga el chunk de stickers en tiempo libre para que abrir la ventana
+  // desde "Opciones del chat" sea inmediato incluso en teléfonos de gama baja.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      loadStickerPanel().catch(() => {})
+    }, 700)
+    return () => {
+      window.clearTimeout(timer)
+      window.clearTimeout(stickerCloseTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!toolsOpen) return
+    loadStickerPanel().catch(() => {})
+  }, [toolsOpen])
+
+  const threadOverlayActive = Boolean(
+    emojiOpen ||
+      stickerOpen ||
+      toolsOpen ||
+      cameraMenuOpen ||
+      menuOpen ||
+      searchOpen ||
+      selectionMode,
+  )
+
+  useBackOverlay(
+    threadOverlayActive,
+    () => {
+      if (emojiOpen) {
+        setEmojiOpen(false)
+        return
+      }
+      if (stickerOpen) {
+        closeStickerPanel()
+        return
+      }
+      if (toolsOpen) {
+        setToolsOpen(false)
+        return
+      }
+      if (cameraMenuOpen) {
+        setCameraMenuOpen(false)
+        return
+      }
+      if (menuOpen) {
+        setMenuOpen(false)
+        return
+      }
+      if (searchOpen) {
+        setSearchOpen(false)
+        setSearchQuery('')
+        return
+      }
+      if (selectionMode) {
+        setSelectionMode(false)
+        setSelectedMessageIds(new Set())
+      }
+    },
+    {
+      kind: 'popover',
+      getElement: () => {
+        if (emojiOpen) return emojiPanelRef.current
+        if (stickerOpen) return stickerPanelRef.current
+        if (toolsOpen) return toolsPanelRef.current
+        if (cameraMenuOpen) return cameraMenuRef.current
+        if (menuOpen) return menuRef.current
+        if (searchOpen) return threadSearchRef.current
+        if (selectionMode) return selectBarRef.current
+        return null
+      },
+    },
+  )
+
   const hasDraft = Boolean(draft.trim())
   const isMuted = mutedConversationIds.has(conversation.id)
   const chatBackground = getChatBackground(
@@ -590,9 +743,27 @@ export default function ChatThread({ conversation, store, onBack }) {
   )
   const olderMessageCount = visibleMessages.length - renderedMessages.length
   const hasOlderMessages = olderMessageCount > 0
-  const messageGroups = useMemo(
-    () => groupMessagesByDay(renderedMessages),
+  const displayMessages = useMemo(
+    () => collapseAlbumMessages(renderedMessages),
     [renderedMessages],
+  )
+  const albumCoverByMessageId = useMemo(() => {
+    const map = new Map()
+
+    for (const message of displayMessages) {
+      if (!Array.isArray(message.albumItems) || message.albumItems.length < 2) {
+        continue
+      }
+      for (const item of message.albumItems) {
+        map.set(item.id, message.id)
+      }
+    }
+
+    return map
+  }, [displayMessages])
+  const messageGroups = useMemo(
+    () => groupMessagesByDay(displayMessages),
+    [displayMessages],
   )
   const selectableMessageIds = useMemo(
     () => visibleMessages.map((message) => message.id),
@@ -630,7 +801,8 @@ export default function ChatThread({ conversation, store, onBack }) {
       visibleMessages.filter(
         (message) =>
           Boolean(message.attachmentUrl) &&
-          (message.kind === 'image' || isVideoMessage(message)),
+          (message.kind === 'image' || isVideoMessage(message)) &&
+          message.statusMeta?.mediaType !== 'sticker',
       ),
     [visibleMessages],
   )
@@ -742,6 +914,28 @@ export default function ChatThread({ conversation, store, onBack }) {
       document.removeEventListener('keydown', handleKeyDown)
     }
   }, [emojiOpen])
+
+  useEffect(() => {
+    if (!stickerOpen) return undefined
+
+    function handlePointerDown(event) {
+      if (stickerPanelRef.current?.contains(event.target)) return
+      if (toolsButtonRef.current?.contains(event.target)) return
+      closeStickerPanel()
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') closeStickerPanel()
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [stickerOpen, closeStickerPanel])
 
   useEffect(() => {
     if (!toolsOpen) return undefined
@@ -948,10 +1142,12 @@ export default function ChatThread({ conversation, store, onBack }) {
       }
     }
 
-    const target = document.getElementById(`message-${focusMessageId}`)
+    const focusCoverId =
+      albumCoverByMessageId.get(focusMessageId) ?? focusMessageId
+    const target = document.getElementById(`message-${focusCoverId}`)
     if (target) {
       scrollBodyToMessage(body, target, { smooth: false })
-      highlightMessage(focusMessageId)
+      highlightMessage(focusCoverId)
       const distance = body.scrollHeight - body.scrollTop - body.clientHeight
       pinnedToBottomRef.current = distance <= 90
       ackChatFocus?.(chatFocus.id)
@@ -962,6 +1158,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     }
   }, [
     ackChatFocus,
+    albumCoverByMessageId,
     chatFocus,
     conversation.id,
     messageWindow,
@@ -1094,6 +1291,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     setReplyTarget(null)
     setToolsOpen(false)
     setEmojiOpen(false)
+    dismissStickerPanel()
   }
 
   function handleDraftChange(event) {
@@ -1112,6 +1310,83 @@ export default function ChatThread({ conversation, store, onBack }) {
   }
 
   const closeEmojiPanel = useCallback(() => setEmojiOpen(false), [])
+
+  const handleSendSticker = useCallback(
+    async (sticker) => {
+      const replyToId = replyTarget?.id ?? null
+      try {
+        const file = await getStickerFile(sticker)
+        const sent = await sendStickerMessage(conversation.id, file, {
+          replyToId,
+          stickerId: sticker.id,
+          label: sticker.label,
+        })
+        if (sent && replyToId) setReplyTarget(null)
+        return sent
+      } catch (error) {
+        showToast(error?.message || 'No se pudo preparar el sticker.')
+        return false
+      }
+    },
+    [conversation.id, replyTarget, sendStickerMessage, showToast],
+  )
+
+  // Pega una o varias imágenes del portapapeles como stickers ligeros (WebP
+  // de máximo 256 px) y las envía al chat.
+  const sendPastedStickerFiles = useCallback(
+    async (files) => {
+      if (!Array.isArray(files) || files.length === 0) return false
+      if (pastingStickerRef.current) return false
+
+      pastingStickerRef.current = true
+      const replyToId = replyTarget?.id ?? null
+      let sentCount = 0
+
+      try {
+        for (let index = 0; index < files.length; index += 1) {
+          const label =
+            files.length > 1
+              ? `Sticker pegado ${index + 1}`
+              : 'Sticker pegado'
+          const file = await prepareStickerFile(files[index], { label })
+          const sent = await sendStickerMessage(conversation.id, file, {
+            replyToId,
+            stickerId: '',
+            label,
+          })
+          if (sent) sentCount += 1
+        }
+
+        if (sentCount > 0) {
+          if (replyToId) setReplyTarget(null)
+          showToast(
+            sentCount === 1
+              ? 'Sticker pegado y enviado.'
+              : `${sentCount} stickers pegados y enviados.`,
+          )
+          return true
+        }
+        return false
+      } catch (error) {
+        showToast(error?.message || 'No se pudo pegar el sticker.')
+        return false
+      } finally {
+        pastingStickerRef.current = false
+      }
+    },
+    [conversation.id, replyTarget, sendStickerMessage, showToast],
+  )
+
+  const handleComposerPaste = useCallback(
+    (event) => {
+      if (event.defaultPrevented) return
+      const files = extractClipboardImageFiles(event.clipboardData)
+      if (files.length === 0) return
+      event.preventDefault()
+      sendPastedStickerFiles(files)
+    },
+    [sendPastedStickerFiles],
+  )
 
   // Estable para que el panel memorizado no se vuelva a renderizar al elegir
   // emojis: lee el borrador y el cursor de refs y conserva el panel abierto.
@@ -1145,6 +1420,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   function toggleEmojiPanel() {
     setCameraMenuOpen(false)
     setToolsOpen(false)
+    dismissStickerPanel()
     setEmojiOpen((open) => !open)
   }
 
@@ -1153,6 +1429,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     setCameraMenuOpen(false)
     setToolsOpen(false)
     setEmojiOpen(false)
+    dismissStickerPanel()
     imageInputRef.current?.click()
   }
 
@@ -1260,13 +1537,19 @@ export default function ChatThread({ conversation, store, onBack }) {
     setSendProgress(null)
   }
 
-  async function handleSendPreview(caption) {
+  async function handleSendPreview(captionValues) {
     const current = mediaPreviewRef.current
     if (!current?.items?.length || sendingPreview) return
 
     const items = [...current.items]
+    const captions = Array.isArray(captionValues)
+      ? captionValues
+      : [String(captionValues ?? '')]
     const replyToId = replyTarget?.id ?? null
     const batch = items.length > 1
+    const albumId = batch
+      ? `album_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      : ''
     const offline = !isBrowserOnline()
     const failedItems = []
     let sentCount = 0
@@ -1277,6 +1560,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     try {
       for (let index = 0; index < items.length; index += 1) {
         const item = items[index]
+        const caption = String(captions[index] ?? '').trim().slice(0, 1000)
         setSendProgress({ current: index + 1, total: items.length })
 
         try {
@@ -1285,7 +1569,14 @@ export default function ChatThread({ conversation, store, onBack }) {
             item.file ?? (await mediaFileFromResult(item.nativeItem, item.kind))
           if (!file) throw new Error('No se pudo leer el archivo seleccionado.')
 
-          const options = { replyToId, caption, silent: batch }
+          const options = {
+            replyToId,
+            caption,
+            silent: batch,
+            album: batch
+              ? { id: albumId, index, total: items.length }
+              : null,
+          }
           const sent =
             item.kind === 'video'
               ? await sendVideoMessage(conversation.id, file, options)
@@ -1680,6 +1971,27 @@ export default function ChatThread({ conversation, store, onBack }) {
     return reactToMessage(conversation.id, message.id, emoji)
   }
 
+  async function handleSaveStickerMessage() {
+    if (!actionsMessage || savingSticker) return
+    const target = actionsMessage
+    setSavingSticker(true)
+    try {
+      const blob = await readStickerMessageBlob(target)
+      await saveSavedSticker(blob, {
+        label: target.statusMeta?.stickerLabel || 'Sticker',
+        source: 'chat',
+      })
+      setActionsMessage(null)
+      showToast(
+        'Sticker guardado en «Guardados». Ya puedes usarlo sin conexión.',
+      )
+    } catch (error) {
+      showToast(error?.message || 'No se pudo guardar el sticker.')
+    } finally {
+      setSavingSticker(false)
+    }
+  }
+
   function scrollBodyToBottom(body) {
     if (!body) return
     body.scrollTop = body.scrollHeight
@@ -1735,11 +2047,12 @@ export default function ChatThread({ conversation, store, onBack }) {
 
     function scrollAndHighlight() {
       const body = bodyRef.current
-      const target = document.getElementById(`message-${messageId}`)
+      const coverId = albumCoverByMessageId.get(messageId) ?? messageId
+      const target = document.getElementById(`message-${coverId}`)
       if (!body || !target) return
 
       scrollBodyToMessage(body, target, { smooth })
-      highlightMessage(messageId)
+      highlightMessage(coverId)
     }
 
     if (needsMore) {
@@ -1765,6 +2078,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   function handleNudge() {
     setToolsOpen(false)
     setEmojiOpen(false)
+    dismissStickerPanel()
     setCameraMenuOpen(false)
     if (!connected) {
       showToast(
@@ -2053,6 +2367,7 @@ export default function ChatThread({ conversation, store, onBack }) {
 
       {selectionMode && (
         <div
+          ref={selectBarRef}
           className={`thread-select-bar ${
             selectedCount > 0 ? 'has-selection' : ''
           }`.trim()}
@@ -2214,7 +2529,7 @@ export default function ChatThread({ conversation, store, onBack }) {
           />
         )}
         {searchOpen && (
-          <div className="thread-search" role="search">
+          <div ref={threadSearchRef} className="thread-search" role="search">
             <div className="thread-search__bar">
               <Search size={17} aria-hidden="true" />
               <input
@@ -2533,6 +2848,7 @@ export default function ChatThread({ conversation, store, onBack }) {
                   onClick={() => {
                     setCameraMenuOpen(false)
                     setEmojiOpen(false)
+                    dismissStickerPanel()
                     setToolsOpen((open) => !open)
                   }}
                   aria-label="Abrir opciones del chat"
@@ -2551,6 +2867,7 @@ export default function ChatThread({ conversation, store, onBack }) {
                   onChange={handleDraftChange}
                   onSelect={handleDraftSelect}
                   onBlur={handleDraftSelect}
+                  onPaste={handleComposerPaste}
                   onFocus={() => setEmojiOpen(false)}
                   placeholder="Escribe…"
                   autoComplete="off"
@@ -2606,6 +2923,7 @@ export default function ChatThread({ conversation, store, onBack }) {
                   onClick={() => {
                     setEmojiOpen(false)
                     setToolsOpen(false)
+                    dismissStickerPanel()
                     setCameraMenuOpen((open) => !open)
                   }}
                   aria-label="Abrir cámara y medios"
@@ -2628,6 +2946,7 @@ export default function ChatThread({ conversation, store, onBack }) {
 
                 {cameraMenuOpen && (
                   <div
+                    ref={cameraMenuRef}
                     id="chat-camera-menu"
                     className="camera-menu"
                     role="menu"
@@ -2827,16 +3146,17 @@ export default function ChatThread({ conversation, store, onBack }) {
                 onClick={() => {
                   setToolsOpen(false)
                   setCameraMenuOpen(false)
-                  setEmojiOpen(true)
+                  setEmojiOpen(false)
+                  openStickerPanel()
                 }}
-                title="Guiños y emojis"
+                title="Stickers"
               >
-                <span className="composer__tools-icon composer__tools-icon--emoji">
-                  <Smile size={19} aria-hidden="true" />
+                <span className="composer__tools-icon composer__tools-icon--sticker">
+                  <Sticker size={19} aria-hidden="true" />
                 </span>
                 <span className="composer__tools-copy">
-                  <strong>Guiños</strong>
-                  <small>Emojis rápidos</small>
+                  <strong>Stickers</strong>
+                  <small>Envía y crea</small>
                 </span>
               </button>
               <button
@@ -2899,6 +3219,18 @@ export default function ChatThread({ conversation, store, onBack }) {
             onPick={insertEmoji}
             onClose={closeEmojiPanel}
           />
+        )}
+        {stickerOpen && (
+          <div ref={stickerPanelRef} className="sticker-panel-host">
+            <Suspense fallback={null}>
+              <StickerPanel
+                closing={stickerClosing}
+                onClose={closeStickerPanel}
+                onSend={handleSendSticker}
+                onNotify={showToast}
+              />
+            </Suspense>
+          </div>
         )}
         </div>
       )}
@@ -3106,6 +3438,7 @@ export default function ChatThread({ conversation, store, onBack }) {
           onClose={() => {
             if (!deletingSelected) setConfirmAction(null)
           }}
+          canBack={() => !deletingSelected}
           className="sheet--chat-confirm sheet--delete-choice"
         >
           {confirmAction === 'delete-selected' ? (
@@ -3290,6 +3623,34 @@ export default function ChatThread({ conversation, store, onBack }) {
               <Forward size={18} aria-hidden="true" />
               <span>Reenviar</span>
             </button>
+
+            {isStickerMessage(actionsMessage) && (
+              <button
+                type="button"
+                className="chat-actions-sheet__item"
+                onClick={handleSaveStickerMessage}
+                disabled={
+                  savingSticker ||
+                  Boolean(actionsMessage.pending || actionsMessage.failed)
+                }
+                title={
+                  actionsMessage.pending || actionsMessage.failed
+                    ? 'Espera a que el sticker se envíe'
+                    : 'Guardar en la pestaña Guardados para usarlo sin conexión'
+                }
+              >
+                {savingSticker ? (
+                  <Loader2
+                    size={18}
+                    className="sticker-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <BookmarkPlus size={18} aria-hidden="true" />
+                )}
+                <span>{savingSticker ? 'Guardando…' : 'Guardar sticker'}</span>
+              </button>
+            )}
 
             <button
               type="button"

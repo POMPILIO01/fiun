@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 import { MESSAGE_REACTIONS } from '../config/messageReactions'
 
 const VIEWPORT_MARGIN = 8
@@ -17,7 +18,13 @@ export default function MessageReactionPicker({
   onClose,
 }) {
   const barRef = useRef(null)
+  const rootRef = useRef(null)
   const [layout, setLayout] = useState(null)
+
+  useBackOverlay(true, () => onClose?.(), {
+    kind: 'popover',
+    getElement: () => barRef.current,
+  })
 
   useLayoutEffect(() => {
     const bar = barRef.current
@@ -102,6 +109,7 @@ export default function MessageReactionPicker({
 
   return createPortal(
     <div
+      ref={rootRef}
       className="message-reaction-picker"
       onPointerDown={handleBackdropPointerDown}
       onPointerMove={stopPortalPointer}

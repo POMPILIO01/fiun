@@ -39,10 +39,28 @@ let databasePromise = null
 const clearedUsers = new Set()
 // Respaldo mínimo si IndexedDB no está disponible (solo dura la sesión).
 const attachmentMemory = new Map()
+let persistenceRequested = false
+
+/**
+ * Pide al WebView/navegador que no borre IndexedDB ni Cache Storage cuando al
+ * teléfono le quede poco espacio. Es una mejoría silenciosa: si el dispositivo
+ * no lo admite, la caché sigue funcionando igual.
+ */
+function requestPersistentStorage() {
+  if (persistenceRequested || typeof navigator === 'undefined') return
+  persistenceRequested = true
+
+  try {
+    navigator.storage?.persist?.().catch(() => {})
+  } catch {
+    // Sin API de almacenamiento persistente.
+  }
+}
 
 /** Habilita las escrituras de caché para una cuenta al iniciar sesión. */
 export function beginOfflineSession(userId) {
   if (userId) clearedUsers.delete(userId)
+  requestPersistentStorage()
 }
 
 function getStorage() {
@@ -205,7 +223,18 @@ function messageTime(message) {
 function normalizeMessages(messages, limit) {
   const cleaned = cleanList(messages)
     .filter((message) => message?.id)
-    .map((message) => ({ ...message }))
+    .map((message) => {
+      const next = { ...message }
+
+      // Las URL blob: solo existen mientras la app está abierta: los adjuntos
+      // pendientes se reconstruyen desde IndexedDB y nunca deben guardarse en
+      // la «foto» persistente.
+      if (String(next.attachmentUrl ?? '').startsWith('blob:')) {
+        next.attachmentUrl = ''
+      }
+
+      return next
+    })
 
   cleaned.sort((first, second) => messageTime(first) - messageTime(second))
 

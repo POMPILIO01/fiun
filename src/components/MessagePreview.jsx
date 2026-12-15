@@ -82,11 +82,14 @@ export default function MessagePreview({ message, variant = 'inline' }) {
   let content = null
 
   if (kind === 'image') {
+    const isSticker = message.statusMeta?.mediaType === 'sticker'
     content = (
       <>
         {message.attachmentUrl ? (
           <img
-            className="message-preview__thumb"
+            className={`message-preview__thumb ${
+              isSticker ? 'message-preview__thumb--sticker' : ''
+            }`.trim()}
             src={message.attachmentUrl}
             alt=""
             loading="lazy"
@@ -97,7 +100,9 @@ export default function MessagePreview({ message, variant = 'inline' }) {
             <ImageIcon size={15} />
           </span>
         )}
-        <span className="message-preview__label">Foto</span>
+        <span className="message-preview__label">
+          {isSticker ? 'Sticker' : 'Foto'}
+        </span>
       </>
     )
   } else if (kind === 'video' || (kind === 'file' && isVideoMessage(message))) {

@@ -8,6 +8,7 @@ import {
   FileText,
   Forward,
   Image as ImageIcon,
+  Images,
   MapPin,
   Play,
   Reply,
@@ -15,10 +16,13 @@ import {
   Video,
 } from 'lucide-react'
 import { normalizeStatusBackground } from '../config/statusPalettes'
+import useChatMediaSrc from '../hooks/useChatMediaSrc'
 import useVideoPoster, { useVideoMedia } from '../hooks/useVideoPoster'
+import { ensureChatMediaCached } from '../services/chatMediaCache'
 import { formatAudioTime } from '../utils/audio'
 import { isVideoMessage, locationUrlFromText } from '../utils/chat'
 import { formatTime } from '../utils/format'
+import { isBrowserOnline } from '../utils/network'
 import {
   getStatusMessageMeta,
   statusReactionSentence,
@@ -104,8 +108,11 @@ function StatusReactionVideoThumb({ statusId, src }) {
  */
 function ChatVideoCard({ message, isOwn, onOpen }) {
   const src = message.attachmentUrl
+  const resolvedSrc = useChatMediaSrc(src, { kind: 'video', mode: 'none' })
   const cacheKey = `chat:${message.id || src}`
-  const media = useVideoMedia(cacheKey, src)
+  // Si el vídeo ya está en el teléfono se usa la copia local también para la
+  // miniatura; si no, se usa la URL remota cuando hay red.
+  const media = useVideoMedia(cacheKey, resolvedSrc, Boolean(resolvedSrc))
   const poster = media.poster
   const messageDuration = Number(message.videoDurationMs) / 1000
   const durationSeconds =
@@ -158,6 +165,117 @@ function ChatVideoCard({ message, isOwn, onOpen }) {
         )}
       </span>
     </button>
+  )
+}
+
+function AlbumImageTile({ item, index, total, onOpenMedia }) {
+  const [failedSrc, setFailedSrc] = useState('')
+  const rawSrc = String(item.attachmentUrl ?? '')
+  const src = useChatMediaSrc(rawSrc, { kind: 'image', mode: 'auto' })
+  const failed = Boolean(src) && failedSrc === src
+
+  return (
+    <button
+      type="button"
+      className="message-album__image-btn"
+      onClick={() => onOpenMedia?.(item)}
+      aria-label={`Abrir foto ${index + 1} de ${total} del álbum`}
+      title="Abrir foto"
+    >
+      {failed || !src ? (
+        <span className="message-album__image-fallback" aria-hidden="true">
+          <ImageIcon size={18} />
+          <span>Foto</span>
+        </span>
+      ) : (
+        <img
+          className="message-album__image"
+          src={src}
+          alt={`Foto ${index + 1} del álbum`}
+          loading={index === 0 ? 'eager' : 'lazy'}
+          decoding="async"
+          draggable={false}
+          onError={() => setFailedSrc(src)}
+        />
+      )}
+    </button>
+  )
+}
+
+/**
+ * Bloque único para varias fotos o vídeos enviados a la vez. Conserva el pie
+ * individual de cada archivo y muestra el total de elementos como indicador.
+ */
+function ChatAlbumContent({ items, isOwn, onOpenMedia }) {
+  const total = items.length
+  const videoCount = items.filter((item) => isVideoMessage(item)).length
+  const imageCount = total - videoCount
+  const summary = [
+    imageCount > 0
+      ? `${imageCount} ${imageCount === 1 ? 'foto' : 'fotos'}`
+      : '',
+    videoCount > 0
+      ? `${videoCount} ${videoCount === 1 ? 'vídeo' : 'vídeos'}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  return (
+    <div
+      className="message-album"
+      role="group"
+      aria-label={`Álbum de ${total} archivos`}
+    >
+      <div className="message-album__head">
+        <span className="message-album__badge">
+          <Images size={13} aria-hidden="true" />
+          <strong>{total}</strong>
+          <span>{total === 1 ? 'archivo' : 'archivos'}</span>
+        </span>
+        {summary && (
+          <span className="message-album__summary">{summary}</span>
+        )}
+      </div>
+
+      <div className="message-album__grid">
+        {items.map((item, index) => {
+          const video = isVideoMessage(item)
+          const caption = attachmentCaption(item)
+          return (
+            <figure
+              key={item.id}
+              className={`message-album__item ${
+                video ? 'is-video' : 'is-image'
+              }`.trim()}
+            >
+              {video ? (
+                <ChatVideoCard
+                  message={item}
+                  isOwn={isOwn}
+                  onOpen={(selected) => onOpenMedia?.(selected)}
+                />
+              ) : (
+                <AlbumImageTile
+                  item={item}
+                  index={index}
+                  total={total}
+                  onOpenMedia={onOpenMedia}
+                />
+              )}
+              <span className="message-album__order" aria-hidden="true">
+                {index + 1}
+              </span>
+              {caption && (
+                <figcaption className="message-album__caption">
+                  {caption}
+                </figcaption>
+              )}
+            </figure>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
@@ -222,15 +340,34 @@ function MessageBubble({
   const bubbleRef = useRef(null)
   const status = STATUS_META[message.status] ?? STATUS_META.sent
   const isNudge = message.kind === 'nudge'
-  const imageFailed =
-    Boolean(message.attachmentUrl) &&
-    imageFailedSrc === message.attachmentUrl
+  const mediaKind =
+    message.kind === 'image'
+      ? 'image'
+      : message.kind === 'audio'
+        ? 'audio'
+        : isVideoMessage(message)
+          ? 'video'
+          : 'file'
+  // Fotos y notas de voz salen de la caché local del teléfono y, si no están,
+  // se descargan y guardan en segundo plano cuando hay red. Vídeos y archivos
+  // solo se guardan al abrirlos para no llenar el almacenamiento.
+  const mediaSrc = useChatMediaSrc(message.attachmentUrl, {
+    kind: mediaKind,
+    mode: mediaKind === 'image' || mediaKind === 'audio' ? 'auto' : 'none',
+  })
+  const imageFailed = Boolean(mediaSrc) && imageFailedSrc === mediaSrc
   const isAudio = message.kind === 'audio'
+  const isSticker =
+    message.kind === 'image' && message.statusMeta?.mediaType === 'sticker'
   const isImage =
     message.kind === 'image' &&
     Boolean(message.attachmentUrl || message.attachmentId)
   const isVideo = isVideoMessage(message)
   const isFile = message.kind === 'file' && !isVideo
+  const albumItems = Array.isArray(message.albumItems)
+    ? message.albumItems.filter(Boolean)
+    : []
+  const isAlbum = albumItems.length > 1
   const fileName = String(
     message.statusMeta?.fileName || message.text || 'Archivo',
   ).trim()
@@ -399,6 +536,17 @@ function MessageBubble({
     if (emoji) onReact?.(message, emoji)
   }
 
+  function openLongPressTarget(pressY) {
+    // En stickers recibidos, tocar o mantener presionado abre las opciones del
+    // mensaje (donde está «Guardar sticker» y también las reacciones).
+    if (isSticker && !isOwn && onOpenActions) {
+      setReactionAnchor(null)
+      onOpenActions(message)
+      return
+    }
+    openReactionPicker(pressY)
+  }
+
   function handlePointerDown(event) {
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if (event.isPrimary === false) return
@@ -436,7 +584,7 @@ function MessageBubble({
     readyRef.current = false
     clearLongPressTimer()
 
-    if (!onReact) return
+    if (!onReact && !(isSticker && !isOwn && onOpenActions)) return
 
     const pointerId = event.pointerId
     longPressTimerRef.current = window.setTimeout(() => {
@@ -459,7 +607,7 @@ function MessageBubble({
         }
       }
 
-      openReactionPicker(gesture.startY)
+      openLongPressTarget(gesture.startY)
     }, LONG_PRESS_MS)
   }
 
@@ -623,7 +771,7 @@ function MessageBubble({
     if (gesture) gesture.cancelled = true
 
     suppressClickUntilRef.current = Date.now() + CLICK_SUPPRESS_MS
-    openReactionPicker(event.clientY)
+    openLongPressTarget(event.clientY)
   }
 
   function handleClickCapture(event) {
@@ -714,10 +862,12 @@ function MessageBubble({
           className={`message-bubble ${
             isNudge ? 'message-bubble--nudge' : ''
           } ${isAudio ? 'message-bubble--audio' : ''} ${
-            isImage ? 'message-bubble--image' : ''
-          } ${isVideo ? 'message-bubble--video' : ''} ${
-            hasStatusContext ? 'message-bubble--status-reaction' : ''
-          }`.trim()}
+            isAlbum ? 'message-bubble--album' : ''
+          } ${
+            isImage && !isAlbum && !isSticker ? 'message-bubble--image' : ''
+          } ${isSticker ? 'message-bubble--sticker' : ''} ${
+            isVideo && !isAlbum ? 'message-bubble--video' : ''
+          } ${hasStatusContext ? 'message-bubble--status-reaction' : ''}`.trim()}
         >
           {message.forwarded && (
             <span className="message-forwarded">
@@ -823,10 +973,16 @@ function MessageBubble({
             </>
           ) : isAudio ? (
             <AudioMessagePlayer
-              src={message.attachmentUrl}
+              src={mediaSrc}
               durationMs={message.audioDurationMs}
               isOwn={isOwn}
               onSeekingChange={handleAudioSeekingChange}
+            />
+          ) : isAlbum ? (
+            <ChatAlbumContent
+              items={albumItems}
+              isOwn={isOwn}
+              onOpenMedia={onOpenMedia}
             />
           ) : isVideo ? (
             <>
@@ -845,7 +1001,7 @@ function MessageBubble({
               {lightboxOpen && !onOpenMedia && (
                 <Suspense fallback={null}>
                   <ImageLightbox
-                    image={message.attachmentUrl}
+                    image={mediaSrc || message.attachmentUrl}
                     kind="video"
                     alt={isOwn ? 'Vídeo enviado' : 'Vídeo recibido'}
                     title={isOwn ? 'Tú' : senderName?.trim() || 'Contacto'}
@@ -854,18 +1010,60 @@ function MessageBubble({
                 </Suspense>
               )}
             </>
+          ) : isSticker ? (
+            <>
+              {imageFailed || !mediaSrc ? (
+                <span
+                  className="message-bubble__sticker-fallback"
+                  role="img"
+                  aria-label="Sticker"
+                >
+                  <ImageIcon size={22} aria-hidden="true" />
+                </span>
+              ) : !isOwn && onOpenActions ? (
+                <button
+                  type="button"
+                  className="message-bubble__sticker-btn"
+                  onClick={() => onOpenActions(message)}
+                  aria-label="Abrir opciones del sticker recibido para guardarlo"
+                  title="Toca para guardar o reaccionar"
+                >
+                  <img
+                    className="message-bubble__sticker"
+                    src={mediaSrc}
+                    alt="Sticker recibido"
+                    loading={disableEntryAnimation ? 'lazy' : 'eager'}
+                    decoding="async"
+                    draggable={false}
+                    onError={() => setImageFailedSrc(mediaSrc || '')}
+                  />
+                </button>
+              ) : (
+                <img
+                  className="message-bubble__sticker"
+                  src={mediaSrc}
+                  alt={isOwn ? 'Sticker enviado' : 'Sticker recibido'}
+                  loading={disableEntryAnimation ? 'lazy' : 'eager'}
+                  decoding="async"
+                  draggable={false}
+                  onError={() => setImageFailedSrc(mediaSrc || '')}
+                />
+              )}
+            </>
           ) : isImage ? (
             <>
               <button
                 type="button"
                 className="message-bubble__image-btn"
-                onClick={() =>
-                  onOpenMedia ? onOpenMedia(message) : setLightboxOpen(true)
-                }
+                onClick={() => {
+                  if (!mediaSrc) return
+                  if (onOpenMedia) onOpenMedia(message)
+                  else setLightboxOpen(true)
+                }}
                 aria-label="Abrir la foto a pantalla completa"
                 title="Abrir foto"
               >
-                {imageFailed ? (
+                {imageFailed || !mediaSrc ? (
                   <span className="message-bubble__image-fallback">
                     <ImageIcon size={18} aria-hidden="true" />
                     <span>Foto</span>
@@ -873,7 +1071,7 @@ function MessageBubble({
                 ) : (
                   <img
                     className="message-bubble__image"
-                    src={message.attachmentUrl}
+                    src={mediaSrc}
                     alt={isOwn ? 'Foto enviada' : 'Foto recibida'}
                     loading={disableEntryAnimation ? 'lazy' : 'eager'}
                     fetchPriority={
@@ -881,9 +1079,7 @@ function MessageBubble({
                     }
                     decoding="async"
                     draggable={false}
-                    onError={() =>
-                      setImageFailedSrc(message.attachmentUrl || '')
-                    }
+                    onError={() => setImageFailedSrc(mediaSrc || '')}
                   />
                 )}
               </button>
@@ -895,7 +1091,7 @@ function MessageBubble({
               {lightboxOpen && (
                 <Suspense fallback={null}>
                   <ImageLightbox
-                    image={message.attachmentUrl}
+                    image={mediaSrc || message.attachmentUrl}
                     alt={isOwn ? 'Foto enviada' : 'Foto recibida'}
                     onClose={() => setLightboxOpen(false)}
                   />
@@ -904,15 +1100,23 @@ function MessageBubble({
             </>
           ) : isFile ? (
             <>
-              {message.attachmentUrl ? (
+              {mediaSrc ? (
                 <a
                   className="message-location message-file"
-                  href={message.attachmentUrl}
+                  href={mediaSrc}
                   target="_blank"
                   rel="noreferrer noopener"
                   download={fileName}
                   draggable={false}
                   title="Abrir archivo"
+                  onClick={() => {
+                    if (!message.attachmentUrl) return
+                    ensureChatMediaCached(message.attachmentUrl, {
+                      kind: 'file',
+                      mode: 'force',
+                      fileName,
+                    }).catch(() => {})
+                  }}
                 >
                   <span
                     className="message-location__pin"
@@ -935,7 +1139,11 @@ function MessageBubble({
                   </span>
                   <span className="message-location__body">
                     <strong>{fileName}</strong>
-                    <span>Preparando archivo…</span>
+                    <span>
+                      {!message.attachmentUrl || isBrowserOnline()
+                        ? 'Preparando archivo…'
+                        : 'No disponible sin conexión'}
+                    </span>
                   </span>
                 </span>
               )}

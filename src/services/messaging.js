@@ -1,5 +1,6 @@
 import { getSupabase, getSupabaseSync } from '../config/supabase'
 import { getContactThemeAccent } from '../config/themes'
+import { albumStatusMeta } from '../utils/chat'
 import { parseFramingFromUrl } from '../utils/framing'
 import { isNetworkError } from '../utils/network'
 import { presenceLabel } from './social'
@@ -508,6 +509,7 @@ export async function createImageMessage(
     replyToId = null,
     forwarded = false,
     forwardQuote = null,
+    statusMeta = null,
   } = {},
 ) {
   if (!imageUrl) throw new Error('Falta el archivo de la foto.')
@@ -521,6 +523,9 @@ export async function createImageMessage(
       kind: 'image',
       body,
       attachment_url: imageUrl,
+      ...(statusMeta && typeof statusMeta === 'object'
+        ? { status_meta: statusMeta }
+        : {}),
       ...(replyToId ? { reply_to_id: replyToId } : {}),
       ...(forwarded ? { forwarded: true } : {}),
       ...(forwardQuote ? { forward_quote: forwardQuote } : {}),
@@ -730,10 +735,12 @@ export async function createFileMessage(
     replyToId = null,
     forwarded = false,
     forwardQuote = null,
+    album = null,
   } = {},
 ) {
   if (!attachmentUrl) throw new Error('Falta el archivo adjunto.')
 
+  const albumFields = albumStatusMeta(album)
   const client = await requireSupabase()
   const { data, error } = await client
     .from('messages')
@@ -747,6 +754,7 @@ export async function createFileMessage(
         mediaType,
         fileName,
         mimeType,
+        ...(albumFields ?? {}),
       },
       ...(replyToId ? { reply_to_id: replyToId } : {}),
       ...(forwarded ? { forwarded: true } : {}),

@@ -1,4 +1,12 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import {
+  createElement,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { App as CapacitorApp } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
 import AppHeader from './components/AppHeader'
@@ -14,12 +22,23 @@ import { APP_CONFIG } from './config/appConfig'
 import { useApp } from './context/AppContext'
 import { UpdateProvider } from './context/UpdateContext'
 import { subscribeToIncomingShares } from './services/shareTarget'
+import {
+  getTopBackOverlay,
+  handleOverlayPopState,
+  markProgrammaticHistoryBack,
+  runTopOverlayBack,
+} from './utils/backNavigation'
+import { installEdgeBackGesture } from './utils/edgeSwipeBack'
+import {
+  getLoadedChatThread,
+  loadChatThread,
+} from './utils/chatThreadLoader'
 import { setNudgeVisualTargets } from './utils/nudge'
 import { notifyAppReady } from './utils/appReady'
-import { scheduleIdle } from './utils/scheduling'
 import { preloadTabPage } from './utils/tabPreload'
 import './App.css'
 import './styles/chats.css'
+import './styles/stickers.css'
 import './styles/chat-media.css'
 import './styles/status-slider.css'
 import './styles/personalization.css'
@@ -29,27 +48,45 @@ const StatusPage = lazy(() => import('./pages/StatusPage'))
 const StoresPage = lazy(() => import('./pages/StoresPage'))
 const ToolsPage = lazy(() => import('./pages/ToolsPage'))
 const ShareTargetModal = lazy(() => import('./components/ShareTargetModal'))
+const LazyChatThread = lazy(loadChatThread)
 
-// Pestañas principales que se mantienen montadas en caché para que el cambio
-// entre ellas sea instantáneo y nunca pase por un contenedor vacío.
-const MAIN_TABS = ['chats', 'status', 'stores', 'tools']
-const WARM_TABS = MAIN_TABS.filter((tab) => tab !== 'chats')
+// Vistas secundarias cuyos chunks se piden en tiempo libre; solo se monta la
+// vista activa junto a la base de Chats para no acumular pantallas en memoria.
+const WARM_TABS = ['status', 'stores', 'tools']
 
 function App() {
   const {
     activeConversationId,
     activeTab,
+    conversations,
     dismissNudgeNotice,
     dismissToast,
+    goBack,
     nudgeNotice,
     openSharedConversation,
     panel,
     quickStatusId,
     searchOpen,
+    selectConversation,
     selectedStoreId,
     signature,
+    stores,
     toast,
   } = useApp()
+
+  const activeConversation = activeConversationId
+    ? conversations.find(
+        (conversation) => conversation.id === activeConversationId,
+      ) ?? null
+    : null
+  const activeStore = activeConversation
+    ? stores.find((store) => store.id === activeConversation.storeId) ?? null
+    : null
+  const hasActiveChat = Boolean(activeConversation && activeStore)
+  const activePage =
+    !hasActiveChat && activeTab !== 'chats' ? activeTab : null
+  const hasActiveLayer = hasActiveChat || Boolean(activePage)
+  const baseChatsActive = !hasActiveChat && activeTab === 'chats'
 
   const isMainChatsScreen =
     activeTab === 'chats' &&
@@ -59,18 +96,18 @@ function App() {
     !searchOpen &&
     !quickStatusId
   const isMainChatsRef = useRef(isMainChatsScreen)
+  useLayoutEffect(() => {
+    isMainChatsRef.current = isMainChatsScreen
+  }, [isMainChatsScreen])
 
-  const showSignature =
+  const showBaseSignature =
     Boolean(signature?.text) &&
-    activeTab === 'chats' &&
-    !activeConversationId &&
-    !selectedStoreId &&
     !panel &&
     !searchOpen &&
     !quickStatusId
 
-  const showDock =
-    !activeConversationId && !panel && !searchOpen && !quickStatusId
+  const showDock = !panel && !searchOpen && !quickStatusId
+  const loadedChatThread = getLoadedChatThread()
 
   const shellRef = useRef(null)
   const nudgeOverlayRef = useRef(null)
@@ -94,62 +131,13 @@ function App() {
     return () => setNudgeVisualTargets(null, null)
   }, [])
 
-  // Caché de vistas por área: cada pestaña se monta una sola vez y se queda
-  // en memoria (oculta con `hidden`) para conservar su estado, su scroll y su
-  // pintado. La pestaña activa entra siempre en el mismo render (sin huecos);
-  // las demás se descargan y pre-montan en tiempo libre tras el primer frame,
-  // una por turno, para no bloquear el hilo principal en gama baja.
-  const [mountedTabs, setMountedTabs] = useState(() => new Set(['chats']))
-
+  // Los chunks de las vistas secundarias se descargan en tiempo libre para que
+  // el primer toque sea inmediato, pero solo se monta la vista activa sobre la
+  // base de Chats: así no se acumulan pantallas en memoria en gama baja.
   useEffect(() => {
-    if (mountedTabs.has(activeTab)) return undefined
-
-    const timer = window.setTimeout(() => {
-      setMountedTabs((previous) => {
-        if (previous.has(activeTab)) return previous
-
-        const next = new Set(previous)
-        next.add(activeTab)
-        return next
-      })
-    }, 0)
-
-    return () => window.clearTimeout(timer)
-  }, [activeTab, mountedTabs])
-
-  useEffect(() => {
-    let cancelled = false
-    const cancels = []
-
-    // Los chunks de las pestañas se piden en paralelo tras el primer pintado;
-    // el montaje de cada vista oculta se reparte en turnos de tiempo libre.
     WARM_TABS.forEach((tab) => {
       preloadTabPage(tab)
     })
-
-    let index = 0
-
-    function warmNextTab() {
-      if (cancelled || index >= WARM_TABS.length) return
-
-      const tab = WARM_TABS[index]
-      index += 1
-      setMountedTabs((previous) => {
-        if (previous.has(tab)) return previous
-
-        const next = new Set(previous)
-        next.add(tab)
-        return next
-      })
-      cancels.push(scheduleIdle(warmNextTab, { delay: 160, timeout: 800 }))
-    }
-
-    cancels.push(scheduleIdle(warmNextTab, { delay: 140, timeout: 900 }))
-
-    return () => {
-      cancelled = true
-      cancels.forEach((cancel) => cancel())
-    }
   }, [])
 
   useEffect(
@@ -172,29 +160,43 @@ function App() {
   }
 
   // En web, una entrada extra en el historial permite interceptar el primer
-  // "Atrás" en la pantalla principal sin salir de la aplicación.
+  // "Atrás" en la pantalla principal sin salir de la aplicación. Si el estado
+  // aún apunta a una entrada interna (retroceso síncrono en curso), esperamos
+  // a que el popstate deje el historial en la raíz antes de insertar el aviso.
   useEffect(() => {
-    if (Capacitor.isNativePlatform()) return
+    if (Capacitor.isNativePlatform()) return undefined
 
-    if (!isMainChatsScreen) {
-      exitGuardRef.current = Boolean(window.history.state?.fiunExitGuard)
-      return
+    function ensureExitGuard() {
+      if (!isMainChatsRef.current) {
+        exitGuardRef.current = Boolean(window.history.state?.fiunExitGuard)
+        return
+      }
+
+      const currentState =
+        window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : {}
+      const depth = Number(currentState.fiun?.depth ?? 0)
+      if (depth > 0) return
+
+      if (!currentState.fiunExitGuard) {
+        window.history.pushState({ ...currentState, fiunExitGuard: true }, '')
+      }
+
+      exitGuardRef.current = true
     }
 
-    const currentState =
-      window.history.state && typeof window.history.state === 'object'
-        ? window.history.state
-        : {}
-
-    if (!currentState.fiunExitGuard) {
-      window.history.pushState({ ...currentState, fiunExitGuard: true }, '')
+    ensureExitGuard()
+    const settleTimer = window.setTimeout(ensureExitGuard, 0)
+    const handlePopState = () => {
+      window.setTimeout(ensureExitGuard, 0)
     }
+    window.addEventListener('popstate', handlePopState)
 
-    exitGuardRef.current = true
-  }, [isMainChatsScreen])
-
-  useEffect(() => {
-    isMainChatsRef.current = isMainChatsScreen
+    return () => {
+      window.clearTimeout(settleTimer)
+      window.removeEventListener('popstate', handlePopState)
+    }
   }, [isMainChatsScreen])
 
   useEffect(() => {
@@ -208,11 +210,42 @@ function App() {
 
   // Doble toque en Atrás desde la pantalla principal de chats: el primero
   // muestra un aviso durante 2 s; el segundo minimiza/cierra la app.
+  //
+  // Además, este efecto centraliza el retroceso de toda la app:
+  // 1) cierra la capa/subpanel superior (hoja, visor, menú, stickers, galería…),
+  // 2) si no hay capas, navega a la vista padre (historial de la app),
+  // 3) solo en la pantalla principal de chats arma la salida con doble Atrás.
   useEffect(() => {
     const EXIT_WINDOW_MS = 2000
     const isNative = Capacitor.isNativePlatform()
     let disposed = false
     let nativeBackHandle = null
+    let appBackBusy = false
+    let appBackTimer = 0
+    let appBackLockTimer = 0
+
+    function getActiveBackLayer() {
+      const layers = document.querySelectorAll('[data-app-back-layer="true"]')
+      return layers.length ? layers[layers.length - 1] : null
+    }
+
+    function captureLayerStyles(element) {
+      if (!element) return null
+      return {
+        transition: element.style.transition,
+        transform: element.style.transform,
+        opacity: element.style.opacity,
+        willChange: element.style.willChange,
+      }
+    }
+
+    function restoreLayerStyles(element, previous) {
+      if (!element || !previous) return
+      element.style.transition = previous.transition
+      element.style.transform = previous.transform
+      element.style.opacity = previous.opacity
+      element.style.willChange = previous.willChange
+    }
 
     function hasBlockingOverlay() {
       return Boolean(
@@ -224,6 +257,82 @@ function App() {
 
     function canHandleExitBack() {
       return isMainChatsRef.current && !hasBlockingOverlay()
+    }
+
+    function prefersReducedMotion() {
+      return Boolean(
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+      )
+    }
+
+    function lockAppBackForEnter() {
+      window.clearTimeout(appBackLockTimer)
+      appBackLockTimer = window.setTimeout(() => {
+        appBackBusy = false
+      }, 220)
+    }
+
+    function finishAppBack() {
+      goBack()
+      lockAppBackForEnter()
+    }
+
+    function performAppBack({ animated = true } = {}) {
+      if (appBackBusy) return
+
+      const layer = getActiveBackLayer()
+      if (!animated || prefersReducedMotion() || !layer) {
+        goBack()
+        return
+      }
+
+      appBackBusy = true
+      const previous = captureLayerStyles(layer)
+      const distance = Math.max(
+        layer.getBoundingClientRect().width || 0,
+        window.innerWidth || 0,
+        1,
+      )
+
+      layer.style.transition = 'none'
+      layer.style.willChange = 'transform, opacity'
+      layer.style.transform = 'translate3d(0, 0, 0)'
+      layer.style.opacity = '1'
+
+      window.requestAnimationFrame(() => {
+        if (!layer.isConnected) return
+        layer.style.transition =
+          'transform 170ms cubic-bezier(0.22, 0.85, 0.25, 1), opacity 170ms ease'
+        layer.style.transform = `translate3d(${distance}px, 0, 0)`
+        layer.style.opacity = '0.82'
+      })
+
+      window.clearTimeout(appBackTimer)
+      appBackTimer = window.setTimeout(() => {
+        goBack()
+        lockAppBackForEnter()
+        window.requestAnimationFrame(() => {
+          if (layer.isConnected) restoreLayerStyles(layer, previous)
+        })
+      }, 178)
+    }
+
+    function requestBack(source, { animated = true } = {}) {
+      if (appBackBusy) return true
+
+      const topOverlay = getTopBackOverlay()
+      if (topOverlay) {
+        runTopOverlayBack({ animated })
+        return true
+      }
+
+      if (canHandleExitBack()) {
+        attemptExitBack(source)
+        return true
+      }
+
+      performAppBack({ animated })
+      return true
     }
 
     function clearExitHint() {
@@ -258,6 +367,7 @@ function App() {
 
       window.setTimeout(() => {
         try {
+          markProgrammaticHistoryBack()
           window.history.back()
         } catch {
           // Sin historial previo no hay a dónde volver.
@@ -312,15 +422,24 @@ function App() {
     function handleNativeBackEvent(event) {
       if (event.defaultPrevented) return
 
-      const result = attemptExitBack('fiun:back')
-      if (result) event.preventDefault()
+      // Fiun gestiona todo el retroceso en JavaScript: primero capas y luego
+      // historial interno, para que el WebView nunca se salte un subpanel.
+      event.preventDefault()
+      requestBack('fiun:back')
     }
 
     function handleCapacitorBack() {
-      attemptExitBack('capacitor-backButton')
+      requestBack('capacitor-backButton')
     }
 
-    function handlePopState() {
+    function handlePopState(event) {
+      // En web, Atrás con un subpanel abierto restaura la entrada actual y
+      // cierra solo la capa superior.
+      if (handleOverlayPopState(event)) {
+        event.stopImmediatePropagation?.()
+        return
+      }
+
       if (isNative) return
 
       if (window.history.state?.fiunExitGuard) {
@@ -355,42 +474,64 @@ function App() {
         .catch(() => {})
     }
 
+    const uninstallEdgeGesture = installEdgeBackGesture({
+      canAppBack: () => !isMainChatsRef.current && !appBackBusy,
+      getAppBackElement: getActiveBackLayer,
+      onAppBack: () => {
+        if (appBackBusy) return
+        appBackBusy = true
+        finishAppBack()
+      },
+    })
+
     return () => {
       disposed = true
       nativeBackHandle?.remove()
+      uninstallEdgeGesture()
       window.clearTimeout(exitHintTimerRef.current)
+      window.clearTimeout(appBackTimer)
+      window.clearTimeout(appBackLockTimer)
       window.removeEventListener('fiun:back', handleNativeBackEvent)
       window.removeEventListener('popstate', handlePopState)
     }
-  }, [])
+  }, [goBack])
 
   return (
     <UpdateProvider>
       <div className="app-backdrop">
         <div
           ref={shellRef}
-          className={`app-shell ${showSignature ? 'has-signature' : ''} ${
-            showDock ? 'has-dock' : ''
-          }`.trim()}
+          className={`app-shell ${
+            showBaseSignature ? 'has-signature' : ''
+          } ${showDock ? 'has-dock' : ''}`.trim()}
         >
-          {!activeConversationId && <AppHeader />}
+          <AppHeader />
 
           <OfflineNotice />
 
-          {showSignature && <SignatureBanner />}
-
           <main className="app-main">
-            {MAIN_TABS.map((tab) => {
-              const isActive = activeTab === tab
+            <div className="app-stage">
+              <div
+                className={`app-view-layer app-view-layer--base ${
+                  baseChatsActive ? '' : 'is-backgrounded'
+                }`.trim()}
+                data-app-view="chats-base"
+                aria-hidden={hasActiveLayer ? 'true' : undefined}
+              >
+                {showBaseSignature && <SignatureBanner />}
+                <ChatsPage active={baseChatsActive} />
+              </div>
 
-              if (!isActive && !mountedTabs.has(tab)) return null
-
-              return (
+              {activePage && (
                 <div
-                  key={tab}
-                  className="app-page"
-                  data-page={tab}
-                  hidden={!isActive}
+                  key={activePage}
+                  className="app-view-layer app-view-layer--active"
+                  data-app-view={activePage}
+                  data-app-back-layer={
+                    activePage === 'stores' && selectedStoreId
+                      ? undefined
+                      : 'true'
+                  }
                 >
                   <Suspense
                     fallback={
@@ -401,22 +542,54 @@ function App() {
                       />
                     }
                   >
-                    {tab === 'chats' ? (
-                      <ChatsPage active={isActive} />
-                    ) : tab === 'status' ? (
-                      <StatusPage active={isActive} />
-                    ) : tab === 'stores' ? (
+                    {activePage === 'status' ? (
+                      <StatusPage active />
+                    ) : activePage === 'stores' ? (
                       <StoresPage />
                     ) : (
                       <ToolsPage />
                     )}
                   </Suspense>
                 </div>
-              )
-            })}
+              )}
+            </div>
           </main>
 
           {showDock && <MainDock />}
+
+          {hasActiveChat && (
+            <div
+              className="app-chat-layer"
+              data-app-view="chat"
+              data-app-back-layer="true"
+            >
+              <Suspense
+                fallback={
+                  <div
+                    className="chat-thread-loading"
+                    role="status"
+                    aria-label="Abriendo chat"
+                  />
+                }
+              >
+                {loadedChatThread ? (
+                  createElement(loadedChatThread, {
+                    key: activeConversation.id,
+                    conversation: activeConversation,
+                    store: activeStore,
+                    onBack: () => selectConversation(null),
+                  })
+                ) : (
+                  <LazyChatThread
+                    key={activeConversation.id}
+                    conversation={activeConversation}
+                    store={activeStore}
+                    onBack={() => selectConversation(null)}
+                  />
+                )}
+              </Suspense>
+            </div>
+          )}
 
           <NudgeBanner
             notice={nudgeNotice}

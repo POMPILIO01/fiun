@@ -15,6 +15,7 @@ import {
   getNudgeWatcherSession,
   setNudgeWatcher,
 } from '../services/nativeAlerts'
+import { clearChatMediaCache } from '../services/chatMediaCache'
 import { clearOfflineCache } from '../services/offlineCache'
 import {
   cleanAuthCallbackUrl,
@@ -587,9 +588,13 @@ export function AuthProvider({ children }) {
       syncRealtimeAuth(null)
       writeCachedAuthUser(null)
 
-      // Cierra sesión también en la caché offline: los contactos, chats y
-      // estados guardados en este dispositivo no deben quedar accesibles.
-      await clearOfflineCache(offlineUserId).catch(() => {})
+      // Cierra sesión también en la caché offline: los contactos, chats,
+      // estados y archivos guardados en este dispositivo no deben quedar
+      // accesibles a la siguiente cuenta.
+      await Promise.allSettled([
+        clearOfflineCache(offlineUserId),
+        clearChatMediaCache(),
+      ])
     } finally {
       setAuthSessionRemovalAllowed(false)
       signingOutRef.current = false

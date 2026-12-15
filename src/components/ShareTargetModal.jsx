@@ -7,24 +7,28 @@ import {
   Play,
   Search,
   Send,
+  Sticker,
   Type,
   Video,
   X,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { useVideoMedia } from '../hooks/useVideoPoster'
+import { saveSavedSticker } from '../services/stickerStore'
 import {
   connectionForStore,
   isVetoedConnection,
   messagePreview,
 } from '../utils/chat'
 import { normalizeText } from '../utils/format'
+import { cleanStickerLabel, isStickerFile } from '../utils/stickerImport'
 import ContactAvatar from './ContactAvatar'
 import Sheet from './Sheet'
 import '../styles/share-target.css'
 
 function shareKindLabel(share) {
   const files = Array.isArray(share?.files) ? share.files : []
+  const stickerFiles = files.filter(isStickerFile)
   const hasImage = files.some((file) =>
     String(file.type ?? '').toLowerCase().startsWith('image/'),
   )
@@ -33,6 +37,13 @@ function shareKindLabel(share) {
   )
 
   if (hasImage && hasVideo) return 'Archivos'
+  if (
+    stickerFiles.length > 0 &&
+    stickerFiles.length === files.length &&
+    !hasVideo
+  ) {
+    return stickerFiles.length > 1 ? 'Stickers' : 'Sticker'
+  }
   if (hasVideo) return files.length > 1 ? 'Vídeos' : 'Vídeo'
   if (hasImage) return files.length > 1 ? 'Fotos' : 'Foto'
   if (/https?:\/\//i.test(String(share?.body ?? ''))) return 'Enlace'
@@ -44,6 +55,9 @@ function ShareKindIcon({ share }) {
   const label = shareKindLabel(share)
 
   if (label === 'Enlace') return <Link2 size={14} aria-hidden="true" />
+  if (label === 'Sticker' || label === 'Stickers') {
+    return <Sticker size={14} aria-hidden="true" />
+  }
   if (label === 'Vídeo' || label === 'Vídeos') {
     return <Video size={14} aria-hidden="true" />
   }
@@ -52,6 +66,44 @@ function ShareKindIcon({ share }) {
   }
 
   return <Type size={14} aria-hidden="true" />
+}
+
+// Evita guardar dos veces el mismo sticker si React vuelve a montar el modal
+// (por ejemplo con StrictMode) mientras la importación sigue en curso.
+const sharedStickerSaveJobs = new Map()
+
+function autoSaveSharedStickers(share) {
+  const key = String(share?.id || share?.createdAt || 'share')
+  const existing = sharedStickerSaveJobs.get(key)
+  if (existing) return existing
+
+  const files = (Array.isArray(share?.files) ? share.files : []).filter(
+    isStickerFile,
+  )
+  const job = (async () => {
+    let saved = 0
+    let error = ''
+    for (const file of files) {
+      try {
+        await saveSavedSticker(file, {
+          label: cleanStickerLabel(file.name, 'Sticker recibido'),
+          source: 'share',
+        })
+        saved += 1
+      } catch (saveError) {
+        error = saveError?.message || 'No se pudo guardar el sticker.'
+        if (error.includes('hasta ')) break
+      }
+    }
+    return { saved, total: files.length, error }
+  })()
+
+  sharedStickerSaveJobs.set(key, job)
+  if (sharedStickerSaveJobs.size > 12) {
+    const oldestKey = sharedStickerSaveJobs.keys().next().value
+    if (oldestKey) sharedStickerSaveJobs.delete(oldestKey)
+  }
+  return job
 }
 
 /** Miniatura de vídeo adjunto con fotograma real (nunca el póster gris nativo). */
@@ -161,6 +213,17 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
   const body = String(share?.body ?? '').trim()
   const kindLabel = shareKindLabel(share)
   const busy = Boolean(busyId)
+  const stickerFiles = useMemo(
+    () =>
+      (Array.isArray(share?.files) ? share.files : []).filter(isStickerFile),
+    [share],
+  )
+  const [stickerSave, setStickerSave] = useState(() => ({
+    status: stickerFiles.length > 0 ? 'saving' : 'none',
+    saved: 0,
+    total: stickerFiles.length,
+    error: '',
+  }))
   const previews = useMemo(
     () =>
       (Array.isArray(share?.files) ? share.files : []).map((file, index) => ({
@@ -178,6 +241,35 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
     },
     [previews],
   )
+
+  useEffect(() => {
+    if (stickerFiles.length === 0) return undefined
+    let active = true
+
+    autoSaveSharedStickers(share)
+      .then((result) => {
+        if (!active) return
+        setStickerSave({
+          status: result.saved > 0 ? 'saved' : 'error',
+          saved: result.saved,
+          total: result.total,
+          error: result.error,
+        })
+      })
+      .catch(() => {
+        if (!active) return
+        setStickerSave({
+          status: 'error',
+          saved: 0,
+          total: stickerFiles.length,
+          error: 'No se pudo guardar el sticker en «Guardados».',
+        })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [share, stickerFiles.length])
 
   const recentByStore = useMemo(() => {
     const map = new Map()
@@ -348,6 +440,51 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
                   )}
                 </div>
               ))}
+            </div>
+          )}
+
+          {stickerFiles.length > 0 && (
+            <div
+              className={`share-target__saved-state ${
+                stickerSave.status === 'saved'
+                  ? 'is-saved'
+                  : stickerSave.status === 'error'
+                    ? 'is-error'
+                    : 'is-saving'
+              }`}
+              role="status"
+              aria-live="polite"
+            >
+              {stickerSave.status === 'saved' ? (
+                <Check size={15} aria-hidden="true" />
+              ) : stickerSave.status === 'error' ? (
+                <X size={15} aria-hidden="true" />
+              ) : (
+                <Loader2
+                  size={15}
+                  className="share-target__spin"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="share-target__saved-copy">
+                {stickerSave.status === 'saved'
+                  ? stickerSave.total > 1
+                    ? `${stickerSave.saved} stickers guardados en «Guardados» y listos sin conexión.`
+                    : 'Sticker guardado en «Guardados» y listo sin conexión.'
+                  : stickerSave.status === 'error'
+                    ? stickerSave.error ||
+                      'No se pudo guardar el sticker en «Guardados».'
+                    : 'Guardando sticker en «Guardados»…'}
+              </span>
+              {stickerSave.status === 'saved' && (
+                <button
+                  type="button"
+                  className="share-target__keep"
+                  onClick={onClose}
+                >
+                  Listo
+                </button>
+              )}
             </div>
           )}
 

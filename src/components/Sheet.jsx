@@ -1,34 +1,49 @@
-import { useEffect, useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { ArrowLeft, X } from 'lucide-react'
+import { useBackOverlay } from '../hooks/useBackOverlay'
 
 export default function Sheet({
   title,
   subtitle,
   onClose,
   onBack,
+  backHandler,
+  canBack,
   children,
   className = '',
   escapeDisabled = false,
 }) {
   const titleId = useId()
+  const overlayRef = useRef(null)
+  const handleBack = backHandler ?? onBack ?? onClose
+
+  useBackOverlay(!escapeDisabled, handleBack, {
+    getElement: () => overlayRef.current,
+    kind: 'sheet',
+    canBack,
+  })
 
   useEffect(() => {
     if (escapeDisabled) return undefined
 
     function handleKeyDown(event) {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') handleBack()
     }
 
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [escapeDisabled, onClose])
+  }, [escapeDisabled, handleBack])
 
   function handleBackdrop(event) {
     if (event.target === event.currentTarget) onClose()
   }
 
   return (
-    <div className="sheet-overlay" onMouseDown={handleBackdrop}>
+    <div
+      ref={overlayRef}
+      className="sheet-overlay"
+      onMouseDown={handleBackdrop}
+    >
       <section
         className={`sheet ${className}`.trim()}
         role="dialog"
