@@ -14,6 +14,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.media.MediaPlayer;
 import android.media.ToneGenerator;
 import android.os.Build;
 import android.os.Handler;
@@ -43,6 +44,9 @@ final class FiunNudgePlayer {
     private static final String NUDGE_CHANNEL = "fiun_nudge_v6";
     private static final String PREFS = "fiun_native";
     private static final String KEY_SEEN = "seenNudgeIds";
+    // Primer preset y sonido por defecto: MP3 ligero incluido en res/raw.
+    private static final String DEFAULT_SOUND = "classic";
+    private static final int DEFAULT_SOUND_RAW = R.raw.fiun_nudge_default;
     // Vibración corta y seca (~0,36 s): dos golpes fuertes muy seguidos.
     private static final long[] NUDGE_VIBRATION_PATTERN = { 0, 180, 60, 120 };
     private static final long WAKE_LOCK_MS = 4_000;
@@ -55,9 +59,11 @@ final class FiunNudgePlayer {
     private static Context appContext;
     private static ToneGenerator toneGenerator;
     private static AudioTrack alarmTrack;
+    private static MediaPlayer alarmPlayer;
     // Un único clip activo en RAM; al cambiar de sonido se sustituye.
     private static String cachedSoundId = null;
     private static NudgeClip cachedClip = null;
+    private static MediaPlayer cachedAssetPlayer = null;
     private static PowerManager.WakeLock wakeLock;
     private static int previousAlarmVolume = -1;
     private static int previousMusicVolume = -1;
@@ -292,31 +298,177 @@ final class FiunNudgePlayer {
         AudioTrack track = alarmTrack;
         alarmTrack = null;
 
-        if (track == null) return;
-
-        try {
-            if (track.getPlayState() != AudioTrack.PLAYSTATE_STOPPED) {
-                track.stop();
+        if (track != null) {
+            try {
+                if (track.getPlayState() != AudioTrack.PLAYSTATE_STOPPED) {
+                    track.stop();
+                }
+            } catch (Exception ignored) {
+                // La pista ya terminó.
             }
-        } catch (Exception ignored) {
-            // La pista ya terminó.
+
+            try {
+                track.release();
+            } catch (Exception ignored) {
+                // Liberación best-effort.
+            }
         }
 
-        try {
-            track.release();
-        } catch (Exception ignored) {
-            // Liberación best-effort.
+        MediaPlayer player = alarmPlayer;
+        alarmPlayer = null;
+
+        if (player != null) {
+            try {
+                if (player.isPlaying()) player.pause();
+            } catch (Exception ignored) {
+                // El reproductor ya estaba detenido.
+            }
+
+            try {
+                player.seekTo(0);
+            } catch (Exception ignored) {
+                // El reproductor se liberará al cambiar de sonido.
+            }
         }
+    }
+
+    private static void playFallbackTone() {
+        try {
+            if (toneGenerator == null) {
+                toneGenerator = new ToneGenerator(
+                    AudioManager.STREAM_ALARM,
+                    100
+                );
+            }
+
+            toneGenerator.startTone(
+                ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD,
+                1600
+            );
+        } catch (Exception ignoredAgain) {
+            // El dispositivo puede no tener generador de tonos.
+        }
+    }
+
+    private static String normalizeSound(String sound) {
+        return sound == null || sound.isEmpty() ? DEFAULT_SOUND : sound;
+    }
+
+    private static String getStoredSound(Context context) {
+        return normalizeSound(
+            prefs(context).getString("nudgeSound", DEFAULT_SOUND)
+        );
+    }
+
+    private static boolean isAssetSound(String sound) {
+        return DEFAULT_SOUND.equals(sound);
+    }
+
+    /** Crea un único reproductor precargado para el MP3 ligero por defecto. */
+    private static MediaPlayer buildAssetPlayer(Context context)
+        throws Exception {
+        AudioAttributes attributes = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+        MediaPlayer player = MediaPlayer.create(
+            context,
+            DEFAULT_SOUND_RAW,
+            attributes,
+            0
+        );
+
+        if (player == null) {
+            throw new IllegalStateException("No se pudo cargar el zumbido.");
+        }
+
+        player.setVolume(1f, 1f);
+        player.setOnCompletionListener(mp -> {
+            try {
+                mp.seekTo(0);
+            } catch (Exception ignored) {
+                // La siguiente reproducción lo recoloca igualmente.
+            }
+        });
+        player.setOnErrorListener((mp, what, extra) -> {
+            synchronized (FiunNudgePlayer.class) {
+                if (alarmPlayer == mp) alarmPlayer = null;
+                if (cachedAssetPlayer == mp) {
+                    cachedAssetPlayer = null;
+                    cachedSoundId = null;
+                }
+            }
+
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+                // Liberación best-effort.
+            }
+
+            return true;
+        });
+
+        return player;
+    }
+
+    private static synchronized MediaPlayer getCachedAssetPlayer(
+        Context context,
+        String sound
+    ) throws Exception {
+        if (sound.equals(cachedSoundId) && cachedAssetPlayer != null) {
+            return cachedAssetPlayer;
+        }
+
+        releaseCachedSoundLocked();
+        MediaPlayer player = buildAssetPlayer(context);
+        cachedSoundId = sound;
+        cachedAssetPlayer = player;
+        return player;
+    }
+
+    /**
+     * Libera el sonido activo anterior (clip sintetizado o reproductor del
+     * MP3) para que nunca haya dos presets cargados a la vez en memoria.
+     */
+    private static void releaseCachedSoundLocked() {
+        stopAlarmTrack();
+
+        if (cachedAssetPlayer != null) {
+            try {
+                cachedAssetPlayer.release();
+            } catch (Exception ignored) {
+                // Liberación best-effort.
+            }
+            cachedAssetPlayer = null;
+        }
+
+        cachedClip = null;
+        cachedSoundId = null;
     }
 
     private static void playAlarmSound(Context context) {
         forceMaxVolumes(context);
         stopAlarmTrack();
 
+        String sound = getStoredSound(context);
+
+        if (isAssetSound(sound)) {
+            try {
+                MediaPlayer player = getCachedAssetPlayer(context, sound);
+                player.seekTo(0);
+                player.start();
+                alarmPlayer = player;
+                return;
+            } catch (Exception ignored) {
+                playFallbackTone();
+                return;
+            }
+        }
+
         try {
             // Mismo diseño que src/utils/nudgeSound.js. El sonido elegido se
             // guarda en SharedPreferences, así también vale con la app cerrada.
-            NudgeClip clip = synthesizeNudge(context);
+            NudgeClip clip = synthesizeNudge(context, sound);
             final int sampleRate = 44100;
 
             AudioTrack track = new AudioTrack.Builder()
@@ -347,21 +499,7 @@ final class FiunNudgePlayer {
                 if (alarmTrack == track) stopAlarmTrack();
             }, (long) Math.ceil((clip.seconds + 0.25) * 1000));
         } catch (Exception ignored) {
-            try {
-                if (toneGenerator == null) {
-                    toneGenerator = new ToneGenerator(
-                        AudioManager.STREAM_ALARM,
-                        100
-                    );
-                }
-
-                toneGenerator.startTone(
-                    ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD,
-                    1600
-                );
-            } catch (Exception ignoredAgain) {
-                // El dispositivo puede no tener generador de tonos.
-            }
+            playFallbackTone();
         }
     }
 
@@ -385,31 +523,28 @@ final class FiunNudgePlayer {
         if (context == null) return;
 
         final Context app = context.getApplicationContext();
-        final String requested =
-            sound == null || sound.isEmpty() ? "classic" : sound;
+        final String requested = normalizeSound(sound);
 
         try {
             PRELOAD_EXECUTOR.execute(() -> {
                 try {
-                    String current = prefs(app).getString("nudgeSound", "classic");
-                    if (current == null) current = "classic";
+                    String current = getStoredSound(app);
                     // Si el usuario cambió de sonido mientras había otro en
                     // cola, se descarta el antiguo y solo se deja el nuevo.
                     if (!requested.equals(current)) return;
-                    synthesizeNudge(app, requested);
+
+                    if (isAssetSound(requested)) {
+                        getCachedAssetPlayer(app, requested);
+                    } else {
+                        synthesizeNudge(app, requested);
+                    }
                 } catch (Exception ignored) {
-                    // Si falla la precarga, el zumbido sintetiza al vuelo.
+                    // Si falla la precarga, el zumbido suena al vuelo.
                 }
             });
         } catch (Exception ignored) {
             // Sin cola disponible, el zumbido sigue funcionando al vuelo.
         }
-    }
-
-    private static NudgeClip synthesizeNudge(Context context) {
-        String sound = prefs(context).getString("nudgeSound", "classic");
-        if (sound == null) sound = "classic";
-        return synthesizeNudge(context, sound);
     }
 
     /**
@@ -421,15 +556,13 @@ final class FiunNudgePlayer {
         Context context,
         String requestedSound
     ) {
-        String sound =
-            requestedSound == null || requestedSound.isEmpty()
-                ? "classic"
-                : requestedSound;
+        String sound = normalizeSound(requestedSound);
 
         if (sound.equals(cachedSoundId) && cachedClip != null) {
             return cachedClip;
         }
 
+        releaseCachedSoundLocked();
         NudgeClip clip = buildNudgeClip(sound);
         cachedSoundId = sound;
         cachedClip = clip;

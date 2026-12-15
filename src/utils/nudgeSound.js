@@ -1,19 +1,21 @@
 /**
- * Sonidos de zumbido sintetizados para Fiun.
+ * Sonidos de zumbido para Fiun.
  *
- * Todo se genera por código (sin archivos de audio ni dependencias) con un
- * diseño inspirado en el "nudge" de los mensajeros clásicos: una base grave de
- * sierra y cuadrada, una ráfaga rápida de pulsos, armónicos altos para que se
- * oiga nítido en el altavoz del teléfono y una saturación suave que lo mantiene
- * fuerte sin distorsionar. Hay varios sabores para que cada usuario elija el
- * que más le guste.
+ * El sonido por defecto es un MP3 ligero (~12 KB, 0,9 s, mono) incluido en la app, pensado
+ * para teléfonos de gama baja: se precarga solo ese archivo en cuanto arranca
+ * la app y se libera al elegir otro. Los demás presets se generan por código
+ * con un diseño inspirado en el "nudge" de los mensajeros clásicos: una base
+ * grave de sierra y cuadrada, una ráfaga rápida de pulsos, armónicos altos
+ * para que se oiga nítido en el altavoz del teléfono y una saturación suave
+ * que lo mantiene fuerte sin distorsionar.
  */
 
 export const NUDGE_SOUND_PRESETS = [
   {
     id: 'classic',
-    name: 'Clásico MSN',
-    description: 'El «brrr» original del zumbido de Windows Live Messenger.',
+    name: 'Zumbido Fiun',
+    description: 'El nuevo sonido de zumbido de Fiun, fuerte y nítido.',
+    asset: 'sounds/zumbido-fiun.mp3',
   },
   {
     id: 'thunder',
@@ -299,12 +301,23 @@ function installAudioUnlock() {
 
 installAudioUnlock()
 
-/** Devuelve el preset guardado o el clásico si no hay ninguno válido. */
+/** Devuelve el preset guardado o el sonido por defecto si no hay ninguno válido. */
 export function getNudgeSoundPreset(id = getNudgeSoundPresetId()) {
   return (
     NUDGE_SOUND_PRESETS.find((preset) => preset.id === id) ??
     NUDGE_SOUND_PRESETS[0]
   )
+}
+
+/** URL absoluta del archivo de audio público del preset (si lo tiene). */
+function getPresetAssetUrl(preset) {
+  if (!preset?.asset || typeof document === 'undefined') return ''
+
+  try {
+    return new URL(preset.asset, document.baseURI).href
+  } catch {
+    return ''
+  }
 }
 
 export function getNudgeSoundPresetId() {
@@ -318,7 +331,7 @@ export function getNudgeSoundPresetId() {
       return stored
     }
   } catch {
-    // Sin localStorage (modo privado): usamos el sonido clásico.
+    // Sin localStorage (modo privado): usamos el sonido por defecto.
   }
 
   return DEFAULT_PRESET_ID
@@ -630,6 +643,65 @@ async function renderNudgeWav(preset) {
   }
 }
 
+/**
+ * Precarga el archivo de audio del preset activo sin tocar el hilo principal:
+ * el WebView carga y decodifica el MP3 en segundo plano con `preload="auto"`.
+ * Si el archivo falla, el preset usa su sintetizador de respaldo.
+ */
+function preloadAssetSound(entry, url) {
+  return new Promise((resolve) => {
+    if (entry.disposed || activeSound !== entry) {
+      resolve(false)
+      return
+    }
+
+    const audio = new Audio()
+    audio.preload = 'auto'
+    audio.setAttribute('preload', 'auto')
+    audio.playsInline = true
+    audio.src = url
+    entry.mode = 'audio'
+    entry.audio = audio
+    entry.url = null
+
+    let settled = false
+    const finish = (ready) => {
+      if (settled) return
+      settled = true
+      resolve(ready)
+    }
+
+    const handleError = () => {
+      if (entry.disposed || activeSound !== entry) {
+        finish(false)
+        return
+      }
+
+      entry.mode = 'synth'
+      finish(false)
+
+      if (entry.pendingPlay) {
+        entry.pendingPlay = false
+        playSynthNudgeSound(entry.id)
+      }
+    }
+
+    audio.addEventListener('error', handleError, { once: true })
+    audio.addEventListener('loadeddata', () => finish(true), { once: true })
+
+    try {
+      audio.load()
+    } catch {
+      // La carga arranca igualmente al reproducir.
+    }
+
+    if (entry.pendingPlay) {
+      entry.pendingPlay = false
+      startEntryPlayback(entry)
+    }
+  })
+}
+
 function disposeSoundEntry(entry) {
   if (!entry) return
   entry.disposed = true
@@ -728,6 +800,15 @@ export function preloadNudgeSound(presetId = getNudgeSoundPresetId()) {
   }
   activeSound = entry
 
+  const assetUrl = getPresetAssetUrl(preset)
+
+  if (assetUrl) {
+    // Sonido incluido en la app: un solo elemento de audio ligero, sin
+    // renderizar nada en el hilo principal.
+    entry.readyPromise = preloadAssetSound(entry, assetUrl)
+    return entry.readyPromise
+  }
+
   entry.readyPromise = renderNudgeWav(synthPreset)
     .then((blob) => {
       if (entry.disposed || activeSound !== entry) return false
@@ -767,14 +848,16 @@ export function preloadNudgeSound(presetId = getNudgeSoundPresetId()) {
       entry.audio = audio
       entry.url = url
 
-      audio.addEventListener(
-        'error',
-        () => {
-          if (entry.disposed || activeSound !== entry) return
-          entry.mode = 'synth'
-        },
-        { once: true },
-      )
+      const handleError = () => {
+        if (entry.disposed || activeSound !== entry) return
+        entry.mode = 'synth'
+        if (entry.pendingPlay) {
+          entry.pendingPlay = false
+          playSynthNudgeSound(entry.id)
+        }
+      }
+
+      audio.addEventListener('error', handleError, { once: true })
 
       try {
         audio.load()
@@ -820,6 +903,10 @@ export function playNudgeSound(presetId = getNudgeSoundPresetId()) {
 
     preloadNudgeSound(preset.id)
     if (activeSound && activeSound.id === preset.id) {
+      if (activeSound.mode === 'audio') return startEntryPlayback(activeSound)
+      if (activeSound.mode === 'synth') {
+        return playSynthNudgeSound(activeSound.id)
+      }
       activeSound.pendingPlay = true
     } else {
       return playSynthNudgeSound(preset.id)
