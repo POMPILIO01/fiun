@@ -78,8 +78,10 @@
   overflow: hidden;
 }
 
+/* Sin `z-index` propio: las capas se apilan por orden del DOM para que los
+   paneles fijos internos (compositor de estados, visor, hojas) puedan salir
+   por encima de la cabecera y del dock sin quedar atrapados. */
 .app-view-layer--base {
-  z-index: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -107,7 +109,6 @@
 }
 
 .app-view-layer--active {
-  z-index: 1;
   background: var(--bg);
 }
 
