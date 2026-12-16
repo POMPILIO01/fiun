@@ -1,7 +1,7 @@
 {
   "name": "fiun",
   "private": true,
-  "version": "1.14.124",
+  "version": "1.14.125",
   "type": "module",
   "scripts": {
     "dev": "vite",

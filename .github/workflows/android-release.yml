@@ -120,10 +120,9 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Vista previa de «Nuevo estado» sin el póster gris nativo de Android WebView: muestra el fotograma real del vídeo con controles propios de Fiun.
-            - Vista previa en vivo en los tres modos: texto con acabado MSN Messenger / Neo-Aero sobre el fondo elegido, foto nítida y vídeo real.
-            - Recortador ligero estilo WhatsApp cuando el vídeo dura más de 60 s o supera el peso permitido, con previsualización del punto de corte y envío de `startTime` y `endTime` al publicar.
-            - Rendimiento cuidado en teléfonos de gama baja: barra de recorte sin miniaturas, búsquedas con `requestAnimationFrame` limitadas y sin `backdrop-filter: blur()`.
+            - Corregida la subida de fotos a los estados en Android: el selector nativo entrega la imagen a la app y se materializa en memoria para que la vista previa y la subida a Supabase funcionen siempre.
+            - La vista previa de la foto elegida ya no queda rota tras ajustar el encuadre y el archivo se conserva en la mejor calidad permitida.
+            - Se mantiene el selector nativo para vídeos y la vista previa en vivo de texto, foto y vídeo.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

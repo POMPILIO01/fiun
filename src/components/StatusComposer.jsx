@@ -55,6 +55,136 @@ const DIRECT_IMAGE_TYPES = new Set([
   'image/webp',
   'image/gif',
 ])
+const GALLERY_MEDIA_TYPES = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  '3gp': 'video/3gpp',
+  '3gpp': 'video/3gpp',
+  mkv: 'video/x-matroska',
+  m4a: 'audio/mp4',
+}
+const GALLERY_EXTENSIONS = new Set([
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+  'heic',
+  'heif',
+  'mp4',
+  'm4v',
+  'webm',
+  'mov',
+  '3gp',
+  '3gpp',
+  'mkv',
+])
+
+/**
+ * Convierte un resultado de la galería nativa en un `File` en memoria.
+ *
+ * En Android el selector web entrega un `content://` que WebView deja de poder
+ * leer en cuanto se cierra el selector: la vista previa queda rota y la subida
+ * falla con «No se pudo conectar con el servidor». La cámara nativa copia el
+ * archivo a la caché de la app y aquí se materializa en memoria para que la
+ * vista previa y Supabase lo puedan leer sin depender del URI temporal.
+ */
+async function galleryItemToFile(item, fallbackKind = 'image') {
+  const source = String(
+    item?.webPath ||
+      (item?.uri ? Capacitor.convertFileSrc(item.uri) : '') ||
+      '',
+  ).trim()
+  if (!source) {
+    throw new Error(
+      fallbackKind === 'video'
+        ? 'No se pudo leer el vídeo seleccionado.'
+        : 'No se pudo leer la foto seleccionada.',
+    )
+  }
+
+  let response = await fetch(source)
+  if (!response.ok && item?.uri && item.uri !== source) {
+    response = await fetch(Capacitor.convertFileSrc(item.uri))
+  }
+  if (!response.ok) {
+    throw new Error(
+      fallbackKind === 'video'
+        ? 'No se pudo leer el vídeo seleccionado.'
+        : 'No se pudo leer la foto seleccionada.',
+    )
+  }
+
+  const blob = await response.blob()
+  if (!blob.size) {
+    throw new Error(
+      fallbackKind === 'video'
+        ? 'No se pudo leer el vídeo seleccionado.'
+        : 'No se pudo leer la foto seleccionada.',
+    )
+  }
+
+  const format = String(item?.metadata?.format ?? '')
+    .toLowerCase()
+    .replace(/^\./, '')
+  const blobType = String(blob.type ?? '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim()
+  const guessed = GALLERY_MEDIA_TYPES[format] ?? ''
+  const kind = blobType.startsWith('video/')
+    ? 'video'
+    : blobType.startsWith('image/')
+      ? 'image'
+      : guessed.startsWith('video/')
+        ? 'video'
+        : guessed.startsWith('image/')
+          ? 'image'
+          : fallbackKind
+  const mimeType =
+    blobType.startsWith(`${kind}/`) || (kind === 'image' && DIRECT_IMAGE_TYPES.has(blobType))
+      ? blobType
+      : guessed.startsWith(`${kind}/`)
+        ? guessed
+        : kind === 'video'
+          ? 'video/mp4'
+          : 'image/jpeg'
+  const extension =
+    format && GALLERY_EXTENSIONS.has(format)
+      ? format === 'jpeg'
+        ? 'jpg'
+        : format === '3gpp'
+          ? '3gp'
+          : format
+      : mimeType === 'video/webm'
+        ? 'webm'
+        : mimeType === 'video/quicktime'
+          ? 'mov'
+          : mimeType === 'image/png'
+            ? 'png'
+            : mimeType === 'image/webp'
+              ? 'webp'
+              : mimeType === 'image/gif'
+                ? 'gif'
+                : kind === 'video'
+                  ? 'mp4'
+                  : 'jpg'
+
+  return new File(
+    [blob],
+    `fiun-${kind === 'video' ? 'video' : 'foto'}-${Date.now()}.${extension}`,
+    { type: mimeType, lastModified: Date.now() },
+  )
+}
 
 function canUploadImageDirectly(file) {
   const type = String(file?.type ?? '')
@@ -124,6 +254,7 @@ export default function StatusComposer({ onClose }) {
   const [locating, setLocating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [busyLabel, setBusyLabel] = useState('')
+  const [pickingPhoto, setPickingPhoto] = useState(false)
   const [pickingVideo, setPickingVideo] = useState(false)
   const [cropSource, setCropSource] = useState(null)
   const overlayRef = useRef(null)
@@ -419,6 +550,56 @@ export default function StatusComposer({ onClose }) {
   }
 
   /**
+   * En Android el selector web entrega un `content://` que WebView deja de
+   * poder leer al cerrarse. La cámara nativa copia la foto elegida a la caché
+   * de la app y la convertimos en un `File` en memoria para que la vista
+   * previa y la subida funcionen igual que en escritorio.
+   */
+  async function handleChoosePhoto() {
+    if (busy || pickingPhoto) return
+
+    if (
+      !Capacitor.isNativePlatform() ||
+      typeof CameraPlugin.chooseFromGallery !== 'function'
+    ) {
+      photoInputRef.current?.click()
+      return
+    }
+
+    setPickingPhoto(true)
+
+    try {
+      const result = await CameraPlugin.chooseFromGallery({
+        mediaType: MediaTypeSelection.Photo,
+        allowMultipleSelection: false,
+        editable: 'no',
+        quality: 100,
+        includeMetadata: true,
+      })
+      const rawItems = Array.isArray(result?.results)
+        ? result.results
+        : result
+          ? [result]
+          : []
+      const item = rawItems[0]
+      if (!item) return
+
+      const file = await galleryItemToFile(item, 'image')
+      await handleFile(file)
+    } catch (error) {
+      const message = String(error?.message ?? error?.code ?? '')
+      if (/cancel/i.test(message)) return
+      if (/not implemented|unimplemented|not available/i.test(message)) {
+        photoInputRef.current?.click()
+        return
+      }
+      showToast(message || 'No se pudo abrir la galería de fotos.')
+    } finally {
+      setPickingPhoto(false)
+    }
+  }
+
+  /**
    * En Android el selector del sistema entrega un `content://` que WebView no
    * siempre puede leer como vídeo (el `File` pierde el permiso o no es
    * seekable). La cámara nativa copia el vídeo elegido a la caché local de la
@@ -453,57 +634,7 @@ export default function StatusComposer({ onClose }) {
       const item = rawItems[0]
       if (!item) return
 
-      const source = String(
-        item.webPath ||
-          (item.uri ? Capacitor.convertFileSrc(item.uri) : '') ||
-          '',
-      ).trim()
-      if (!source) throw new Error('No se pudo leer el vídeo seleccionado.')
-
-      let response = await fetch(source)
-      if (!response.ok && item.uri && item.uri !== source) {
-        response = await fetch(Capacitor.convertFileSrc(item.uri))
-      }
-      if (!response.ok) throw new Error('No se pudo leer el vídeo seleccionado.')
-
-      const blob = await response.blob()
-      if (!blob.size) throw new Error('No se pudo leer el vídeo seleccionado.')
-
-      const format = String(item?.metadata?.format ?? '')
-        .toLowerCase()
-        .replace(/^\./, '')
-      const blobType = String(blob.type ?? '')
-        .toLowerCase()
-        .split(';')[0]
-        .trim()
-      const mimeType = blobType.startsWith('video/')
-        ? blobType
-        : format === 'webm'
-          ? 'video/webm'
-          : format === 'mov'
-            ? 'video/quicktime'
-            : format === '3gp' || format === '3gpp'
-              ? 'video/3gpp'
-              : format === 'mkv'
-                ? 'video/x-matroska'
-                : 'video/mp4'
-      const extension =
-        format === 'webm'
-          ? 'webm'
-          : format === 'mov'
-            ? 'mov'
-            : format === '3gp' || format === '3gpp'
-              ? '3gp'
-              : format === 'mkv'
-                ? 'mkv'
-                : format === 'm4v'
-                  ? 'mp4'
-                  : 'mp4'
-      const file = new File(
-        [blob],
-        `fiun-video-${Date.now()}.${extension}`,
-        { type: mimeType, lastModified: Date.now() },
-      )
+      const file = await galleryItemToFile(item, 'video')
       await handleFile(file)
     } catch (error) {
       const message = String(error?.message ?? error?.code ?? '')
@@ -877,11 +1008,11 @@ export default function StatusComposer({ onClose }) {
             <button
               type="button"
               className="status-composer__media-btn"
-              onClick={() => photoInputRef.current?.click()}
-              disabled={busy}
+              onClick={handleChoosePhoto}
+              disabled={busy || pickingPhoto}
             >
               <ImageIcon size={16} aria-hidden="true" />
-              Foto
+              {pickingPhoto ? 'Abriendo…' : 'Foto'}
             </button>
 
             <button
