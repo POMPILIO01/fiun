@@ -98,6 +98,11 @@
 }
 
 .app-view-layer--base.is-backgrounded {
+  /* La capa base queda en su propio contexto de apilamiento: así los hijos
+     con z-index de Chats (lista de activos, chats, etc.) no pueden saltar por
+     encima de la vista activa (Estados, Tiendas…). */
+  z-index: 0;
+  isolation: isolate;
   pointer-events: none;
 }
 
