@@ -1,15 +1,23 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2, Pause, Play, Scissors } from 'lucide-react'
 import { readVideoInfo, STATUS_VIDEO_MAX_SECONDS } from '../utils/video'
+import { VIDEO_PLACEHOLDER_POSTER } from '../utils/videoPoster'
 
 const MAX_CLIP_MS = STATUS_VIDEO_MAX_SECONDS * 1000
 const MIN_CLIP_MS = 1000
-const SEEK_DELAY_MS = 90
 const FALLBACK_DELAY_MS = 2200
+const FIRST_FRAME_TIME = 0.05
+const SEEK_MIN_INTERVAL_MS = 45
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value))
 }
+
+/**
+ * No añadimos fragmentos `#t=` a las URLs `blob:` porque Android WebView no
+ * consigue cargarlas. El primer fotograma real se fuerza buscando 0.05 s en
+ * `loadedmetadata`/`loadeddata` y el vídeo permanece oculto hasta pintarlo.
+ */
 
 /** Formatea milisegundos como m:ss (admite 0:00). */
 function formatTrimTime(durationMs) {
@@ -52,10 +60,16 @@ function StatusVideoPreview({
 }) {
   const videoRef = useRef(null)
   const timeLabelRef = useRef(null)
-  const seekTimerRef = useRef(0)
+  const seekRafRef = useRef(0)
+  const pendingSeekMsRef = useRef(null)
+  const lastSeekAtRef = useRef(0)
+  const frameCallbackRef = useRef(0)
+  const revealTimerRef = useRef(0)
+  const firstFrameTimerRef = useRef(0)
   const unknownReportedRef = useRef(false)
   const readyRef = useRef(false)
   const failedRef = useRef(false)
+  const skipSeekRef = useRef(false)
 
   const initialDurationMs = initialDuration(durationProp)
   const [durationMs, setDurationMs] = useState(initialDurationMs)
@@ -67,6 +81,7 @@ function StatusVideoPreview({
   const [playing, setPlaying] = useState(false)
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [retryKey, setRetryKey] = useState(0)
 
   const updateTimeLabel = useCallback((currentSeconds, totalMs = durationRef.current) => {
     const label = timeLabelRef.current
@@ -200,28 +215,224 @@ function StatusVideoPreview({
     }
   }, [applyDuration, durationMs, failed, onDurationUnknown, url])
 
+  const cancelFrameReveal = useCallback(() => {
+    window.clearTimeout(revealTimerRef.current)
+    revealTimerRef.current = 0
+
+    const video = videoRef.current
+    if (
+      frameCallbackRef.current &&
+      video &&
+      typeof video.cancelVideoFrameCallback === 'function'
+    ) {
+      try {
+        video.cancelVideoFrameCallback(frameCallbackRef.current)
+      } catch {
+        // El callback ya no estaba activo.
+      }
+    }
+    frameCallbackRef.current = 0
+  }, [])
+
   useEffect(
     () => () => {
-      window.clearTimeout(seekTimerRef.current)
-      seekTimerRef.current = 0
+      window.clearTimeout(firstFrameTimerRef.current)
+      firstFrameTimerRef.current = 0
+      cancelFrameReveal()
+      if (seekRafRef.current && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(seekRafRef.current)
+      }
+      seekRafRef.current = 0
+      pendingSeekMsRef.current = null
     },
-    [],
+    [cancelFrameReveal],
+  )
+
+  const revealFrameIfReady = useCallback(
+    (video) => {
+      if (!video || readyRef.current) return
+      if (video.readyState < 2 || !video.videoWidth) return
+
+      readyRef.current = true
+      failedRef.current = false
+      setFailed(false)
+      setReady(true)
+      updateTimeLabel(video.currentTime)
+
+      const pendingSeek = pendingSeekMsRef.current
+      if (pendingSeek != null) {
+        const totalMs = durationRef.current
+        const targetSeconds = clamp(
+          pendingSeek / 1000,
+          0,
+          totalMs > 0 ? totalMs / 1000 - 0.05 : pendingSeek / 1000,
+        )
+        try {
+          video.currentTime = Math.max(0, targetSeconds)
+        } catch {
+          // El WebView aún no permite buscar.
+        }
+      }
+    },
+    [updateTimeLabel],
+  )
+
+  const scheduleFrameReveal = useCallback(
+    (video) => {
+      if (!video || readyRef.current) return
+      if (video.readyState < 2 || !video.videoWidth) return
+
+      const currentVideo = videoRef.current
+      let canUseFrameCallback = false
+      try {
+        const seekable = video.seekable
+        canUseFrameCallback = Boolean(
+          seekable?.length &&
+            Number.isFinite(seekable.end(seekable.length - 1)) &&
+            seekable.end(seekable.length - 1) > 0,
+        )
+      } catch {
+        canUseFrameCallback = false
+      }
+      // En WebM sin índice de búsqueda, requestVideoFrameCallback provoca un
+      // fallo de demuxer en Android WebView; ahí revelamos con temporizador.
+      if (
+        canUseFrameCallback &&
+        currentVideo &&
+        typeof currentVideo.requestVideoFrameCallback === 'function'
+      ) {
+        if (frameCallbackRef.current) return
+        try {
+          frameCallbackRef.current = currentVideo.requestVideoFrameCallback(
+            () => {
+              frameCallbackRef.current = 0
+              window.clearTimeout(revealTimerRef.current)
+              revealTimerRef.current = 0
+              revealFrameIfReady(currentVideo)
+            },
+          )
+          // Algunos WebView pausados no entregan el callback de fotograma.
+          revealTimerRef.current = window.setTimeout(() => {
+            revealTimerRef.current = 0
+            if (frameCallbackRef.current) {
+              try {
+                currentVideo.cancelVideoFrameCallback?.(
+                  frameCallbackRef.current,
+                )
+              } catch {
+                // Ya no estaba activo.
+              }
+              frameCallbackRef.current = 0
+            }
+            revealFrameIfReady(currentVideo)
+          }, 160)
+          return
+        } catch {
+          frameCallbackRef.current = 0
+        }
+      }
+
+      window.clearTimeout(revealTimerRef.current)
+      revealTimerRef.current = window.setTimeout(() => {
+        revealTimerRef.current = 0
+        revealFrameIfReady(videoRef.current)
+      }, 70)
+    },
+    [revealFrameIfReady],
+  )
+
+  const primeFirstFrame = useCallback(
+    (video) => {
+      if (!video) return
+      const rawDuration =
+        Number.isFinite(video.duration) && video.duration > FIRST_FRAME_TIME
+          ? video.duration
+          : 0
+      let canSeek = false
+      try {
+        const seekable = video.seekable
+        canSeek = Boolean(
+          seekable?.length &&
+            Number.isFinite(seekable.end(seekable.length - 1)) &&
+            seekable.end(seekable.length - 1) > FIRST_FRAME_TIME,
+        )
+      } catch {
+        canSeek = false
+      }
+      // Los WebM sin índice de búsqueda exponen duración pero fallan al
+      // buscar en Android WebView: en ese caso pintamos el fotograma 0.
+      const target =
+        rawDuration && canSeek && !skipSeekRef.current ? FIRST_FRAME_TIME : 0
+
+      if (Math.abs(video.currentTime - target) > 0.015) {
+        try {
+          video.currentTime = target
+        } catch {
+          // El fotograma llegará igualmente con loadeddata.
+        }
+      } else if (video.readyState >= 2 && !video.seeking) {
+        scheduleFrameReveal(video)
+      }
+
+      window.clearTimeout(firstFrameTimerRef.current)
+      firstFrameTimerRef.current = window.setTimeout(() => {
+        firstFrameTimerRef.current = 0
+        const current = videoRef.current
+        if (!current || readyRef.current) return
+        if (current.readyState < 2) return
+        if (current.seeking) {
+          firstFrameTimerRef.current = window.setTimeout(() => {
+            firstFrameTimerRef.current = 0
+            if (videoRef.current && !readyRef.current) {
+              scheduleFrameReveal(videoRef.current)
+            }
+          }, 180)
+          return
+        }
+        scheduleFrameReveal(current)
+      }, 200)
+    },
+    [scheduleFrameReveal],
   )
 
   const scheduleSeek = useCallback(
     (targetMs) => {
-      window.clearTimeout(seekTimerRef.current)
-      seekTimerRef.current = window.setTimeout(() => {
-        seekTimerRef.current = 0
+      pendingSeekMsRef.current = targetMs
+      if (seekRafRef.current) return
+
+      const applyPendingSeek = () => {
+        seekRafRef.current = 0
+        const pendingMs = pendingSeekMsRef.current
+        if (pendingMs == null) return
+
+        const now =
+          typeof performance !== 'undefined' &&
+          typeof performance.now === 'function'
+            ? performance.now()
+            : Date.now()
+
+        // Limita las búsquedas a ~22 por segundo para no cargar el WebView
+        // en teléfonos de gama baja mientras se arrastra el recortador.
+        if (
+          now - lastSeekAtRef.current < SEEK_MIN_INTERVAL_MS &&
+          typeof requestAnimationFrame === 'function'
+        ) {
+          seekRafRef.current = window.requestAnimationFrame(applyPendingSeek)
+          return
+        }
+
+        pendingSeekMsRef.current = null
+        lastSeekAtRef.current = now
+
         const video = videoRef.current
-        if (!video || !readyRef.current) return
+        if (!video || video.readyState < 1) return
 
         const totalMs = durationRef.current
         const targetSeconds = Math.max(
           0,
           Math.min(
-            targetMs / 1000,
-            totalMs > 0 ? totalMs / 1000 - 0.05 : targetMs / 1000,
+            pendingMs / 1000,
+            totalMs > 0 ? totalMs / 1000 - 0.05 : pendingMs / 1000,
           ),
         )
 
@@ -231,7 +442,13 @@ function StatusVideoPreview({
           // Si el WebView aún no permite buscar, se reintentará al soltar.
         }
         updateTimeLabel(targetSeconds)
-      }, SEEK_DELAY_MS)
+      }
+
+      if (typeof requestAnimationFrame === 'function') {
+        seekRafRef.current = window.requestAnimationFrame(applyPendingSeek)
+      } else {
+        applyPendingSeek()
+      }
     },
     [updateTimeLabel],
   )
@@ -240,13 +457,16 @@ function StatusVideoPreview({
     const video = event.currentTarget
 
     if (!readDurationFromElement()) {
-      // Duración infinita o aún desconocida: forzamos un salto al final para
-      // que el navegador termine de calcularla y dispare durationchange.
+      // Duración aún desconocida (típico en WebM de MediaRecorder). Solo
+      // saltamos al final si el WebView expone un rango buscable finito; un
+      // salto ciego a 1e7 provoca error de demuxer en Android.
       try {
-        if (video.seekable?.length) {
-          video.currentTime = video.seekable.end(video.seekable.length - 1)
-        } else {
-          video.currentTime = 1e7
+        const seekable = video.seekable
+        if (seekable?.length) {
+          const end = seekable.end(seekable.length - 1)
+          if (Number.isFinite(end) && end > 0 && end < 1e6) {
+            video.currentTime = end
+          }
         }
       } catch {
         // Esperamos al respaldo por tiempo.
@@ -255,34 +475,37 @@ function StatusVideoPreview({
     }
 
     // Con preload="metadata" algunos WebView no pintan el primer fotograma
-    // hasta que hay una búsqueda mínima. Así la vista previa nunca queda negra.
-    if (video.readyState < 2) {
-      try {
-        video.currentTime = Math.min(0.01, Math.max(0, video.duration - 0.1))
-      } catch {
-        // El fotograma llegará igualmente con loadeddata.
-      }
-    }
+    // hasta que hay una búsqueda mínima. Buscamos 0.05 s para forzar la
+    // decodificación y pintado de un fotograma real (nunca el póster gris).
+    primeFirstFrame(video)
   }
 
   function handleLoadedData(event) {
     readDurationFromElement()
     const video = event.currentTarget
 
-    if (video.readyState >= 2) {
-      readyRef.current = true
-      setReady(true)
-      setFailed(false)
-      failedRef.current = false
-      updateTimeLabel(video.currentTime)
+    if (video.readyState < 2) return
+
+    if (video.seeking) return
+    if (video.currentTime < 0.02) {
+      primeFirstFrame(video)
+      return
+    }
+    scheduleFrameReveal(video)
+  }
+
+  function handleSeeked(event) {
+    const video = event.currentTarget
+    if (!video || video.readyState < 2) return
+    if (!readyRef.current) {
+      scheduleFrameReveal(video)
     }
   }
 
   function handleCanPlay(event) {
     const video = event.currentTarget
-    if (video.readyState >= 2) {
-      readyRef.current = true
-      setReady(true)
+    if (video.readyState >= 2 && !video.seeking) {
+      scheduleFrameReveal(video)
     }
   }
 
@@ -291,6 +514,24 @@ function StatusVideoPreview({
   }
 
   function handleVideoError() {
+    window.clearTimeout(firstFrameTimerRef.current)
+    firstFrameTimerRef.current = 0
+    cancelFrameReveal()
+
+    // Algunos WebM (por ejemplo los grabados con MediaRecorder) fallan al
+    // buscar el primer fotograma en Android WebView. Reintentamos una sola vez
+    // sin búsqueda para mostrar el fotograma 0 real.
+    if (!skipSeekRef.current) {
+      skipSeekRef.current = true
+      readyRef.current = false
+      failedRef.current = false
+      setFailed(false)
+      setReady(false)
+      setPlaying(false)
+      setRetryKey((previous) => previous + 1)
+      return
+    }
+
     failedRef.current = true
     readyRef.current = false
     setFailed(true)
@@ -300,6 +541,10 @@ function StatusVideoPreview({
 
   function handlePlay() {
     setPlaying(true)
+    const video = videoRef.current
+    if (video && !readyRef.current && video.readyState >= 2) {
+      scheduleFrameReveal(video)
+    }
   }
 
   function handlePause() {
@@ -327,7 +572,10 @@ function StatusVideoPreview({
     const currentSeconds = video.currentTime
     updateTimeLabel(currentSeconds)
 
-    if (!needsTrim) return
+    // Solo detenemos al llegar al final del fragmento durante la reproducción.
+    // Al arrastrar el recortador el vídeo está pausado y debemos poder ver el
+    // fotograma exacto del punto de corte sin que nos devuelva al inicio.
+    if (!needsTrim || video.paused) return
 
     const { startMs, endMs } = rangeRef.current
     const totalDuration = Number(video.duration)
@@ -429,13 +677,14 @@ function StatusVideoPreview({
 
     pauseForScrub()
     applyRange(next)
-    scheduleSeek(current.startMs)
+    // Al mover el final se previsualiza exactamente el punto de corte elegido.
+    scheduleSeek(endMs)
   }
 
   const totalSeconds = durationMs / 1000
   const startSeconds = range.startMs / 1000
   const endSeconds = range.endMs / 1000
-  const showTrim = Boolean(needsTrim && durationMs > MAX_CLIP_MS)
+  const showTrim = Boolean(needsTrim && durationMs > 0)
   const startPercent =
     durationMs > 0 ? clamp((range.startMs / durationMs) * 100, 0, 100) : 0
   const spanRatio =
@@ -451,15 +700,20 @@ function StatusVideoPreview({
     <div className="status-video-preview">
       <div className="status-video-preview__stage">
         <video
+          key={`${url}-${retryKey}`}
           ref={videoRef}
           className={`status-video-preview__video ${ready ? 'is-ready' : ''}`}
           src={url}
+          poster={VIDEO_PLACEHOLDER_POSTER}
           playsInline
           preload="metadata"
           controls={false}
+          controlsList="nodownload nofullscreen noremoteplayback"
           disablePictureInPicture
+          disableRemotePlayback
           onLoadedMetadata={handleLoadedMetadata}
           onLoadedData={handleLoadedData}
+          onSeeked={handleSeeked}
           onCanPlay={handleCanPlay}
           onDurationChange={handleDurationChange}
           onError={handleVideoError}

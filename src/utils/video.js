@@ -113,13 +113,16 @@ export function readVideoInfo(url) {
     video.onloadedmetadata = () => {
       if (readKnownDuration()) return
 
-      // Duración infinita o desconocida: forzamos un salto al final para que
-      // el navegador termine de calcularla.
+      // Duración infinita o desconocida: solo saltamos al final si hay un
+      // rango buscable finito. Un salto ciego a 1e7 falla en Android WebView
+      // con los WebM de MediaRecorder.
       try {
-        if (video.seekable?.length) {
-          video.currentTime = video.seekable.end(video.seekable.length - 1)
-        } else {
-          video.currentTime = 1e7
+        const seekable = video.seekable
+        if (seekable?.length) {
+          const end = seekable.end(seekable.length - 1)
+          if (Number.isFinite(end) && end > 0 && end < 1e6) {
+            video.currentTime = end
+          }
         }
       } catch {
         // Si no se puede buscar, esperamos al tiempo límite.

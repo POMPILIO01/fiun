@@ -1651,6 +1651,95 @@
   transition: background 160ms ease;
 }
 
+/* Vista previa de texto con acabado MSN Messenger / Neo-Aero: cristal
+   brillante, marco luminoso y reflejo superior, sin filtros pesados. */
+.status-composer__preview.is-text {
+  min-height: 188px;
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -28px 36px -28px rgba(2, 12, 28, 0.55),
+    0 18px 42px -28px rgba(4, 18, 38, 0.92),
+    0 0 26px -12px var(--preview-accent, #1379d8);
+}
+
+.status-composer__preview.is-text::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 48%;
+  border-radius: 18px 18px 50% 50% / 18px 18px 24% 24%;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.3) 0%,
+    rgba(255, 255, 255, 0.1) 46%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  pointer-events: none;
+}
+
+.status-composer__preview.is-text::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    inset 0 -24px 30px -26px rgba(0, 8, 24, 0.55);
+  pointer-events: none;
+}
+
+.status-composer__preview-gloss {
+  position: absolute;
+  top: -36%;
+  left: 12%;
+  z-index: 1;
+  width: 46%;
+  height: 68%;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.06) 48%,
+    transparent 72%
+  );
+  transform: rotate(-16deg);
+  pointer-events: none;
+}
+
+.status-composer__preview-wlm {
+  position: absolute;
+  top: 9px;
+  left: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.32) 0%,
+    rgba(255, 255, 255, 0.1) 52%,
+    rgba(3, 26, 54, 0.18) 100%
+  );
+  color: #ffffff;
+  font-size: 8.5px;
+  font-weight: 850;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-shadow: 0 1px 2px rgba(2, 18, 40, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48);
+  pointer-events: none;
+}
+
 .status-composer__preview.has-media {
   display: flex;
   flex-direction: column;
@@ -1723,11 +1812,25 @@
   display: block;
   width: 100%;
   height: 100%;
+  border: 0;
   background: transparent;
   object-fit: contain;
   object-position: center;
   opacity: 0;
   transition: opacity 170ms ease;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.status-video-preview__video::-webkit-media-controls,
+.status-video-preview__video::-webkit-media-controls-enclosure,
+.status-video-preview__video::-webkit-media-controls-panel,
+.status-video-preview__video::-webkit-media-controls-start-playback-button,
+.status-video-preview__video::-webkit-media-controls-overlay-play-button {
+  display: none !important;
+  -webkit-appearance: none;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .status-video-preview__video.is-ready {
@@ -1767,8 +1870,8 @@
   z-index: 4;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: 1px solid rgba(255, 255, 255, 0.62);
   border-radius: 50%;
   background: linear-gradient(180deg, #46aaf2 0%, #0b6fd1 100%);
@@ -1854,7 +1957,7 @@
 
 .status-video-trim__sliders {
   position: relative;
-  height: 40px;
+  height: 44px;
   margin: 0 2px;
   touch-action: none;
 }
@@ -1906,7 +2009,7 @@
   inset: 0;
   z-index: 3;
   width: 100%;
-  height: 40px;
+  height: 44px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -1918,13 +2021,13 @@
 }
 
 .status-video-trim__range::-webkit-slider-runnable-track {
-  height: 40px;
+  height: 44px;
   background: transparent;
 }
 
 .status-video-trim__range::-webkit-slider-thumb {
-  width: 28px;
-  height: 36px;
+  width: 30px;
+  height: 40px;
   margin-top: 2px;
   border: 2px solid #ffffff;
   border-radius: 8px;
@@ -1948,8 +2051,8 @@
 }
 
 .status-video-trim__range::-moz-range-thumb {
-  width: 24px;
-  height: 32px;
+  width: 26px;
+  height: 36px;
   border: 2px solid #ffffff;
   border-radius: 8px;
   background: linear-gradient(180deg, #5ec0ff 0%, #0b6fd1 100%);
@@ -2000,8 +2103,9 @@
   text-align: center;
   text-wrap: balance;
   text-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.32),
     0 5px 20px rgba(2, 10, 24, 0.46),
-    0 1px 3px rgba(2, 10, 24, 0.36);
+    0 1px 3px rgba(2, 10, 24, 0.42);
   scrollbar-width: none;
   cursor: text;
 }

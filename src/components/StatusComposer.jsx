@@ -1,4 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
+import { Camera as CameraPlugin, MediaTypeSelection } from '@capacitor/camera'
 import {
   Check,
   Download,
@@ -122,6 +124,7 @@ export default function StatusComposer({ onClose }) {
   const [locating, setLocating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [busyLabel, setBusyLabel] = useState('')
+  const [pickingVideo, setPickingVideo] = useState(false)
   const [cropSource, setCropSource] = useState(null)
   const overlayRef = useRef(null)
   const photoInputRef = useRef(null)
@@ -415,6 +418,106 @@ export default function StatusComposer({ onClose }) {
     handleFile(file)
   }
 
+  /**
+   * En Android el selector del sistema entrega un `content://` que WebView no
+   * siempre puede leer como vídeo (el `File` pierde el permiso o no es
+   * seekable). La cámara nativa copia el vídeo elegido a la caché local de la
+   * app y devuelve una ruta propia que sí se puede previsualizar y subir.
+   */
+  async function handleChooseVideo() {
+    if (busy || pickingVideo) return
+
+    if (
+      !Capacitor.isNativePlatform() ||
+      typeof CameraPlugin.chooseFromGallery !== 'function'
+    ) {
+      videoInputRef.current?.click()
+      return
+    }
+
+    setPickingVideo(true)
+
+    try {
+      const result = await CameraPlugin.chooseFromGallery({
+        mediaType: MediaTypeSelection.Video,
+        allowMultipleSelection: false,
+        editable: 'no',
+        quality: 100,
+        includeMetadata: true,
+      })
+      const rawItems = Array.isArray(result?.results)
+        ? result.results
+        : result
+          ? [result]
+          : []
+      const item = rawItems[0]
+      if (!item) return
+
+      const source = String(
+        item.webPath ||
+          (item.uri ? Capacitor.convertFileSrc(item.uri) : '') ||
+          '',
+      ).trim()
+      if (!source) throw new Error('No se pudo leer el vídeo seleccionado.')
+
+      let response = await fetch(source)
+      if (!response.ok && item.uri && item.uri !== source) {
+        response = await fetch(Capacitor.convertFileSrc(item.uri))
+      }
+      if (!response.ok) throw new Error('No se pudo leer el vídeo seleccionado.')
+
+      const blob = await response.blob()
+      if (!blob.size) throw new Error('No se pudo leer el vídeo seleccionado.')
+
+      const format = String(item?.metadata?.format ?? '')
+        .toLowerCase()
+        .replace(/^\./, '')
+      const blobType = String(blob.type ?? '')
+        .toLowerCase()
+        .split(';')[0]
+        .trim()
+      const mimeType = blobType.startsWith('video/')
+        ? blobType
+        : format === 'webm'
+          ? 'video/webm'
+          : format === 'mov'
+            ? 'video/quicktime'
+            : format === '3gp' || format === '3gpp'
+              ? 'video/3gpp'
+              : format === 'mkv'
+                ? 'video/x-matroska'
+                : 'video/mp4'
+      const extension =
+        format === 'webm'
+          ? 'webm'
+          : format === 'mov'
+            ? 'mov'
+            : format === '3gp' || format === '3gpp'
+              ? '3gp'
+              : format === 'mkv'
+                ? 'mkv'
+                : format === 'm4v'
+                  ? 'mp4'
+                  : 'mp4'
+      const file = new File(
+        [blob],
+        `fiun-video-${Date.now()}.${extension}`,
+        { type: mimeType, lastModified: Date.now() },
+      )
+      await handleFile(file)
+    } catch (error) {
+      const message = String(error?.message ?? error?.code ?? '')
+      if (/cancel/i.test(message)) return
+      if (/not implemented|unimplemented|not available/i.test(message)) {
+        videoInputRef.current?.click()
+        return
+      }
+      showToast(message || 'No se pudo abrir la galería de vídeos.')
+    } finally {
+      setPickingVideo(false)
+    }
+  }
+
   function handleUseMyLocation() {
     if (locating) return
 
@@ -546,6 +649,13 @@ export default function StatusComposer({ onClose }) {
         videoDurationMs,
         trimStartMs: videoTrimStartMs,
         trimEndMs: videoTrimEndMs,
+        startTime: videoTrimStartMs / 1000,
+        endTime:
+          videoTrimEndMs != null
+            ? videoTrimEndMs / 1000
+            : Number.isFinite(Number(videoDurationMs))
+              ? Number(videoDurationMs) / 1000
+              : null,
         bgColor: normalizeStatusBackground(palette.background),
         accent: palette.accent,
         location,
@@ -596,6 +706,7 @@ export default function StatusComposer({ onClose }) {
   const videoNeedsShrink = Boolean(
     media?.type === 'video' && media.file.size > STATUS_VIDEO_MAX_BYTES,
   )
+  const videoNeedsEdit = videoNeedsTrim || videoNeedsShrink
   const videoSizeMb = media?.file
     ? Math.max(1, Math.round(media.file.size / (1024 * 1024)))
     : 0
@@ -603,10 +714,12 @@ export default function StatusComposer({ onClose }) {
     media?.type === 'video'
       ? mediaNotice ||
         (videoNeedsShrink
-          ? `El vídeo pesa ${videoSizeMb} MB. Al publicar se reduce la resolución y el bitrate${
+          ? `El vídeo pesa ${videoSizeMb} MB. Elige el fragmento con la barra de recorte; al publicar se reduce la resolución y el bitrate${
               videoNeedsTrim ? ' y se recorta el fragmento elegido' : ''
             } para que suba ligero.`
-          : '')
+          : videoNeedsTrim
+            ? 'El vídeo dura más de 1 minuto. Elige el fragmento que quieres publicar con la barra de recorte.'
+            : '')
       : ''
 
   return (
@@ -643,7 +756,9 @@ export default function StatusComposer({ onClose }) {
             className={`status-composer__preview ${
               media ? 'has-media' : 'is-text'
             } ${media?.type === 'video' ? 'has-video' : ''} ${
-              media?.type === 'video' && videoNeedsTrim ? 'has-trim' : ''
+              media?.type === 'video' && hasVideoDuration && videoNeedsEdit
+                ? 'has-trim'
+                : ''
             }`}
             style={
               media
@@ -679,7 +794,7 @@ export default function StatusComposer({ onClose }) {
                 key={media.url}
                 url={media.url}
                 durationMs={hasVideoDuration ? videoDurationMs : null}
-                needsTrim={videoNeedsTrim}
+                needsTrim={videoNeedsEdit}
                 disabled={busy}
                 onMetadata={handleVideoMetadata}
                 onTrimChange={handleTrimChange}
@@ -688,18 +803,30 @@ export default function StatusComposer({ onClose }) {
             )}
 
             {!media && (
-              <textarea
-                ref={textareaRef}
-                id="status-composer-text"
-                className="status-composer__preview-editor"
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder="¿Qué estás pensando?"
-                maxLength={280}
-                aria-label="Escribe tu estado"
-                spellCheck="true"
-                style={{ fontSize: previewSize }}
-              />
+              <>
+                <span
+                  className="status-composer__preview-gloss"
+                  aria-hidden="true"
+                />
+                <span
+                  className="status-composer__preview-wlm"
+                  aria-hidden="true"
+                >
+                  MSN
+                </span>
+                <textarea
+                  ref={textareaRef}
+                  id="status-composer-text"
+                  className="status-composer__preview-editor"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  placeholder="¿Qué estás pensando?"
+                  maxLength={280}
+                  aria-label="Escribe tu estado"
+                  spellCheck="true"
+                  style={{ fontSize: previewSize }}
+                />
+              </>
             )}
 
             {media && (
@@ -760,11 +887,11 @@ export default function StatusComposer({ onClose }) {
             <button
               type="button"
               className="status-composer__media-btn"
-              onClick={() => videoInputRef.current?.click()}
-              disabled={busy}
+              onClick={handleChooseVideo}
+              disabled={busy || pickingVideo}
             >
               <Video size={16} aria-hidden="true" />
-              Vídeo
+              {pickingVideo ? 'Abriendo…' : 'Vídeo'}
             </button>
 
             {!media && (

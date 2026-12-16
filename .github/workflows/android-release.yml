@@ -120,10 +120,10 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Arranque directo con la entrada de la app en el bundle principal: sin esperas de chunks ni destellos blancos.
-            - Vista base de Chats siempre pintada debajo de Chat, Estados y Tiendas: el retroceso por el borde revela la pantalla real sin huecos ni parpadeos.
-            - Solo se montan la vista base y la vista activa, con `transform` y `opacity` ligeros por GPU y sin `backdrop-filter: blur()`.
-            - Animaciones, vídeos y temporizadores de la vista base se pausan en segundo plano para mantener la fluidez en teléfonos de gama baja.
+            - Vista previa de «Nuevo estado» sin el póster gris nativo de Android WebView: muestra el fotograma real del vídeo con controles propios de Fiun.
+            - Vista previa en vivo en los tres modos: texto con acabado MSN Messenger / Neo-Aero sobre el fondo elegido, foto nítida y vídeo real.
+            - Recortador ligero estilo WhatsApp cuando el vídeo dura más de 60 s o supera el peso permitido, con previsualización del punto de corte y envío de `startTime` y `endTime` al publicar.
+            - Rendimiento cuidado en teléfonos de gama baja: barra de recorte sin miniaturas, búsquedas con `requestAnimationFrame` limitadas y sin `backdrop-filter: blur()`.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true
