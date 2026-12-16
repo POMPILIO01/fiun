@@ -436,6 +436,7 @@ export async function prepareStatusVideo(
   file,
   {
     startSeconds = 0,
+    endSeconds,
     maxSeconds = STATUS_VIDEO_MAX_SECONDS,
     maxBytes = STATUS_VIDEO_MAX_BYTES,
     onProgress,
@@ -479,10 +480,29 @@ export async function prepareStatusVideo(
     }
   }
 
+  const safeStart = durationUnknown
+    ? Math.max(0, Number(startSeconds) || 0)
+    : clamp(Number(startSeconds) || 0, 0, Math.max(0, info.duration - 0.5))
+  const requestedEnd = Number.isFinite(Number(endSeconds))
+    ? Number(endSeconds)
+    : durationUnknown
+      ? maxSeconds
+      : info.duration
+  const safeEnd = durationUnknown
+    ? maxSeconds
+    : clamp(
+        requestedEnd,
+        Math.min(info.duration, safeStart + 0.5),
+        Math.min(info.duration, safeStart + maxSeconds),
+      )
   const clipSeconds = durationUnknown
     ? maxSeconds
-    : Math.min(maxSeconds, Math.max(0.5, info.duration - startSeconds))
-  const needsTrim = !durationUnknown && info.duration > maxSeconds + 0.6
+    : Math.max(0.5, Math.min(maxSeconds, safeEnd - safeStart))
+  const needsTrim =
+    !durationUnknown &&
+    (safeStart > 0.01 ||
+      safeEnd < info.duration - 0.01 ||
+      info.duration > maxSeconds + 0.01)
   const skipped = !durationUnknown && !needsTrim && !needsShrink
 
   if (skipped) {
@@ -517,7 +537,7 @@ export async function prepareStatusVideo(
 
     const result = await recordClip({
       file,
-      startSeconds,
+      startSeconds: safeStart,
       clipSeconds,
       maxSide,
       videoBitsPerSecond: Math.round(cappedBits),

@@ -1467,7 +1467,7 @@
 
 [data-mode=dark] .status-composer__preview.has-media {
   border-color:var(--border-strong);
-  background:radial-gradient(120% 100% at 50% 0%, #3b8bd633, transparent 58%), #050d16;
+  background:radial-gradient(120% 100% at 50% 0%, #3b8bd64d, transparent 62%), linear-gradient(155deg, #123d68 0%, #092746 52%, #061a30 100%);
   box-shadow:inset 0 0 0 1px #ffffff1a, 0 18px 42px -28px #000000e6, 0 0 28px -10px #3b8bd673
 }
 
@@ -1556,19 +1556,9 @@
   box-shadow:inset 0 1px 2px #042d5f73, 0 0 12px -2px #3b98dfb3
 }
 
-[data-mode=dark] .status-composer__trim {
-  border-color:var(--border);
-  background:var(--surface-2)
-}
-
-
-[data-mode=dark] .status-composer__trim-head strong {
-  color:var(--text)
-}
-
-
-[data-mode=dark] .status-composer__trim-head span {
-  color:var(--brand-strong)
+[data-mode=dark] .status-video-trim {
+  border-top-color:var(--border);
+  background:linear-gradient(180deg,#0b223a 0%,#061525 100%)
 }
 
 

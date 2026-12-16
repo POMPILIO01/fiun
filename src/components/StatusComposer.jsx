@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Check,
   Download,
@@ -35,13 +35,12 @@ import {
 import { getStatusTextFontSize } from '../utils/status'
 import {
   prepareStatusVideo,
-  readVideoInfo,
   STATUS_VIDEO_DIRECT_MAX_BYTES,
   STATUS_VIDEO_MAX_BYTES,
   STATUS_VIDEO_MAX_SECONDS,
   STATUS_VIDEO_SOURCE_MAX_BYTES,
 } from '../utils/video'
-import SafeVideo from './SafeVideo'
+import StatusVideoPreview from './StatusVideoPreview'
 
 const ImageCropDialog = lazy(() => import('./ImageCropDialog'))
 
@@ -106,15 +105,6 @@ async function reverseGeocode(latitude, longitude) {
   }
 }
 
-/** Igual que formatDuration, pero permite mostrar 0:00 al inicio del recorte. */
-function formatTrimTime(durationMs) {
-  const totalSeconds = Math.max(0, Math.round(Number(durationMs) / 1000))
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-
-  return `${minutes}:${String(seconds).padStart(2, '0')}`
-}
-
 export default function StatusComposer({ onClose }) {
   const {
     addStatus,
@@ -139,6 +129,7 @@ export default function StatusComposer({ onClose }) {
   const textareaRef = useRef(null)
   const mediaRef = useRef(null)
   const cropSourceRef = useRef(null)
+  const trimRef = useRef({ startMs: 0, endMs: 0 })
 
   useBackOverlay(
     true,
@@ -198,11 +189,98 @@ export default function StatusComposer({ onClose }) {
 
   function resetMedia() {
     setMediaNotice('')
+    trimRef.current = { startMs: 0, endMs: 0 }
     setMedia((previous) => {
       if (previous?.url) URL.revokeObjectURL(previous.url)
       return null
     })
   }
+
+  // Los metadatos del vídeo se leen del propio <video> de la vista previa.
+  // Así la duración real aparece en cuanto carga el archivo, sin duplicar
+  // decodificadores ni dejar el recuadro en negro.
+  const handleVideoMetadata = useCallback((url, duration, width, height) => {
+    const durationMs = Math.round(Number(duration) * 1000)
+    if (!url || !Number.isFinite(durationMs) || durationMs <= 0) return
+
+    const current = mediaRef.current
+    if (!current || current.url !== url || current.type !== 'video') return
+
+    const alreadyKnown =
+      Number(current.durationMs) > 0 &&
+      Math.abs(Number(current.durationMs) - durationMs) < 80
+    const sameSize =
+      (!width || current.width === width) &&
+      (!height || current.height === height)
+
+    if (alreadyKnown && sameSize) {
+      setMediaNotice((previous) => (previous ? '' : previous))
+      return
+    }
+
+    const maxClipMs = STATUS_VIDEO_MAX_SECONDS * 1000
+    const liveTrim = trimRef.current
+    let startMs = 0
+    let endMs = Math.min(durationMs, maxClipMs)
+
+    if (alreadyKnown) {
+      startMs = Math.max(
+        0,
+        Math.min(Number(liveTrim.startMs) || 0, Math.max(0, durationMs - 1000)),
+      )
+      const minEnd = Math.min(durationMs, startMs + 1000)
+      const maxEnd = Math.min(durationMs, startMs + maxClipMs)
+      endMs =
+        liveTrim.endMs > startMs
+          ? Math.max(minEnd, Math.min(maxEnd, liveTrim.endMs))
+          : maxEnd
+    }
+
+    const next = {
+      ...current,
+      durationMs,
+      width: width || current.width || 0,
+      height: height || current.height || 0,
+      trimStartMs: startMs,
+      trimEndMs: endMs,
+      durationUnknown: false,
+      metadataPending: false,
+    }
+
+    mediaRef.current = next
+    trimRef.current = { startMs, endMs }
+    setMedia(next)
+    setMediaNotice('')
+  }, [])
+
+  const handleTrimChange = useCallback((startMs, endMs) => {
+    const maxClipMs = STATUS_VIDEO_MAX_SECONDS * 1000
+    const totalMs = Number(mediaRef.current?.durationMs) || 0
+    const safeStart = Math.max(0, Math.min(Number(startMs) || 0, Math.max(0, totalMs - 500)))
+    const safeEnd = Math.min(
+      totalMs > 0 ? totalMs : safeStart + maxClipMs,
+      Math.max(safeStart + 500, Number(endMs) || 0),
+      safeStart + maxClipMs,
+    )
+    trimRef.current = { startMs: safeStart, endMs: Math.max(safeStart, safeEnd) }
+  }, [])
+
+  const handleDurationUnknown = useCallback((url) => {
+    const current = mediaRef.current
+    if (!current || current.url !== url || current.type !== 'video') return
+    if (Number(current.durationMs) > 0) return
+
+    const next = {
+      ...current,
+      durationUnknown: true,
+      metadataPending: false,
+    }
+    mediaRef.current = next
+    setMedia(next)
+    setMediaNotice(
+      'Vídeo listo con su audio original. No se pudo calcular la duración para recortarlo.',
+    )
+  }, [])
 
   async function handleFile(file) {
     if (!file) return
@@ -229,41 +307,20 @@ export default function StatusComposer({ onClose }) {
 
     if (isVideo) {
       const url = URL.createObjectURL(file)
-      const info = await readVideoInfo(url)
-
-      if (!info.duration || info.duration <= 0) {
-        // Algunos MP4/MOV del teléfono no exponen la duración al WebView.
-        // No bloqueamos la publicación: se sube el archivo original, que
-        // conserva su pista de audio y su calidad.
-        resetMedia()
-        setMedia({
-          file,
-          type: 'video',
-          url,
-          durationMs: null,
-          width: info.width,
-          height: info.height,
-          trimStartMs: 0,
-          durationUnknown: true,
-        })
-        setMediaNotice(
-          'Vídeo listo con su audio original. No se pudo calcular la duración para recortarlo.',
-        )
-        return
-      }
-
       resetMedia()
-      setMediaNotice('')
+      // Mostramos la vista previa real de inmediato: el propio <video> lee
+      // los metadatos y avisa de la duración en cuanto estén disponibles.
       setMedia({
         file,
         type: 'video',
         url,
-        durationMs: Math.round(info.duration * 1000),
-        width: info.width,
-        height: info.height,
-        // Si dura más de un minuto, aquí se elige desde dónde empieza el
-        // recorte. Se recorta y comprime al publicar.
+        durationMs: null,
+        width: 0,
+        height: 0,
         trimStartMs: 0,
+        trimEndMs: 0,
+        metadataPending: true,
+        durationUnknown: false,
       })
       return
     }
@@ -408,12 +465,43 @@ export default function StatusComposer({ onClose }) {
     try {
       let mediaFile = media?.file ?? null
       let videoDurationMs = media?.durationMs ?? null
+      let videoTrimStartMs = 0
+      let videoTrimEndMs = null
 
       if (media?.type === 'video') {
         const durationMs = Number(media.durationMs)
+        const maxClipMs = STATUS_VIDEO_MAX_SECONDS * 1000
+        const hasKnownDuration = Number.isFinite(durationMs) && durationMs > 0
+        const liveTrim = trimRef.current
+        let startMs = 0
+        let endMs = 0
+
+        if (hasKnownDuration) {
+          startMs = Math.max(
+            0,
+            Math.min(
+              Number(liveTrim.startMs) || 0,
+              Math.max(0, durationMs - 500),
+            ),
+          )
+          const minEnd = Math.min(durationMs, startMs + 500)
+          const maxEnd = Math.min(durationMs, startMs + maxClipMs)
+          const requestedEnd =
+            Number(liveTrim.endMs) > startMs
+              ? Number(liveTrim.endMs)
+              : maxEnd
+          endMs = Math.max(minEnd, Math.min(maxEnd, requestedEnd))
+          videoTrimStartMs = startMs
+          videoTrimEndMs = endMs
+        }
+
+        // Se recorta siempre que el vídeo supere el minuto o que el fragmento
+        // elegido no abarque el archivo completo.
         const needsTrim =
-          Number.isFinite(durationMs) &&
-          durationMs > (STATUS_VIDEO_MAX_SECONDS + 0.6) * 1000
+          hasKnownDuration &&
+          (durationMs > maxClipMs ||
+            startMs > 50 ||
+            endMs < durationMs - 50)
         const needsShrink = media.file.size > STATUS_VIDEO_MAX_BYTES
         const needsPreparation = needsTrim || needsShrink
 
@@ -422,7 +510,8 @@ export default function StatusComposer({ onClose }) {
 
           try {
             const prepared = await prepareStatusVideo(media.file, {
-              startSeconds: Math.max(0, media.trimStartMs ?? 0) / 1000,
+              startSeconds: startMs / 1000,
+              endSeconds: hasKnownDuration ? endMs / 1000 : undefined,
               onProgress: (progress) => {
                 const percent = Math.round(progress * 100)
                 setBusyLabel(`Preparando vídeo… ${percent}%`)
@@ -455,6 +544,8 @@ export default function StatusComposer({ onClose }) {
         mediaFile,
         mediaType: media?.type ?? 'text',
         videoDurationMs,
+        trimStartMs: videoTrimStartMs,
+        trimEndMs: videoTrimEndMs,
         bgColor: normalizeStatusBackground(palette.background),
         accent: palette.accent,
         location,
@@ -492,19 +583,18 @@ export default function StatusComposer({ onClose }) {
     cropSource?.mode === 'adjust' && media?.type === 'image'
       ? resolveFraming(media.framing, null, DEFAULT_FRAMING)
       : DEFAULT_FRAMING
-  const videoNeedsTrim = Boolean(
+  const videoDurationMs = Number(media?.durationMs)
+  const hasVideoDuration = Boolean(
     media?.type === 'video' &&
-      media.durationMs > (STATUS_VIDEO_MAX_SECONDS + 0.6) * 1000,
+      Number.isFinite(videoDurationMs) &&
+      videoDurationMs > 0,
+  )
+  const videoNeedsTrim = Boolean(
+    hasVideoDuration &&
+      videoDurationMs > STATUS_VIDEO_MAX_SECONDS * 1000,
   )
   const videoNeedsShrink = Boolean(
     media?.type === 'video' && media.file.size > STATUS_VIDEO_MAX_BYTES,
-  )
-  const trimMaxSeconds = videoNeedsTrim
-    ? Math.max(0, media.durationMs / 1000 - STATUS_VIDEO_MAX_SECONDS)
-    : 0
-  const trimStartSeconds = Math.max(
-    0,
-    Math.min(trimMaxSeconds, (media?.trimStartMs ?? 0) / 1000),
   )
   const videoSizeMb = media?.file
     ? Math.max(1, Math.round(media.file.size / (1024 * 1024)))
@@ -513,10 +603,10 @@ export default function StatusComposer({ onClose }) {
     media?.type === 'video'
       ? mediaNotice ||
         (videoNeedsShrink
-          ? `El vídeo pesa ${videoSizeMb} MB. Al publicar se reduce la resolución y el bitrate para que suba ligero.`
-          : videoNeedsTrim
-            ? 'Al publicar se recorta al minuto seleccionado antes de subirlo.'
-            : '')
+          ? `El vídeo pesa ${videoSizeMb} MB. Al publicar se reduce la resolución y el bitrate${
+              videoNeedsTrim ? ' y se recorta el fragmento elegido' : ''
+            } para que suba ligero.`
+          : '')
       : ''
 
   return (
@@ -551,11 +641,18 @@ export default function StatusComposer({ onClose }) {
         <div className="status-composer__body">
           <div
             className={`status-composer__preview ${
-              media ? 'has-media' : ''
+              media ? 'has-media' : 'is-text'
+            } ${media?.type === 'video' ? 'has-video' : ''} ${
+              media?.type === 'video' && videoNeedsTrim ? 'has-trim' : ''
             }`}
-            style={{
-              background: media ? '#05111f' : palette.background,
-            }}
+            style={
+              media
+                ? undefined
+                : {
+                    background: palette.background,
+                    '--preview-accent': palette.accent,
+                  }
+            }
             onClick={(event) => {
               if (
                 media ||
@@ -567,40 +664,26 @@ export default function StatusComposer({ onClose }) {
             }}
           >
             {media?.type === 'image' && (
-              <>
-                <img
-                  className="status-composer__preview-backdrop"
-                  src={media.url}
-                  alt=""
-                  aria-hidden="true"
-                />
-                <img
-                  className="status-composer__preview-media"
-                  src={media.url}
-                  alt="Vista previa del estado"
-                  draggable="false"
-                  decoding="async"
-                  style={framingStyle(imageFraming)}
-                />
-              </>
+              <img
+                className="status-composer__preview-media"
+                src={media.url}
+                alt="Vista previa del estado"
+                draggable="false"
+                decoding="async"
+                style={framingStyle(imageFraming)}
+              />
             )}
 
             {media?.type === 'video' && (
-              <SafeVideo
+              <StatusVideoPreview
                 key={media.url}
-                posterKey={`composer:${media.url}`}
-                src={media.url}
-                className="status-composer__preview-media"
-                posterClassName="status-composer__preview-poster video-guard-poster"
-                controls
-                playsInline
-                preload="auto"
-                revealOn="data"
-                onLoadedMetadata={(event) => {
-                  const video = event.currentTarget
-                  video.muted = false
-                  video.volume = 1
-                }}
+                url={media.url}
+                durationMs={hasVideoDuration ? videoDurationMs : null}
+                needsTrim={videoNeedsTrim}
+                disabled={busy}
+                onMetadata={handleVideoMetadata}
+                onTrimChange={handleTrimChange}
+                onDurationUnknown={handleDurationUnknown}
               />
             )}
 
@@ -795,40 +878,6 @@ export default function StatusComposer({ onClose }) {
               <span />
             </span>
           </button>
-
-          {media?.type === 'video' && (videoNeedsTrim || videoNeedsShrink) && (
-            <div className="status-composer__trim">
-              {videoNeedsTrim && (
-                <>
-                  <div className="status-composer__trim-head">
-                    <strong>Recorta tu vídeo a 1 minuto</strong>
-                    <span>
-                      {formatTrimTime(trimStartSeconds * 1000)} –{' '}
-                      {formatTrimTime(
-                        (trimStartSeconds + STATUS_VIDEO_MAX_SECONDS) * 1000,
-                      )}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max={trimMaxSeconds}
-                    step="0.5"
-                    value={trimStartSeconds}
-                    onChange={(event) => {
-                      const nextStart = Number(event.target.value) || 0
-                      setMedia((previous) =>
-                        previous
-                          ? { ...previous, trimStartMs: nextStart * 1000 }
-                          : previous,
-                      )
-                    }}
-                    aria-label="Inicio del recorte del vídeo"
-                  />
-                </>
-              )}
-            </div>
-          )}
 
           <section
             className="status-palette"
