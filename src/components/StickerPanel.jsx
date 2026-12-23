@@ -11,6 +11,7 @@ import {
   Bookmark,
   Check,
   ClipboardPaste,
+  FolderOpen,
   ImageDown,
   ImagePlus,
   Loader2,
@@ -21,11 +22,13 @@ import {
   Sparkles,
   Sticker,
   Trash2,
+  Unlink,
   WifiOff,
   X,
 } from 'lucide-react'
 import {
   BASE_STICKER_PACKS,
+  LINKED_FOLDER_PACK_META,
   SAVED_PACK_META,
   STORE_PACK_SUGGESTIONS,
   STORE_RESULTS_PER_PAGE,
@@ -42,6 +45,14 @@ import {
   searchLocalStickers,
   uninstallStorePack,
 } from '../services/stickerStore'
+import {
+  canLinkStickerFolder,
+  getLinkedStickerFolder,
+  pickLinkedStickerFolder,
+  STICKER_FOLDER_MAX_ITEMS,
+  STICKER_FOLDER_PAGE_SIZE,
+  unlinkStickerFolder,
+} from '../services/stickerFolder'
 import {
   extractClipboardImageFiles,
   readClipboardImageFiles,
@@ -165,6 +176,19 @@ export default function StickerPanel({
   const [importBusy, setImportBusy] = useState(false)
   const [pasteBusy, setPasteBusy] = useState(false)
   const [importProgress, setImportProgress] = useState(null)
+  const [folderState, setFolderState] = useState({
+    linked: false,
+    needsPermission: false,
+    name: '',
+    items: [],
+    total: 0,
+    nextOffset: 0,
+    hasMore: false,
+    loading: false,
+    loadedOnce: false,
+    busy: false,
+    error: '',
+  })
 
   const fileInputRef = useRef(null)
   const importInputRef = useRef(null)
@@ -174,9 +198,32 @@ export default function StickerPanel({
   const flashTimerRef = useRef(0)
   const createPreviewRef = useRef('')
   const loadMoreControllerRef = useRef(null)
+  const folderRequestRef = useRef(0)
+
+  const clearObjectUrls = useCallback(() => {
+    revokeAllUrls(objectUrlsRef)
+  }, [])
 
   const packQueryActive = Boolean(packQuery.trim())
   const storeQueryActive = Boolean(storeQuery.trim())
+  const canLinkFolder = canLinkStickerFolder()
+
+  const folderPack = useMemo(
+    () => ({
+      ...LINKED_FOLDER_PACK_META,
+      builtIn: false,
+      removable: false,
+      linked: folderState.linked,
+      folderName: folderState.name,
+      stickers: folderState.items.map((sticker) => ({
+        ...sticker,
+        packId: LINKED_FOLDER_PACK_META.id,
+        packTitle: LINKED_FOLDER_PACK_META.title,
+        packIcon: LINKED_FOLDER_PACK_META.icon,
+      })),
+    }),
+    [folderState.items, folderState.linked, folderState.name],
+  )
 
   const allPacks = useMemo(() => {
     const savedPack = buildSavedPack(stickerState)
@@ -188,11 +235,12 @@ export default function StickerPanel({
     }))
     return [
       savedPack,
+      folderPack,
       ...BASE_STICKER_PACKS,
       ...(customPack ? [customPack] : []),
       ...storePacks,
     ]
-  }, [stickerState])
+  }, [folderPack, stickerState])
 
   const selectedPack =
     allPacks.find((pack) => pack.id === selectedPackId) ?? allPacks[0] ?? null
@@ -203,6 +251,194 @@ export default function StickerPanel({
   )
   const customCount = stickerState.custom.length
   const savedCount = stickerState.saved.length
+  const folderTotal = folderState.linked
+    ? Math.max(folderState.total, folderState.items.length)
+    : 0
+
+  const refreshLinkedFolder = useCallback(
+    async ({ reset = true, offset = 0 } = {}) => {
+      if (!canLinkStickerFolder()) {
+        setFolderState((previous) => ({
+          ...previous,
+          loadedOnce: true,
+          loading: false,
+        }))
+        return
+      }
+
+      const token = folderRequestRef.current + 1
+      folderRequestRef.current = token
+      setFolderState((previous) => ({
+        ...previous,
+        loading: true,
+        error: '',
+      }))
+
+      try {
+        const result = await getLinkedStickerFolder({
+          offset,
+          limit: STICKER_FOLDER_PAGE_SIZE,
+        })
+        if (folderRequestRef.current !== token) return
+
+        setFolderState((previous) => {
+          const seen = new Set()
+          const merged = []
+          const source = reset ? result.items : [...previous.items, ...result.items]
+          for (const sticker of source) {
+            if (!sticker?.id || seen.has(sticker.id)) continue
+            seen.add(sticker.id)
+            merged.push(sticker)
+            if (merged.length >= STICKER_FOLDER_MAX_ITEMS) break
+          }
+          const capped = merged.length >= STICKER_FOLDER_MAX_ITEMS
+          return {
+            ...previous,
+            linked: result.linked,
+            needsPermission: result.needsPermission,
+            name: result.name,
+            items: merged,
+            total: result.total,
+            nextOffset: result.nextOffset,
+            hasMore: capped ? false : result.hasMore,
+            loading: false,
+            loadedOnce: true,
+            error: '',
+          }
+        })
+      } catch (error) {
+        if (folderRequestRef.current !== token) return
+        setFolderState((previous) => ({
+          ...previous,
+          loading: false,
+          loadedOnce: true,
+          error:
+            error?.message || 'No se pudo leer la carpeta vinculada.',
+        }))
+      }
+    },
+    [],
+  )
+
+  // Al entrar en la pestaña «Carpeta», lista sola la carpeta vinculada sin
+  // volver a abrir el selector del sistema.
+  useEffect(() => {
+    if (view !== 'packs' || selectedPackId !== LINKED_FOLDER_PACK_META.id) {
+      return
+    }
+    if (
+      !canLinkStickerFolder() ||
+      folderState.loadedOnce ||
+      folderState.loading
+    ) {
+      return
+    }
+    refreshLinkedFolder({ reset: true, offset: 0 })
+  }, [
+    folderState.loadedOnce,
+    folderState.loading,
+    refreshLinkedFolder,
+    selectedPackId,
+    view,
+  ])
+
+  const handleLinkFolder = useCallback(async () => {
+    if (folderState.busy || folderState.loading) return
+    if (!canLinkStickerFolder()) {
+      onNotify?.('Vincular carpetas está disponible en la app de Android.')
+      return
+    }
+
+    setFolderState((previous) => ({ ...previous, busy: true, error: '' }))
+    try {
+      const result = await pickLinkedStickerFolder({
+        offset: 0,
+        limit: STICKER_FOLDER_PAGE_SIZE,
+      })
+      folderRequestRef.current += 1
+      setFolderState({
+        linked: result.linked,
+        needsPermission: result.needsPermission,
+        name: result.name,
+        items: result.items.slice(0, STICKER_FOLDER_MAX_ITEMS),
+        total: result.total,
+        nextOffset: result.nextOffset,
+        hasMore:
+          result.items.length < STICKER_FOLDER_MAX_ITEMS && result.hasMore,
+        loading: false,
+        loadedOnce: true,
+        busy: false,
+        error: '',
+      })
+      clearObjectUrls()
+      setPackQuery('')
+      setSelectedPackId(LINKED_FOLDER_PACK_META.id)
+      setView('packs')
+      onNotify?.(
+        result.total > 0
+          ? `Carpeta «${result.name}» vinculada con ${result.total} ${
+              result.total === 1 ? 'sticker' : 'stickers'
+            }.`
+          : `Carpeta «${result.name}» vinculada, pero no tiene stickers .webp, .gif o .png.`,
+      )
+    } catch (error) {
+      const message = String(error?.message ?? '')
+      const cancelled =
+        error?.code === 'CANCELLED' || /no se eligi|cancel/i.test(message)
+      setFolderState((previous) => ({
+        ...previous,
+        busy: false,
+        loadedOnce: true,
+        error: cancelled ? '' : message || 'No se pudo vincular la carpeta.',
+      }))
+      if (!cancelled) {
+        onNotify?.(message || 'No se pudo vincular la carpeta.')
+      }
+    }
+  }, [clearObjectUrls, folderState.busy, folderState.loading, onNotify])
+
+  const handleLoadMoreFolder = useCallback(() => {
+    if (folderState.loading || folderState.busy || !folderState.hasMore) {
+      return
+    }
+    refreshLinkedFolder({ reset: false, offset: folderState.nextOffset })
+  }, [
+    folderState.busy,
+    folderState.hasMore,
+    folderState.loading,
+    folderState.nextOffset,
+    refreshLinkedFolder,
+  ])
+
+  const handleUnlinkFolder = useCallback(async () => {
+    if (folderState.busy) return
+    setFolderState((previous) => ({ ...previous, busy: true, error: '' }))
+    try {
+      await unlinkStickerFolder()
+      folderRequestRef.current += 1
+      setFolderState({
+        linked: false,
+        needsPermission: false,
+        name: '',
+        items: [],
+        total: 0,
+        nextOffset: 0,
+        hasMore: false,
+        loading: false,
+        loadedOnce: true,
+        busy: false,
+        error: '',
+      })
+      clearObjectUrls()
+      onNotify?.('Carpeta de stickers desvinculada.')
+    } catch (error) {
+      setFolderState((previous) => ({
+        ...previous,
+        busy: false,
+        error: error?.message || 'No se pudo desvincular la carpeta.',
+      }))
+    }
+  }, [clearObjectUrls, folderState.busy, onNotify])
 
   // Carga la cuadrícula del pack activo o de los resultados locales de búsqueda.
   useEffect(() => {
@@ -211,7 +447,23 @@ export default function StickerPanel({
     const query = packQuery.trim()
     let source
     if (query) {
-      source = searchLocalStickers(query, BASE_STICKER_PACKS, stickerState)
+      const searchState = folderPack.stickers.length
+        ? {
+            ...stickerState,
+            packs: [
+              ...stickerState.packs,
+              {
+                id: LINKED_FOLDER_PACK_META.id,
+                title: LINKED_FOLDER_PACK_META.title,
+                icon: LINKED_FOLDER_PACK_META.icon,
+                stickers: folderPack.stickers,
+              },
+            ],
+          }
+        : stickerState
+      source = searchLocalStickers(query, BASE_STICKER_PACKS, searchState)
+    } else if (activePackId === LINKED_FOLDER_PACK_META.id) {
+      source = folderPack.stickers
     } else {
       const pack =
         allPacks.find((item) => item.id === activePackId) ?? allPacks[0]
@@ -260,7 +512,14 @@ export default function StickerPanel({
     return () => {
       if (hydrateTokenRef.current === token) hydrateTokenRef.current += 1
     }
-  }, [view, packQuery, activePackId, allPacks, stickerState])
+  }, [
+    view,
+    packQuery,
+    activePackId,
+    allPacks,
+    folderPack,
+    stickerState,
+  ])
 
   // Mantiene visible la pestaña activa cuando hay varios packs instalados.
   useEffect(() => {
@@ -344,10 +603,6 @@ export default function StickerPanel({
       loadMoreControllerRef.current?.abort()
     }
   }, [view, storeQuery, storeReloadKey])
-
-  const clearObjectUrls = useCallback(() => {
-    revokeAllUrls(objectUrlsRef)
-  }, [])
 
   const refreshState = useCallback(() => {
     setStickerState(getStickerState())
@@ -838,6 +1093,8 @@ export default function StickerPanel({
                     <span className="sticker-tab__icon" aria-hidden="true">
                       {pack.id === SAVED_PACK_META.id ? (
                         <Bookmark size={13} strokeWidth={2.4} />
+                      ) : pack.id === LINKED_FOLDER_PACK_META.id ? (
+                        <FolderOpen size={13} strokeWidth={2.4} />
                       ) : (
                         pack.icon
                       )}
@@ -846,6 +1103,12 @@ export default function StickerPanel({
                     {pack.id === SAVED_PACK_META.id && savedCount > 0 && (
                       <span className="sticker-tab__count">{savedCount}</span>
                     )}
+                    {pack.id === LINKED_FOLDER_PACK_META.id &&
+                      folderTotal > 0 && (
+                        <span className="sticker-tab__count">
+                          {folderTotal}
+                        </span>
+                      )}
                     {pack.id === 'custom' && customCount > 0 && (
                       <span className="sticker-tab__count">{customCount}</span>
                     )}
@@ -913,6 +1176,86 @@ export default function StickerPanel({
               </div>
             )}
 
+          {!packQueryActive &&
+            selectedPack?.id === LINKED_FOLDER_PACK_META.id && (
+              <div className="sticker-saved-bar">
+                <span className="sticker-saved-bar__copy">
+                  <span>
+                    {folderState.linked
+                      ? folderTotal > 0
+                        ? `${folderTotal} ${
+                            folderTotal === 1 ? 'sticker' : 'stickers'
+                          } en «${folderState.name}»`
+                        : `Carpeta «${folderState.name}» sin stickers compatibles`
+                      : 'Vincula una carpeta de tu teléfono'}
+                  </span>
+                  <small>
+                    {folderState.busy
+                      ? 'Abriendo selector…'
+                      : folderState.loading ||
+                          (!folderState.loadedOnce && canLinkFolder)
+                        ? 'Leyendo carpeta…'
+                        : '.webp, .gif y .png · sin volver a elegirla'}
+                  </small>
+                </span>
+                {canLinkFolder && (
+                  <span className="sticker-saved-bar__actions">
+                    {folderState.linked ? (
+                      <>
+                        <button
+                          type="button"
+                          className="sticker-btn sticker-btn--brand"
+                          onClick={handleLinkFolder}
+                          disabled={folderState.busy || folderState.loading}
+                          title="Elegir otra carpeta de stickers"
+                        >
+                          {folderState.busy ? (
+                            <Loader2
+                              size={14}
+                              className="sticker-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <FolderOpen size={14} aria-hidden="true" />
+                          )}
+                          <span>Cambiar</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="sticker-btn"
+                          onClick={handleUnlinkFolder}
+                          disabled={folderState.busy}
+                          title="Desvincular la carpeta"
+                        >
+                          <Unlink size={14} aria-hidden="true" />
+                          <span>Quitar</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="sticker-btn sticker-btn--brand"
+                        onClick={handleLinkFolder}
+                        disabled={folderState.busy || folderState.loading}
+                        title="Vincular carpeta de stickers"
+                      >
+                        {folderState.busy ? (
+                          <Loader2
+                            size={14}
+                            className="sticker-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <FolderOpen size={14} aria-hidden="true" />
+                        )}
+                        <span>Vincular</span>
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
+            )}
+
           {packQueryActive && (
             <div className="sticker-panel__sectionhead">
               <span>
@@ -930,35 +1273,79 @@ export default function StickerPanel({
           )}
 
           <div className="sticker-panel__body">
-            {gridLoading ? (
+            {gridLoading ||
+            (selectedPack?.id === LINKED_FOLDER_PACK_META.id &&
+              (folderState.loading ||
+                (!folderState.loadedOnce && canLinkFolder)) &&
+              folderState.items.length === 0) ? (
               <div className="sticker-state" role="status">
                 <Loader2
                   size={18}
                   className="sticker-spin"
                   aria-hidden="true"
                 />
-                <span>Cargando tus stickers…</span>
+                <span>
+                  {selectedPack?.id === LINKED_FOLDER_PACK_META.id
+                    ? 'Leyendo la carpeta de stickers…'
+                    : 'Cargando tus stickers…'}
+                </span>
               </div>
             ) : gridStickers.length > 0 ? (
-              <div
-                className="sticker-grid"
-                role="list"
-                aria-label="Stickers"
-              >
-                {gridStickers.map((sticker) => (
-                  <div
-                    className="sticker-grid__cell"
-                    role="listitem"
-                    key={sticker.id}
-                  >
-                    <StickerTile
-                      sticker={sticker}
-                      onPick={handlePick}
-                      flashed={flashingId === sticker.id}
-                    />
-                  </div>
-                ))}
-              </div>
+              <>
+                <div
+                  className="sticker-grid"
+                  role="list"
+                  aria-label="Stickers"
+                >
+                  {gridStickers.map((sticker) => (
+                    <div
+                      className="sticker-grid__cell"
+                      role="listitem"
+                      key={sticker.id}
+                    >
+                      <StickerTile
+                        sticker={sticker}
+                        onPick={handlePick}
+                        flashed={flashingId === sticker.id}
+                      />
+                    </div>
+                  ))}
+                </div>
+                {!packQueryActive &&
+                  selectedPack?.id === LINKED_FOLDER_PACK_META.id &&
+                  folderState.hasMore && (
+                    <div className="sticker-more">
+                      <button
+                        type="button"
+                        className="sticker-btn"
+                        onClick={handleLoadMoreFolder}
+                        disabled={folderState.loading || folderState.busy}
+                      >
+                        {folderState.loading && (
+                          <Loader2
+                            size={14}
+                            className="sticker-spin"
+                            aria-hidden="true"
+                          />
+                        )}
+                        {folderState.loading
+                          ? 'Cargando…'
+                          : 'Ver más stickers'}
+                      </button>
+                    </div>
+                  )}
+                {!packQueryActive &&
+                  selectedPack?.id === LINKED_FOLDER_PACK_META.id &&
+                  !folderState.hasMore &&
+                  folderTotal > folderState.items.length && (
+                    <div className="sticker-more">
+                      <span>
+                        Mostrando {folderState.items.length} de {folderTotal}{' '}
+                        stickers
+                      </span>
+                    </div>
+                  )}
+              </>
             ) : packQueryActive ? (
               <div className="sticker-empty">
                 <Search size={20} aria-hidden="true" />
@@ -1015,6 +1402,85 @@ export default function StickerPanel({
                   </button>
                 </div>
               </div>
+            ) : selectedPack?.id === LINKED_FOLDER_PACK_META.id ? (
+              <div className="sticker-empty">
+                <FolderOpen size={20} aria-hidden="true" />
+                {!canLinkFolder ? (
+                  <>
+                    <strong>Disponible en la app de Android</strong>
+                    <span>
+                      En Android puedes vincular una carpeta del teléfono y
+                      usar sus stickers .webp, .gif y .png directamente.
+                    </span>
+                  </>
+                ) : folderState.error ? (
+                  <>
+                    <strong>No se pudo leer la carpeta</strong>
+                    <span>{folderState.error}</span>
+                    <div className="sticker-empty__actions">
+                      <button
+                        type="button"
+                        className="sticker-btn sticker-btn--brand"
+                        onClick={() =>
+                          refreshLinkedFolder({ reset: true, offset: 0 })
+                        }
+                      >
+                        <RefreshCw size={14} aria-hidden="true" />
+                        Reintentar
+                      </button>
+                    </div>
+                  </>
+                ) : !folderState.linked ? (
+                  <>
+                    <strong>Vincula tu carpeta de stickers</strong>
+                    <span>
+                      Elige una carpeta una sola vez. Fiun guardará el permiso
+                      y mostrará sus .webp, .gif y .png cada vez que abras la
+                      app, sin volver a pedir navegación.
+                    </span>
+                    <div className="sticker-empty__actions">
+                      <button
+                        type="button"
+                        className="sticker-btn sticker-btn--brand"
+                        onClick={handleLinkFolder}
+                        disabled={folderState.busy || folderState.loading}
+                      >
+                        {folderState.busy ? (
+                          <Loader2
+                            size={14}
+                            className="sticker-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <FolderOpen size={14} aria-hidden="true" />
+                        )}
+                        {folderState.busy
+                          ? 'Abriendo…'
+                          : 'Vincular carpeta de stickers'}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <strong>No hay stickers compatibles</strong>
+                    <span>
+                      La carpeta «{folderState.name}» no tiene archivos .webp,
+                      .gif o .png.
+                    </span>
+                    <div className="sticker-empty__actions">
+                      <button
+                        type="button"
+                        className="sticker-btn sticker-btn--brand"
+                        onClick={handleLinkFolder}
+                        disabled={folderState.busy || folderState.loading}
+                      >
+                        <FolderOpen size={14} aria-hidden="true" />
+                        Elegir otra carpeta
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
             ) : selectedPack?.id === 'custom' ? (
               <div className="sticker-empty">
                 <Sparkles size={20} aria-hidden="true" />
@@ -1061,9 +1527,13 @@ export default function StickerPanel({
                   ? 'Resultados guardados en tu teléfono'
                   : selectedPack?.id === SAVED_PACK_META.id
                     ? 'Tus stickers guardados en WebP ligero · disponibles sin conexión'
-                    : selectedPack?.id === 'custom' && !selectedPack.builtIn
-                      ? 'Tus stickers propios · guardados sin conexión'
-                      : 'Packs base incluidos · funcionan sin conexión'}
+                    : selectedPack?.id === LINKED_FOLDER_PACK_META.id
+                      ? folderState.linked
+                        ? 'Carpeta vinculada · GIF y WebP animados se reproducen solos'
+                        : 'Formatos admitidos: .webp, .gif y .png'
+                      : selectedPack?.id === 'custom' && !selectedPack.builtIn
+                        ? 'Tus stickers propios · guardados sin conexión'
+                        : 'Packs base incluidos · funcionan sin conexión'}
               </span>
             )}
           </footer>

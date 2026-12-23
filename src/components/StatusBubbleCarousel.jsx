@@ -25,6 +25,12 @@ import {
   resolveFraming,
 } from '../utils/framing'
 import { formatChatListTime } from '../utils/format'
+import {
+  presenceDotClass,
+  presenceStateLabel,
+  presenceStateLongLabel,
+  resolveContactPresence,
+} from '../utils/presence'
 import { afterPaint } from '../utils/scheduling'
 import {
   formatStatusRelativeTime,
@@ -404,6 +410,8 @@ const StatusBubble = memo(function StatusBubble({
   const status = group.latest
   const total = group.statuses.length
   const hasUnseen = group.unseenCount > 0
+  const presence = resolveContactPresence(status)
+  const presenceLabel = presenceStateLabel(presence)
   const ringPalette = ringPaletteForAccent(accent)
   const place = String(status.location ?? '').trim()
   const music = String(status.music ?? '').trim()
@@ -438,7 +446,9 @@ const StatusBubble = memo(function StatusBubble({
       aria-current={isActive ? 'true' : undefined}
       aria-label={`Ver ${total === 1 ? 'el estado' : `los ${total} estados`} de ${
         status.author
-      }${isVideoStatus(status) ? ', vídeo' : ''}${
+      }, ${presenceStateLongLabel(presence)}${
+        isVideoStatus(status) ? ', vídeo' : ''
+      }${
         group.unseenCount > 0 && group.unseenCount < total
           ? `, ${group.unseenCount} sin ver`
           : ''
@@ -471,11 +481,23 @@ const StatusBubble = memo(function StatusBubble({
           <span className="status-bubble__type">
             <BubbleTypeIcon status={status} />
           </span>
+          <span
+            className={`status-bubble__presence presence-dot ${presenceDotClass(
+              presence,
+            )}`}
+            title={`${status.author}: ${presenceLabel}`}
+            aria-hidden="true"
+          />
         </span>
       </span>
 
       <span className="status-bubble__info">
         <span className="status-bubble__name">{status.author}</span>
+        <span
+          className={`status-bubble__presence-row status-bubble__presence-row--${presence}`}
+        >
+          {presenceLabel}
+        </span>
         <span className="status-bubble__time">
           <span className="status-bubble__time-idle">{idleTime}</span>
           <span className="status-bubble__time-active">{activeTime}</span>

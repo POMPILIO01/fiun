@@ -14,6 +14,7 @@ import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.ToneGenerator;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -23,6 +24,7 @@ import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -40,9 +42,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 final class FiunNudgePlayer {
 
-    private static final String NUDGE_CHANNEL = "fiun_nudge_v6";
+    private static final String NUDGE_CHANNEL = "fiun_nudge_v7";
     private static final String PREFS = "fiun_native";
     private static final String KEY_SEEN = "seenNudgeIds";
+    private static final String TAG = "FiunNudge";
     // Sonido por defecto: MP3 ligero incluido en res/raw.
     private static final int DEFAULT_SOUND_RAW = R.raw.fiun_nudge_default;
     // Vibración corta y seca (~0,36 s): dos golpes fuertes muy seguidos.
@@ -156,9 +159,11 @@ final class FiunNudgePlayer {
 
         ensureNudgeChannel(appContext);
         wakeScreen(appContext);
-        playAlarmSound(appContext);
-        vibrateStrongly(appContext);
-        postNudgeNotification(
+        // El canal de alta importancia reproduce el sonido y la vibración en
+        // el sistema aunque el WebView esté en segundo plano o el usuario esté
+        // en otra app. Subimos el volumen de alarma mientras suena.
+        forceMaxVolumes(appContext);
+        boolean posted = postNudgeNotification(
             appContext,
             senderName,
             nudgeId,
@@ -166,6 +171,11 @@ final class FiunNudgePlayer {
             senderId,
             sentAt
         );
+
+        if (!posted) {
+            playAlarmSound(appContext);
+            vibrateStrongly(appContext);
+        }
         // Nunca abrimos Fiun encima del bloqueo ni de otras apps: solo aviso.
         storePendingNudge(
             appContext,
@@ -193,20 +203,24 @@ final class FiunNudgePlayer {
 
     private static boolean isDuplicate(Context context, String nudgeId) {
         if (nudgeId == null || nudgeId.trim().isEmpty()) return false;
+        String id = nudgeId.trim();
 
         SharedPreferences preferences = prefs(context);
         String seen = preferences.getString(KEY_SEEN, "");
+        String[] entries = seen.isEmpty() ? new String[0] : seen.split(",");
 
-        if (seen.contains(nudgeId)) return true;
+        for (String entry : entries) {
+            if (id.equals(entry.trim())) return true;
+        }
 
-        String[] entries = (nudgeId + "," + seen).split(",");
-        StringBuilder next = new StringBuilder();
-
-        for (int index = 0; index < entries.length && index < 40; index += 1) {
-            String entry = entries[index].trim();
-            if (entry.isEmpty()) continue;
-            if (next.length() > 0) next.append(',');
-            next.append(entry);
+        StringBuilder next = new StringBuilder(id);
+        int count = 1;
+        for (String entry : entries) {
+            String trimmed = entry.trim();
+            if (trimmed.isEmpty() || trimmed.equals(id)) continue;
+            if (count >= 40) break;
+            next.append(',').append(trimmed);
+            count += 1;
         }
 
         preferences.edit().putString(KEY_SEEN, next.toString()).apply();
@@ -244,25 +258,38 @@ final class FiunNudgePlayer {
             );
         if (manager == null) return;
 
+        if (manager.getNotificationChannel(NUDGE_CHANNEL) != null) return;
+
         NotificationChannel channel = new NotificationChannel(
             NUDGE_CHANNEL,
             "Zumbidos de Fiun",
             NotificationManager.IMPORTANCE_HIGH
         );
         channel.setDescription(
-            "Avisos inmediatos cuando otro usuario te envía un zumbido."
+            "Avisos inmediatos con sonido y vibración cuando otro usuario te envía un zumbido."
         );
         channel.enableLights(true);
         channel.setLightColor(Color.RED);
-        // La vibración también se declara en el canal para que Android la
-        // respalde cuando la app está bloqueada y el proceso está en segundo
-        // plano. El reproductor nativo lanza además su propio patrón.
+        // Sonido y vibración declarados en el canal: Android los reproduce
+        // desde el sistema incluso con otra app en primer plano o la pantalla
+        // apagada, sin depender de que la WebView esté activa.
         channel.enableVibration(true);
         channel.setVibrationPattern(NUDGE_VIBRATION_PATTERN);
-        channel.setSound(null, null);
+        Uri soundUri = Uri.parse(
+            "android.resource://" +
+                context.getPackageName() +
+                "/" +
+                DEFAULT_SOUND_RAW
+        );
+        AudioAttributes attributes = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+        channel.setSound(soundUri, attributes);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         channel.setShowBadge(true);
         manager.createNotificationChannel(channel);
+        Log.i(TAG, "Canal de zumbidos creado: " + NUDGE_CHANNEL);
     }
 
     @SuppressWarnings("deprecation")
@@ -527,7 +554,7 @@ final class FiunNudgePlayer {
         }
     }
 
-    private static void postNudgeNotification(
+    private static boolean postNudgeNotification(
         Context context,
         String senderName,
         String nudgeId,
@@ -542,7 +569,15 @@ final class FiunNudgePlayer {
                 Manifest.permission.POST_NOTIFICATIONS
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            return;
+            return false;
+        }
+
+        try {
+            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                return false;
+            }
+        } catch (Exception ignored) {
+            // Se intenta publicar igualmente.
         }
 
         String name = senderName == null || senderName.trim().isEmpty()
@@ -630,8 +665,10 @@ final class FiunNudgePlayer {
                 NEXT_NOTIFICATION.incrementAndGet(),
                 builder.build()
             );
+            return true;
         } catch (SecurityException ignored) {
-            // Sin permiso de notificaciones: el sonido y la vibración siguen.
+            // Sin permiso de notificaciones: se usa el reproductor manual.
+            return false;
         }
     }
 }

@@ -8,14 +8,31 @@ import {
   isVetoedConnection,
 } from '../utils/chat'
 import { formatLastSeen, normalizeText } from '../utils/format'
+import {
+  PRESENCE_ACTIVE,
+  PRESENCE_BACKGROUND,
+  PRESENCE_OFFLINE,
+  presenceDotClass,
+  presenceStateLabel,
+  presenceStateLongLabel,
+  resolveContactPresence,
+  sortByPresence,
+} from '../utils/presence'
 import ContactAvatar from './ContactAvatar'
 import Sheet from './Sheet'
 import SupabaseContactPicker from './SupabaseContactPicker'
+
+function contactMeta(store, presence) {
+  const label = presenceStateLabel(presence)
+  if (presence === PRESENCE_ACTIVE) return label
+  return `${label} · ${formatLastSeen(store.lastSeen)}`
+}
 
 function ContactRow({ store, onPick, onLongPress }) {
   const { isPressing, shouldSuppressClick, handlers } = useLongPress(() =>
     onLongPress?.(store),
   )
+  const presence = resolveContactPresence(store)
 
   return (
     <li>
@@ -34,21 +51,15 @@ function ContactRow({ store, onPick, onLongPress }) {
         <span className="sheet-contact__body">
           <span className="sheet-contact__name">{store.name}</span>
           <span className="sheet-contact__meta">
-            {store.online
-              ? 'En línea'
-              : `${store.presenceNote ?? 'Desconectado'} · ${formatLastSeen(
-                  store.lastSeen,
-                )}`}
+            {contactMeta(store, presence)}
           </span>
         </span>
 
         <span
-          className={`presence-dot ${
-            store.online ? 'is-online' : 'is-offline'
-          }`}
-          aria-label={
-            store.online ? 'En línea' : formatLastSeen(store.lastSeen)
-          }
+          className={`presence-dot ${presenceDotClass(presence)}`}
+          role="img"
+          aria-label={presenceStateLongLabel(presence)}
+          title={contactMeta(store, presence)}
         />
       </button>
     </li>
@@ -75,11 +86,7 @@ function MockContactPicker({
             !blockedUserIds.has(store.id) &&
             !isVetoedConnection(connectionForStore(store, followStates)),
         )
-        .sort(
-          (first, second) =>
-            Number(second.online) - Number(first.online) ||
-            first.name.localeCompare(second.name, 'es'),
-        ),
+        .sort(sortByPresence),
     [blockedUserIds, followStates, stores],
   )
 
@@ -94,8 +101,15 @@ function MockContactPicker({
     [normalizedQuery, sortedStores],
   )
 
-  const onlineStores = filteredStores.filter((store) => store.online)
-  const offlineStores = filteredStores.filter((store) => !store.online)
+  const activeStores = filteredStores.filter(
+    (store) => resolveContactPresence(store) === PRESENCE_ACTIVE,
+  )
+  const backgroundStores = filteredStores.filter(
+    (store) => resolveContactPresence(store) === PRESENCE_BACKGROUND,
+  )
+  const offlineStores = filteredStores.filter(
+    (store) => resolveContactPresence(store) === PRESENCE_OFFLINE,
+  )
 
   function handleCreateContact(event) {
     event.preventDefault()
@@ -221,13 +235,31 @@ function MockContactPicker({
           </ul>
         ) : (
           <div className="sheet-groups">
-            {onlineStores.length > 0 && (
+            {activeStores.length > 0 && (
               <section>
                 <p className="sheet-list-label">
-                  En línea · {onlineStores.length}
+                  Activos · {activeStores.length}
                 </p>
                 <ul className="sheet-list">
-                  {onlineStores.map((store) => (
+                  {activeStores.map((store) => (
+                    <ContactRow
+                      key={store.id}
+                      store={store}
+                      onPick={onPick}
+                      onLongPress={onContactLongPress}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {backgroundStores.length > 0 && (
+              <section>
+                <p className="sheet-list-label">
+                  En segundo plano · {backgroundStores.length}
+                </p>
+                <ul className="sheet-list">
+                  {backgroundStores.map((store) => (
                     <ContactRow
                       key={store.id}
                       store={store}
@@ -241,7 +273,9 @@ function MockContactPicker({
 
             {offlineStores.length > 0 && (
               <section>
-                <p className="sheet-list-label">Desconectados</p>
+                <p className="sheet-list-label">
+                  Desconectados · {offlineStores.length}
+                </p>
                 <ul className="sheet-list">
                   {offlineStores.map((store) => (
                     <ContactRow

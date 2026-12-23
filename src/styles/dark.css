@@ -350,6 +350,13 @@
 }
 
 
+[data-mode=dark] .thread-head__activity {
+  border-color:#ffffff47;
+  background:#050e18a3;
+  color:#ffffff
+}
+
+
 [data-mode=dark] .thread-head__state {
   border-color:#ffffff47;
   background:#050e18a3;
@@ -601,12 +608,12 @@
 
 
 [data-mode=dark] .message-row.is-own .message-status.is-delivered {
-  color:#63e39a
+  color:#7cc9ff
 }
 
 
 [data-mode=dark] .message-row.is-own .message-status.is-read {
-  color:#7cc9ff
+  color:#63e39a
 }
 
 
@@ -1471,11 +1478,27 @@
   box-shadow:inset 0 0 0 1px #ffffff1a, 0 18px 42px -28px #000000e6, 0 0 28px -10px #3b8bd673
 }
 
+[data-mode=dark] .status-composer__preview.has-video {
+  border-color:var(--border-strong);
+  background:linear-gradient(160deg,#17181b 0%,#0d0e10 55%,#08090a 100%);
+  box-shadow:inset 0 0 0 1px #ffffff12,0 18px 42px -28px #000000e6
+}
+
 [data-mode=dark] .status-composer__notice {
   border-color:var(--border);
   background:linear-gradient(180deg,var(--surface-2),var(--surface-3));
   color:var(--text-soft);
   box-shadow:inset 0 1px #ffffff0d
+}
+
+[data-mode=dark] .status-composer__video-chip {
+  border-color:var(--border);
+  background:linear-gradient(180deg,var(--surface-2),var(--surface-3));
+  color:var(--text-soft)
+}
+
+[data-mode=dark] .status-composer__video-chip svg {
+  color:var(--brand-strong)
 }
 
 [data-mode=dark] .status-composer__notice svg {
@@ -1558,7 +1581,7 @@
 
 [data-mode=dark] .status-video-trim {
   border-top-color:var(--border);
-  background:linear-gradient(180deg,#0b223a 0%,#061525 100%)
+  background:linear-gradient(180deg,#131417 0%,#0b0c0e 100%)
 }
 
 

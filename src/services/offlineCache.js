@@ -196,6 +196,15 @@ function cleanContacts(value) {
   return cleanList(value).filter((contact) => contact?.id)
 }
 
+// Solo se conservan bloqueos confirmados explícitamente. Cualquier entrada
+// antigua o incompleta de la caché local se descarta para que no aparezca un
+// contacto falso en «Vetados».
+function cleanBlockedContacts(value) {
+  return cleanList(value).filter(
+    (contact) => contact?.id && contact?.confirmed === true,
+  )
+}
+
 function cleanFollowStates(value) {
   return cleanList(value).filter(
     (entry) =>
@@ -287,7 +296,7 @@ function normalizeSnapshot(raw, userId, limits = {}) {
       states: cleanFollowStates(follow.states),
       requests: cleanRequests(follow.requests),
       contacts: cleanProfiles(follow.contacts),
-      blocked: cleanContacts(follow.blocked),
+      blocked: cleanBlockedContacts(follow.blocked),
     },
     conversations: normalizeConversations(
       source.conversations,

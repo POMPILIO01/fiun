@@ -192,9 +192,9 @@ function dimensionsFor(width, height, maxSide) {
   }
 }
 
-function profileFor(clipSeconds, ratio) {
+function profileFor(clipSeconds, ratio, maxBytes = STATUS_VIDEO_MAX_BYTES) {
   const availableBits =
-    (STATUS_VIDEO_MAX_BYTES * 8 * ratio) / Math.max(0.5, clipSeconds)
+    (maxBytes * 8 * ratio) / Math.max(0.5, clipSeconds)
   const videoBits = clamp(
     availableBits - AUDIO_BITS_PER_SECOND,
     MIN_VIDEO_BITS,
@@ -568,5 +568,107 @@ export async function prepareStatusVideo(
     durationMs: Math.round(duration * 1000),
     bytes: output.size,
     processed: true,
+  }
+}
+
+export const CHAT_VIDEO_OPTIMIZE_TRIGGER_BYTES = 8 * 1024 * 1024
+export const CHAT_VIDEO_OPTIMIZE_MAX_BYTES = 15 * 1024 * 1024
+export const CHAT_VIDEO_OPTIMIZE_MAX_SECONDS = 300
+
+/**
+ * Optimización ligera para vídeos del chat.
+ *
+ * Los vídeos pequeños se envían tal cual para no gastar batería ni tiempo en
+ * teléfonos de gama baja. Los pesados se recodifican a un perfil moderado. Si
+ * el WebView no permite procesarlos, el vídeo dura demasiado o la recodificación
+ * falla, se devuelve el archivo original para que la subida decida.
+ */
+export async function prepareChatVideoForUpload(
+  file,
+  {
+    triggerBytes = CHAT_VIDEO_OPTIMIZE_TRIGGER_BYTES,
+    maxBytes = CHAT_VIDEO_OPTIMIZE_MAX_BYTES,
+    maxSeconds = CHAT_VIDEO_OPTIMIZE_MAX_SECONDS,
+    onProgress,
+  } = {},
+) {
+  if (!file) throw new Error('No hay vídeo para preparar.')
+
+  const sourceType = String(file.type ?? '').toLowerCase()
+  if (!sourceType.startsWith('video/')) return file
+  if (!(file.size > triggerBytes)) return file
+
+  const url = URL.createObjectURL(file)
+  let info = null
+  try {
+    info = await readVideoInfo(url)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+
+  const duration = Number(info?.duration) || 0
+  if (duration <= 0 || duration > maxSeconds) return file
+  if (!canPrepareStatusVideo()) return file
+
+  const mimeType = pickVideoMimeType()
+  const sourceBitsPerSecond =
+    (file.size * 8) / Math.max(1, duration)
+  const attempts = [0.78, 0.52, 0.34]
+  let lastResult = null
+
+  try {
+    for (let index = 0; index < attempts.length; index += 1) {
+      const { videoBits, maxSide } = profileFor(
+        duration,
+        attempts[index],
+        maxBytes,
+      )
+      const cappedBits = Math.min(
+        videoBits,
+        Math.max(
+          MIN_VIDEO_BITS,
+          sourceBitsPerSecond - AUDIO_BITS_PER_SECOND,
+        ),
+      )
+
+      const result = await recordClip({
+        file,
+        startSeconds: 0,
+        clipSeconds: duration,
+        maxSide,
+        videoBitsPerSecond: Math.round(cappedBits),
+        mimeType,
+        onProgress: (progress) =>
+          onProgress?.(clamp(progress, 0, 1), index, attempts.length),
+      })
+
+      lastResult = result
+
+      if (result.blob.size <= maxBytes || index === attempts.length - 1) {
+        break
+      }
+    }
+  } catch {
+    // Sin recodificación fiable: se conserva el original para no bloquear el
+    // envío; la validación de tamaño de la subida sigue aplicando.
+    return file
+  }
+
+  if (!lastResult?.blob?.size) return file
+  if (lastResult.blob.size >= file.size) return file
+
+  const { blob } = lastResult
+  const baseType = (blob.type || mimeType || 'video/webm').split(';')[0]
+  const extension = baseType.includes('mp4') ? 'mp4' : 'webm'
+  const baseName = String(file.name ?? 'video').replace(/\.[^.]+$/, '')
+
+  try {
+    return new File(
+      [blob],
+      `${baseName || 'video'}-optimizado.${extension}`,
+      { type: baseType, lastModified: Date.now() },
+    )
+  } catch {
+    return file
   }
 }

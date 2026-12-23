@@ -33,6 +33,19 @@ const NETWORK_ERROR_PATTERNS = [
   'timeout',
 ]
 
+/** Detecta una operación cancelada por el usuario (AbortController). */
+export function isAbortError(error) {
+  if (!error) return false
+  if (error.name === 'AbortError' || error.code === 'ABORT_ERR') return true
+  const message = String(error?.message ?? error).toLowerCase()
+  return (
+    message.includes('abort') ||
+    message.includes('cancelado') ||
+    message.includes('cancelada') ||
+    message.includes('canceled')
+  )
+}
+
 /** Detecta errores que significan «no hay red», no un rechazo del servidor. */
 export function isNetworkError(error) {
   const message = String(error?.message ?? error ?? '')

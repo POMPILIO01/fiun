@@ -7,7 +7,7 @@ import {
 } from '../utils/images'
 
 export const PROFILE_COLUMNS =
-  'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at, interface_theme'
+  'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, presence_state, last_seen_at, interface_theme'
 
 export const PRESENCE_OPTIONS = [
   { value: 'online', label: 'En línea' },

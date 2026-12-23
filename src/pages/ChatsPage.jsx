@@ -24,6 +24,17 @@ import {
   sortConversationsByRecent,
 } from '../utils/chat'
 import { formatLastSeen } from '../utils/format'
+import {
+  PRESENCE_ACTIVE,
+  PRESENCE_BACKGROUND,
+  PRESENCE_OFFLINE,
+  presenceDotClass,
+  presenceStateClass,
+  presenceStateCompactLabel,
+  presenceStateLongLabel,
+  resolveContactPresence,
+  sortByPresence,
+} from '../utils/presence'
 import { scheduleIdle } from '../utils/scheduling'
 import { preloadChatThread } from '../utils/chatThreadLoader'
 import { getStatusAuthorId, groupStatusesByAuthor, isStatusActive } from '../utils/status'
@@ -51,23 +62,27 @@ const ActiveContactButton = memo(function ActiveContactButton({
   const { isPressing, shouldSuppressClick, handlers } = useLongPress(() =>
     onLongPress(store),
   )
-  const statusMessage = store.presenceNote ?? 'Desconectado'
+  const presence = resolveContactPresence(store)
+  const presenceLabel = presenceStateCompactLabel(presence)
+  const isActivePresence = presence === PRESENCE_ACTIVE
 
   return (
     <button
       type="button"
       className={`active-contact ${isActive ? 'is-active' : ''} ${
         isPressing ? 'is-pressing' : ''
-      } ${store.online ? '' : 'is-offline'}`.trim()}
+      } ${presence === PRESENCE_OFFLINE ? 'is-offline' : ''} ${
+        presence === PRESENCE_BACKGROUND ? 'is-background' : ''
+      }`.trim()}
       onClick={() => {
         if (shouldSuppressClick()) return
         onSelect(store)
       }}
       {...handlers}
-      aria-label={`Abrir chat con ${store.name}, ${
-        store.online
-          ? 'en línea'
-          : `${statusMessage}, ${formatLastSeen(store.lastSeen)}`
+      aria-label={`Abrir chat con ${store.name}, ${presenceStateLongLabel(
+        presence,
+      )}${
+        isActivePresence ? '' : `, ${formatLastSeen(store.lastSeen)}`
       }. Mantén presionado para bloquear.`}
       title="Mantén presionado para bloquear"
     >
@@ -76,19 +91,17 @@ const ActiveContactButton = memo(function ActiveContactButton({
       <span className="active-contact__info">
         <span className="active-contact__name">{store.name}</span>
         <span
-          className={`active-contact__presence ${
-            store.online ? 'is-online' : 'is-offline'
-          }`}
+          className={`active-contact__presence ${presenceStateClass(
+            presence,
+          )}`}
         >
           <span
-            className={`presence-dot ${
-              store.online ? 'is-online' : 'is-offline'
-            }`}
+            className={`presence-dot ${presenceDotClass(presence)}`}
             aria-hidden="true"
           />
-          {store.online ? 'En línea' : statusMessage}
+          {presenceLabel}
         </span>
-        {!store.online && (
+        {!isActivePresence && (
           <span className="active-contact__lastseen">
             {formatLastSeen(store.lastSeen)}
           </span>
@@ -222,12 +235,22 @@ export default function ChatsPage({ active = true }) {
 
   const carouselSlides = useMemo(
     () =>
-      carouselGroups.map((group) => ({
-        ...group.latest,
-        seen: group.seen,
-        statusCount: group.statuses.length,
-      })),
-    [carouselGroups],
+      carouselGroups.map((group) => {
+        const authorId = getStatusAuthorId(group.latest)
+        const store = storesById.get(authorId)
+        return {
+          ...group.latest,
+          ...(store
+            ? {
+                presenceState: resolveContactPresence(store),
+                lastSeen: store.lastSeen ?? group.latest.lastSeen,
+              }
+            : null),
+          seen: group.seen,
+          statusCount: group.statuses.length,
+        }
+      }),
+    [carouselGroups, storesById],
   )
 
   const sortedContacts = useMemo(
@@ -238,15 +261,13 @@ export default function ChatsPage({ active = true }) {
             !blockedUserIds.has(store.id) &&
             !isVetoedConnection(connectionForStore(store, followStates)),
         )
-        .sort(
-          (first, second) =>
-            Number(second.online) - Number(first.online) ||
-            first.name.localeCompare(second.name, 'es'),
-        ),
+        .sort(sortByPresence),
     [blockedUserIds, followStates, stores],
   )
 
-  const onlineCount = sortedContacts.filter((store) => store.online).length
+  const activeCount = sortedContacts.filter(
+    (store) => resolveContactPresence(store) === PRESENCE_ACTIVE,
+  ).length
 
   const visibleContacts = sortedContacts.slice(0, visibleContactCount)
   const remainingContacts = sortedContacts.length - visibleContacts.length
@@ -287,10 +308,7 @@ export default function ChatsPage({ active = true }) {
       const store = storesById.get(conversation.storeId)
       if (!store) continue
 
-      const connection =
-        store.connection ??
-        followStates.get(store.id)?.state ??
-        CONNECTION.accepted
+      const connection = connectionForStore(store, followStates)
       if (connection === CONNECTION.accepted) continue
 
       const hasVetoedMessages = conversation.messages.some(
@@ -380,9 +398,9 @@ export default function ChatsPage({ active = true }) {
             <div className="actives-head">
               <div className="actives-head__top">
                 <h2>Activos</h2>
-                <span className="actives-count">{onlineCount}</span>
+                <span className="actives-count">{activeCount}</span>
               </div>
-              <p>{onlineCount} en línea</p>
+              <p>{activeCount} activos</p>
             </div>
 
             <div className="actives-scroll">

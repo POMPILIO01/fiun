@@ -53,11 +53,15 @@ import {
 } from '../services/appLock'
 import {
   PRESENCE_OPTIONS,
-  presenceDotClass,
-  presenceLabel,
+  presenceDotClass as accountStatusDotClass,
   updateOwnProfile,
   uploadProfileFile,
 } from '../services/social'
+import {
+  presenceDotClass,
+  presenceStateLabel,
+  presenceStateLongLabel,
+} from '../utils/presence'
 import {
   DEFAULT_FRAMING,
   applyFramingToUrl,
@@ -109,7 +113,7 @@ const SHEET_COPY = {
 }
 
 export default function SettingsPanel({ onClose }) {
-  const { currentUser, showToast, updateProfile } = useApp()
+  const { currentUser, ownPresenceState, showToast, updateProfile } = useApp()
   const { isDev, profile, refreshProfile, signOut, user } = useAuth()
   const [view, setView] = useState('menu')
   const [busyField, setBusyField] = useState(null)
@@ -1095,7 +1099,7 @@ export default function SettingsPanel({ onClose }) {
                 <span className="customize-option__title">Cuenta</span>
                 <span className="customize-option__meta">
                   @{profile?.username ?? 'sin usuario'} ·{' '}
-                  {presenceLabel(profile?.status)}
+                  {presenceStateLabel(ownPresenceState)}
                 </span>
               </span>
               <ChevronRight size={18} aria-hidden="true" />
@@ -1314,15 +1318,16 @@ export default function SettingsPanel({ onClose }) {
                 <span>@{profile?.username ?? 'sin.usuario'}</span>
                 <span>{user?.email}</span>
                 <span
-                  className={`account-identity__presence contact-presence contact-presence--${profile?.status ?? 'online'}`}
+                  className={`account-identity__presence contact-presence contact-presence--${ownPresenceState}`}
+                  title={presenceStateLongLabel(ownPresenceState)}
                 >
                   <span
                     className={`presence-dot ${presenceDotClass(
-                      profile?.status,
+                      ownPresenceState,
                     )}`}
                     aria-hidden="true"
                   />
-                  {presenceLabel(profile?.status)}
+                  {presenceStateLabel(ownPresenceState)}
                 </span>
                 {profile?.status_message && (
                   <span className="account-identity__message">
@@ -1348,7 +1353,9 @@ export default function SettingsPanel({ onClose }) {
               </label>
 
               <div className="customize-field">
-                <span className="customize-field__label">Estado</span>
+                <span className="customize-field__label">
+                  Disponibilidad manual
+                </span>
                 <div
                   className="presence-picker"
                   role="group"
@@ -1370,7 +1377,7 @@ export default function SettingsPanel({ onClose }) {
                         }
                       >
                         <span
-                          className={`presence-dot ${presenceDotClass(
+                          className={`presence-dot ${accountStatusDotClass(
                             option.value,
                           )}`}
                           aria-hidden="true"

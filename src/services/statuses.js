@@ -11,6 +11,8 @@ import {
   parseFramingFromUrl,
 } from '../utils/framing'
 import { statusAllowsDownload } from '../utils/status'
+import { effectivePresenceState } from '../utils/presence'
+import { getServerNow } from './serverClock'
 
 const STATUS_COLUMNS = `
   id,
@@ -28,7 +30,7 @@ const STATUS_COLUMNS = `
   created_at,
   expires_at,
   author:profiles!statuses_profile_id_fkey(
-    id, username, full_name, avatar_url, interface_theme
+    id, username, full_name, avatar_url, interface_theme, presence_state, last_seen_at
   )
 `
 
@@ -126,6 +128,12 @@ export function mapStatusRow(row) {
       author?.interface_theme,
       author?.id ?? row.profile_id,
     ),
+    presenceState: effectivePresenceState(
+      author?.presence_state,
+      author?.last_seen_at,
+      getServerNow(),
+    ),
+    lastSeen: author?.last_seen_at ?? null,
     bgColor,
     mediaType,
     framing,
@@ -332,7 +340,7 @@ export async function subscribeToStatusReactions(statusId, onChange, onStatus) {
         table: 'status_reactions',
         filter: `status_id=eq.${statusId}`,
       },
-      () => onChange?.(),
+      (payload) => onChange?.(payload),
     )
     .subscribe((status, error) => onStatus?.(status, error))
 }

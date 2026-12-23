@@ -21,6 +21,12 @@ import { mapProfileToContact } from '../services/messaging'
 import { CONNECTION } from '../services/follows'
 import { connectionForStore, isVideoMessage } from '../utils/chat'
 import { formatChatListTime } from '../utils/format'
+import {
+  presenceDotClass,
+  presencePriority,
+  presenceStateLabel,
+  resolveContactPresence,
+} from '../utils/presence'
 import ContactAvatar from './ContactAvatar'
 import Sheet from './Sheet'
 
@@ -74,14 +80,15 @@ function canAcceptChat(chat) {
 }
 
 function BuddyAvatar({ contact }) {
+  const presence = resolveContactPresence(contact)
   return (
     <span className="msn-buddy__avatar">
       <ContactAvatar contact={contact} size="md" />
       <span
-        className={`msn-buddy__presence ${
-          contact?.online ? 'is-online' : 'is-offline'
-        }`}
-        aria-hidden="true"
+        className={`msn-buddy__presence ${presenceDotClass(presence)}`}
+        role="img"
+        aria-label={presenceStateLabel(presence)}
+        title={presenceStateLabel(presence)}
       />
     </span>
   )
@@ -299,7 +306,8 @@ export default function VetoedPanel({ onClose }) {
     return list.sort(
       (first, second) =>
         second.lastAt - first.lastAt ||
-        Number(second.store.online) - Number(first.store.online) ||
+        presencePriority(resolveContactPresence(second.store)) -
+          presencePriority(resolveContactPresence(first.store)) ||
         first.name.localeCompare(second.name, 'es'),
     )
   }, [blockedIds, conversations, followStates, stores])

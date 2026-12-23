@@ -1,37 +1,23 @@
-import { dateKey, formatChatDay, normalizeText } from './format'
+import { dateKey, formatChatDay } from './format'
+import {
+  PRESENCE_ACTIVE,
+  PRESENCE_BACKGROUND,
+  PRESENCE_OFFLINE,
+  PRESENCE_STATE_LABELS,
+  resolveContactPresence,
+} from './presence'
 
-export const PRESENCE_LABELS = {
-  online: 'En línea',
-  away: 'Ausente',
-  busy: 'Ocupado',
-}
+export const PRESENCE_LABELS = PRESENCE_STATE_LABELS
 
 /**
- * Normaliza la presencia de un contacto a uno de los tres estados de la
- * cabecera del chat. Acepta el campo `status` de Supabase y, en el modo de
- * prueba, deduce el estado a partir de `online` y `presenceNote`.
+ * Normaliza la presencia de un contacto a uno de los tres estados del ciclo de
+ * vida: activo, en segundo plano o desconectado.
  */
 export function resolvePresence(store) {
-  const explicit = normalizeText(store?.status)
-
-  if (explicit === 'online' || explicit === 'en linea') return 'online'
-  if (explicit === 'ausente' || explicit === 'away') return 'away'
-  if (explicit === 'ocupado' || explicit === 'busy') return 'busy'
-
-  const note = normalizeText(store?.presenceNote)
-
-  if (note.includes('ocupad') || note.includes('busy')) return 'busy'
-  if (
-    note.includes('ausente') ||
-    note.includes('trabajando') ||
-    note.includes('descans') ||
-    note.includes('away') ||
-    note.includes('desconectad')
-  ) {
-    return 'away'
-  }
-
-  return store?.online ? 'online' : 'away'
+  const state = resolveContactPresence(store)
+  if (state === PRESENCE_ACTIVE) return PRESENCE_ACTIVE
+  if (state === PRESENCE_BACKGROUND) return PRESENCE_BACKGROUND
+  return PRESENCE_OFFLINE
 }
 
 export function getLastMessage(conversation) {
@@ -186,6 +172,250 @@ export function collapseAlbumMessages(messages) {
   })
 }
 
+const CHAT_MESSAGE_KINDS = new Set([
+  'text',
+  'image',
+  'audio',
+  'file',
+  'nudge',
+  'status_reaction',
+  'status_reply',
+])
+
+const AUDIO_KINDS = new Set([
+  'audio',
+  'voice',
+  'voice_note',
+  'voice-note',
+  'voice_note_audio',
+  'audio_note',
+  'audio-note',
+  'nota_voz',
+  'nota-de-voz',
+  'nota de voz',
+])
+
+const AUDIO_URL_PATTERN = /\.(webm|ogg|oga|opus|m4a|mp3|mpeg|aac|wav|3gp)(?:$|[?#])/i
+const AUDIO_MIME_PATTERN = /^audio\//i
+
+function cleanMessageField(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function firstMessageField(values) {
+  for (const value of values) {
+    const clean = cleanMessageField(value)
+    if (clean) return clean
+  }
+  return ''
+}
+
+function normalizeMimeType(value) {
+  const base = cleanMessageField(value).toLowerCase().split(';')[0].trim()
+  return base
+}
+
+function audioMimeFromUrl(url) {
+  const clean = cleanMessageField(url)
+  if (!clean || clean.startsWith('blob:') || clean.startsWith('data:')) return ''
+
+  const match = clean.match(/\.([a-z0-9]+)(?:$|[?#])/i)
+  const extension = match?.[1]?.toLowerCase() ?? ''
+
+  if (extension === 'webm') return 'audio/webm'
+  if (extension === 'ogg' || extension === 'oga' || extension === 'opus') {
+    return 'audio/ogg'
+  }
+  if (extension === 'm4a' || extension === 'mp4') return 'audio/mp4'
+  if (extension === 'mp3' || extension === 'mpeg') return 'audio/mpeg'
+  if (extension === 'aac') return 'audio/aac'
+  if (extension === 'wav') return 'audio/wav'
+  if (extension === '3gp') return 'audio/3gpp'
+  return ''
+}
+
+function normalizeDurationMs(message, statusMeta, keys) {
+  for (const key of keys) {
+    const value = key.startsWith('meta.')
+      ? statusMeta?.[key.slice(5)]
+      : message?.[key]
+    if (value === null || value === undefined || value === '') continue
+
+    const number = Number(value)
+    if (Number.isFinite(number) && number > 0) return Math.round(number)
+  }
+
+  return 0
+}
+
+function normalizeAudioDurationMs(message, statusMeta) {
+  const direct = normalizeDurationMs(message, statusMeta, [
+    'audioDurationMs',
+    'audio_duration_ms',
+    'attachment_duration_ms',
+    'attachmentDurationMs',
+    'durationMs',
+    'duration_ms',
+    'meta.audioDurationMs',
+    'meta.audio_duration_ms',
+    'meta.attachment_duration_ms',
+    'meta.durationMs',
+    'meta.duration_ms',
+  ])
+
+  if (direct > 0) return direct
+
+  const seconds = normalizeDurationMs(message, statusMeta, [
+    'durationSeconds',
+    'audioDurationSeconds',
+    'duration_seconds',
+    'audio_duration_seconds',
+    'meta.durationSeconds',
+    'meta.audioDurationSeconds',
+    'meta.duration_seconds',
+    'meta.audio_duration_seconds',
+  ])
+
+  return seconds > 0 ? Math.round(seconds * 1000) : 0
+}
+
+function normalizedMessageKind(value) {
+  const kind = cleanMessageField(value).toLowerCase()
+  if (!kind) return ''
+  if (AUDIO_KINDS.has(kind)) return 'audio'
+  if (kind === 'video') return 'file'
+  if (kind === 'photo' || kind === 'picture') return 'image'
+  if (CHAT_MESSAGE_KINDS.has(kind)) return kind
+  return ''
+}
+
+function looksLikeAudioBody(text) {
+  const value = cleanMessageField(text).toLowerCase()
+  if (!value) return false
+  return value.startsWith('🎤') || value === 'nota de voz'
+}
+
+/**
+ * Normaliza los campos que definen una burbuja del chat y, en especial, las
+ * notas de voz: URL, duración y tipo pueden llegar con nombres distintos desde
+ * el envío optimista, Realtime, la caché local o una notificación.
+ */
+export function normalizeChatMessage(rawMessage) {
+  if (!rawMessage || typeof rawMessage !== 'object') return rawMessage
+
+  const rawStatusMeta =
+    rawMessage.statusMeta && typeof rawMessage.statusMeta === 'object'
+      ? rawMessage.statusMeta
+      : rawMessage.status_meta && typeof rawMessage.status_meta === 'object'
+        ? rawMessage.status_meta
+        : null
+
+  const rawKind = firstMessageField([
+    rawMessage.kind,
+    rawMessage.messageKind,
+    rawMessage.message_kind,
+    rawMessage.notificationKind,
+    rawMessage.notification_kind,
+  ])
+  const explicitKind = normalizedMessageKind(rawKind)
+  const metaMediaType = firstMessageField([
+    rawStatusMeta?.mediaType,
+    rawStatusMeta?.media_type,
+  ]).toLowerCase()
+  const mimeType =
+    normalizeMimeType(
+      firstMessageField([
+        rawMessage.mimeType,
+        rawMessage.mime_type,
+        rawMessage.audioMimeType,
+        rawMessage.audio_mime_type,
+        rawMessage.contentType,
+        rawMessage.content_type,
+        rawStatusMeta?.mimeType,
+        rawStatusMeta?.mime_type,
+        rawStatusMeta?.audioMimeType,
+        rawStatusMeta?.audio_mime_type,
+      ]),
+    ) ||
+    (typeof rawMessage.type === 'string' && rawMessage.type.includes('/')
+      ? normalizeMimeType(rawMessage.type)
+      : '')
+
+  const attachmentUrl = firstMessageField([
+    rawMessage.attachmentUrl,
+    rawMessage.attachment_url,
+    rawMessage.audioUrl,
+    rawMessage.audio_url,
+    rawMessage.mediaUrl,
+    rawMessage.media_url,
+    rawMessage.fileUrl,
+    rawMessage.file_url,
+  ])
+
+  const body = firstMessageField([
+    rawMessage.text,
+    rawMessage.body,
+    rawMessage.preview,
+    rawStatusMeta?.body,
+  ])
+  const audioDurationMs = normalizeAudioDurationMs(rawMessage, rawStatusMeta)
+  const hasAudioMime =
+    AUDIO_MIME_PATTERN.test(mimeType) ||
+    AUDIO_MIME_PATTERN.test(
+      normalizeMimeType(rawStatusMeta?.mimeType ?? rawStatusMeta?.mime_type),
+    )
+  const hasVideoHint =
+    metaMediaType === 'video' ||
+    mimeType.startsWith('video/') ||
+    normalizeMimeType(rawStatusMeta?.mimeType).startsWith('video/')
+  const hasAudioUrl = AUDIO_URL_PATTERN.test(attachmentUrl)
+  const audioBody = looksLikeAudioBody(body)
+  const explicitAudio =
+    AUDIO_KINDS.has(rawKind.toLowerCase()) ||
+    AUDIO_KINDS.has(cleanMessageField(rawMessage.type).toLowerCase()) ||
+    explicitKind === 'audio'
+  const inferredAudio =
+    !hasVideoHint &&
+    (explicitAudio ||
+      metaMediaType === 'audio' ||
+      metaMediaType === 'voice' ||
+      hasAudioMime ||
+      ((!explicitKind || explicitKind === 'text') &&
+        (hasAudioUrl ||
+          (audioBody && Boolean(attachmentUrl || audioDurationMs)))) ||
+      (explicitKind === 'file' &&
+        audioBody &&
+        Boolean(attachmentUrl || audioDurationMs)))
+
+  let kind = explicitKind
+  if (inferredAudio) kind = 'audio'
+  else if (!kind) kind = 'text'
+
+  const audioMimeType =
+    inferredAudio && hasAudioMime
+      ? mimeType
+      : inferredAudio
+        ? audioMimeFromUrl(attachmentUrl)
+        : ''
+
+  let statusMeta = rawStatusMeta
+  if (inferredAudio && (rawStatusMeta || audioMimeType)) {
+    statusMeta = {
+      ...(rawStatusMeta ?? {}),
+      mediaType: 'audio',
+      ...(audioMimeType ? { mimeType: audioMimeType } : {}),
+    }
+  }
+
+  return {
+    ...rawMessage,
+    kind,
+    attachmentUrl: attachmentUrl || cleanMessageField(rawMessage.attachmentUrl),
+    audioDurationMs,
+    statusMeta,
+  }
+}
+
 /**
  * Texto corto que representa un mensaje en citas, reenvíos y vistas previas.
  */
@@ -322,13 +552,28 @@ export function groupMessagesByDay(messages) {
   return groups
 }
 
+const CONNECTION_VALUES = new Set([
+  'accepted',
+  'pending_out',
+  'pending_in',
+  'rejected',
+  'none',
+])
+
 /**
- * Estado de conexión de un contacto. Los contactos sin relación explícita
- * (por ejemplo los del modo de prueba) se consideran aceptados.
+ * Estado de conexión de un contacto. El grafo de seguimiento (`followStates`)
+ * es la fuente autoritativa; la copia guardada en el contacto solo se usa si
+ * el grafo aún no tiene una entrada válida. Los contactos sin relación
+ * explícita (por ejemplo los del modo de prueba) se consideran aceptados.
  */
 export function connectionForStore(store, followStates) {
-  if (store?.connection) return store.connection
-  return followStates?.get(store?.id)?.state ?? 'accepted'
+  const state = followStates?.get(store?.id)?.state
+  if (typeof state === 'string' && CONNECTION_VALUES.has(state)) return state
+
+  const saved = store?.connection
+  if (typeof saved === 'string' && CONNECTION_VALUES.has(saved)) return saved
+
+  return 'accepted'
 }
 
 /** Una conexión vetada es cualquier relación que todavía no fue aceptada. */

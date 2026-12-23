@@ -16,6 +16,7 @@ import {
   setNudgeWatcher,
 } from '../services/nativeAlerts'
 import { clearChatMediaCache } from '../services/chatMediaCache'
+import { markOwnPresenceOffline } from '../services/presence'
 import { clearOfflineCache } from '../services/offlineCache'
 import {
   cleanAuthCallbackUrl,
@@ -301,7 +302,7 @@ export function AuthProvider({ children }) {
         const { data, error } = await client
           .from('profiles')
           .select(
-            'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at, interface_theme',
+            'id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, presence_state, last_seen_at, interface_theme',
           )
           .eq('id', userId)
           .maybeSingle()
@@ -579,7 +580,8 @@ export function AuthProvider({ children }) {
       // scope: 'local' borra la sesión del dispositivo siempre, incluso si no
       // hay conexión. La revocación remota del token es secundaria.
       const client = await getSupabase().catch(() => null)
-      if (client) {
+      if (client && session?.user?.id) {
+        await markOwnPresenceOffline(session.user.id).catch(() => {})
         await client.auth.signOut({ scope: 'local' }).catch(() => {})
       }
 

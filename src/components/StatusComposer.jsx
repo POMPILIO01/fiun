@@ -841,17 +841,18 @@ export default function StatusComposer({ onClose }) {
   const videoSizeMb = media?.file
     ? Math.max(1, Math.round(media.file.size / (1024 * 1024)))
     : 0
-  const videoNotice =
-    media?.type === 'video'
-      ? mediaNotice ||
-        (videoNeedsShrink
-          ? `El vídeo pesa ${videoSizeMb} MB. Elige el fragmento con la barra de recorte; al publicar se reduce la resolución y el bitrate${
-              videoNeedsTrim ? ' y se recorta el fragmento elegido' : ''
-            } para que suba ligero.`
+  const videoChip =
+    media?.type === 'video' && media.file
+      ? videoNeedsShrink && videoNeedsTrim
+        ? `${videoSizeMb} MB · Se optimizará y recortará al publicar`
+        : videoNeedsShrink
+          ? `${videoSizeMb} MB · Se optimizará al publicar`
           : videoNeedsTrim
-            ? 'El vídeo dura más de 1 minuto. Elige el fragmento que quieres publicar con la barra de recorte.'
-            : '')
+            ? `${videoSizeMb} MB · Se recortará al publicar`
+            : `${videoSizeMb} MB · Se publicará con su audio original`
       : ''
+  const videoNotice =
+    media?.type === 'video' && mediaNotice ? mediaNotice : ''
 
   return (
     <div
@@ -870,7 +871,11 @@ export default function StatusComposer({ onClose }) {
         <header className="status-composer__head">
           <div className="status-composer__heading">
             <h2 id="status-composer-title">Nuevo estado</h2>
-            <p>Elige un fondo y comparte lo que piensas</p>
+            <p>
+              {media?.type === 'video'
+                ? 'Ajusta el fragmento y comparte tu estado'
+                : 'Elige un fondo y comparte lo que piensas'}
+            </p>
           </div>
           <button
             type="button"
@@ -987,7 +992,7 @@ export default function StatusComposer({ onClose }) {
                   {media.type === 'video' ? (
                     <>
                       <span className="status-composer__preview-dot" />
-                      Vídeo · audio original
+                      Audio original
                     </>
                   ) : (
                     'Foto'
@@ -997,12 +1002,21 @@ export default function StatusComposer({ onClose }) {
             )}
           </div>
 
-          {videoNotice && (
+          {videoNotice ? (
             <p className="status-composer__notice" role="status">
               <Info size={14} aria-hidden="true" />
               <span>{videoNotice}</span>
             </p>
-          )}
+          ) : videoChip ? (
+            <p
+              className="status-composer__video-chip"
+              role="status"
+              title={videoChip}
+            >
+              <Info size={12} aria-hidden="true" />
+              <span>{videoChip}</span>
+            </p>
+          ) : null}
 
           <div className="status-composer__media-bar">
             <button

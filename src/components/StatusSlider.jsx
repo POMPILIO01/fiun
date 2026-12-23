@@ -13,6 +13,12 @@ import {
 } from '../utils/framing'
 import { formatChatListTime } from '../utils/format'
 import {
+  presenceDotClass,
+  presenceStateLabel,
+  presenceStateLongLabel,
+  resolveContactPresence,
+} from '../utils/presence'
+import {
   formatStatusExpiry,
   getStatusTextFontSize,
 } from '../utils/status'
@@ -250,6 +256,7 @@ function StatusSlider({ statuses, onOpen, paused = false, active = true }) {
             const isMedia = Boolean(status.image || status.video)
             const isSeen = Boolean(status.seen)
             const isVideo = Boolean(status.video)
+            const presence = resolveContactPresence(status)
             const videoDurationMs = Number(status.videoDurationMs)
             const videoDurationLabel =
               isVideo && Number.isFinite(videoDurationMs) && videoDurationMs > 0
@@ -272,9 +279,9 @@ function StatusSlider({ statuses, onOpen, paused = false, active = true }) {
                 }
                 onClick={() => onOpen(status)}
                 tabIndex={isActive && !isClone ? 0 : -1}
-                aria-label={`Ver estado de ${status.author}${
-                  isSeen ? ', ya visto' : ''
-                }`}
+                aria-label={`Ver estado de ${status.author}, ${presenceStateLongLabel(
+                  presence,
+                )}${isSeen ? ', ya visto' : ''}`}
                 aria-hidden={isClone || !isActive ? 'true' : undefined}
               >
                 {isActive || ready || trackIndex !== 0 ? (
@@ -312,14 +319,23 @@ function StatusSlider({ statuses, onOpen, paused = false, active = true }) {
                 </span>
 
                 <span className="status-slide__label">
-                  <ContactAvatar
-                    contact={status}
-                    size="sm"
-                    className="status-slide__avatar"
-                  />
+                  <span className="status-slide__avatar-wrap">
+                    <ContactAvatar
+                      contact={status}
+                      size="sm"
+                      className="status-slide__avatar"
+                    />
+                    <span
+                      className={`status-slide__presence presence-dot ${presenceDotClass(
+                        presence,
+                      )}`}
+                      aria-hidden="true"
+                    />
+                  </span>
                   <span className="status-slide__meta">
                     <strong>{status.author}</strong>
                     <span>
+                      {presenceStateLabel(presence)} ·{' '}
                       {formatStatusAge(status.createdAt)} ·{' '}
                       {formatStatusExpiry(status)}
                     </span>

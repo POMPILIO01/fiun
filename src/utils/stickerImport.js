@@ -118,6 +118,79 @@ export function normalizeImageFile(file) {
   }
 }
 
+/** true para GIF (por MIME o extensión), que puede ser animado. */
+export function isGifFile(file) {
+  if (!file || typeof file !== 'object') return false
+  if (normalizeMime(file.type) === 'image/gif') return true
+  return extensionOf(file.name) === 'gif'
+}
+
+/**
+ * Detecta un WebP animado sin decodificarlo ni pasarlo por canvas leyendo solo
+ * la cabecera RIFF y sus chunks iniciales (VP8X/ANIM/ANMF).
+ */
+export async function isAnimatedWebpFile(file) {
+  if (!file || typeof file !== 'object') return false
+  const isWebp =
+    normalizeMime(file.type) === 'image/webp' ||
+    extensionOf(file.name) === 'webp'
+  if (!isWebp) return false
+  if (typeof file.slice !== 'function') return false
+
+  try {
+    const head = new Uint8Array(
+      await file.slice(0, Math.min(Number(file.size) || 0, 256 * 1024)).arrayBuffer(),
+    )
+    if (
+      head.length < 16 ||
+      head[0] !== 0x52 ||
+      head[1] !== 0x49 ||
+      head[2] !== 0x46 ||
+      head[3] !== 0x46 ||
+      head[8] !== 0x57 ||
+      head[9] !== 0x45 ||
+      head[10] !== 0x42 ||
+      head[11] !== 0x50
+    ) {
+      return false
+    }
+
+    for (let index = 12; index + 4 <= head.length; index += 1) {
+      // «ANIM» o «ANMF» indican animación en el contenedor WebP.
+      if (
+        head[index] === 0x41 &&
+        head[index + 1] === 0x4e &&
+        head[index + 2] === 0x49 &&
+        head[index + 3] === 0x4d
+      ) {
+        return true
+      }
+      if (
+        head[index] === 0x41 &&
+        head[index + 1] === 0x4e &&
+        head[index + 2] === 0x4d &&
+        head[index + 3] === 0x46
+      ) {
+        return true
+      }
+    }
+  } catch {
+    // Si no se puede leer la cabecera se trata como imagen normal.
+  }
+
+  return false
+}
+
+/**
+ * Los GIF y WebP animados deben conservarse byte a byte para que la animación
+ * siga funcionando de forma nativa en <img>. Nunca se pasan por canvas.
+ */
+export async function isAnimatedStickerFile(file) {
+  if (!file || typeof file !== 'object') return false
+  if (isGifFile(file)) return true
+  return isAnimatedWebpFile(file)
+}
+
 export function cleanStickerLabel(name, fallback = 'Sticker') {
   const base = String(name ?? '')
     .replace(/^.*[\\/]/, '')

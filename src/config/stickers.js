@@ -119,6 +119,13 @@ export const SAVED_PACK_META = {
   source: 'saved',
 }
 
+export const LINKED_FOLDER_PACK_META = {
+  id: 'folder',
+  title: 'Carpeta',
+  icon: '📁',
+  source: 'folder',
+}
+
 export const CUSTOM_PACK_META = {
   id: 'custom',
   title: 'Mis stickers',

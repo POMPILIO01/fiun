@@ -8,6 +8,7 @@ import {
   getStatusAuthorId,
   isStatusActive,
 } from '../utils/status'
+import { resolveContactPresence } from '../utils/presence'
 
 const StatusComposer = lazy(() => import('../components/StatusComposer'))
 const StatusQuickView = lazy(() => import('../components/StatusQuickView'))
@@ -18,6 +19,7 @@ export default function StatusPage({ active = true }) {
     currentUser,
     openChatForStore,
     openQuickStatus,
+    ownPresenceState,
     quickStatusId,
     seenStatusIds,
     statuses,
@@ -62,12 +64,26 @@ export default function StatusPage({ active = true }) {
     [activeStatuses, currentUser.id],
   )
 
+  const storesById = useMemo(
+    () => new Map((stores ?? []).map((store) => [store.id, store])),
+    [stores],
+  )
+
   const otherStatuses = useMemo(
     () =>
-      activeStatuses.filter(
-        (status) => getStatusAuthorId(status) !== currentUser.id,
-      ),
-    [activeStatuses, currentUser.id],
+      activeStatuses
+        .filter((status) => getStatusAuthorId(status) !== currentUser.id)
+        .map((status) => {
+          const authorId = getStatusAuthorId(status)
+          const store = storesById.get(authorId)
+          if (!store) return status
+          return {
+            ...status,
+            presenceState: resolveContactPresence(store),
+            lastSeen: store.lastSeen ?? status.lastSeen,
+          }
+        }),
+    [activeStatuses, currentUser.id, storesById],
   )
 
   // Cada anillo e insignia usa el color que ese contacto eligió en su propia
@@ -123,6 +139,7 @@ export default function StatusPage({ active = true }) {
           <StatusOwnSpotlight
             statuses={ownStatuses}
             currentUser={currentUser}
+            presenceState={ownPresenceState}
             active={active}
             onOpen={openQuickStatus}
             onCreate={() => setComposerOpen(true)}

@@ -8,8 +8,8 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 def firebaseMessagingVersion = rootProject.ext.firebaseMessagingVersion
 
-def fiunVersionName = (findProperty('fiunVersionName') ?: '1.14.1').toString()
-def fiunVersionCode = (findProperty('fiunVersionCode') ?: '20015').toString().toInteger()
+def fiunVersionName = (findProperty('fiunVersionName') ?: '1.14.138').toString()
+def fiunVersionCode = (findProperty('fiunVersionCode') ?: '20238').toString().toInteger()
 
 android {
     namespace = "com.fiun.app"

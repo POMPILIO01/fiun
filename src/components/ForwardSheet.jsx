@@ -3,11 +3,24 @@ import { Loader2, Search, Send, X } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { connectionForStore, isVetoedConnection } from '../utils/chat'
 import { formatLastSeen, normalizeText } from '../utils/format'
+import {
+  PRESENCE_ACTIVE,
+  presenceStateLabel,
+  resolveContactPresence,
+  sortByPresence,
+} from '../utils/presence'
 import ContactAvatar from './ContactAvatar'
 import MessagePreview from './MessagePreview'
 import Sheet from './Sheet'
 
+function forwardContactMeta(store, presence) {
+  const label = presenceStateLabel(presence)
+  if (presence === PRESENCE_ACTIVE) return label
+  return `${label} · ${formatLastSeen(store.lastSeen)}`
+}
+
 function ForwardContact({ store, busy, disabled, onPick }) {
+  const presence = resolveContactPresence(store)
   return (
     <li>
       <button
@@ -22,11 +35,7 @@ function ForwardContact({ store, busy, disabled, onPick }) {
         <span className="sheet-contact__body">
           <span className="sheet-contact__name">{store.name}</span>
           <span className="sheet-contact__meta">
-            {store.online
-              ? 'En línea'
-              : `${store.presenceNote ?? 'Desconectado'} · ${formatLastSeen(
-                  store.lastSeen,
-                )}`}
+            {forwardContactMeta(store, presence)}
           </span>
         </span>
 
@@ -63,11 +72,7 @@ export default function ForwardSheet({
             !blockedUserIds.has(store.id) &&
             !isVetoedConnection(connectionForStore(store, followStates)),
         )
-        .sort(
-          (first, second) =>
-            Number(second.online) - Number(first.online) ||
-            first.name.localeCompare(second.name, 'es'),
-        ),
+        .sort(sortByPresence),
     [blockedUserIds, excludeStoreId, followStates, stores],
   )
 

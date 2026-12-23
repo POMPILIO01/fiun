@@ -1,11 +1,14 @@
 package com.fiun.app;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.PowerManager;
 import androidx.annotation.NonNull;
 import com.capacitorjs.plugins.pushnotifications.PushNotificationsPlugin;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import org.json.JSONObject;
 
@@ -26,6 +29,10 @@ public class FiunFirebaseMessagingService extends FirebaseMessagingService {
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
         super.onMessageReceived(remoteMessage);
 
+        // Aprovecha cada push para reintentar respuestas pendientes si la
+        // sesión guardada sigue siendo válida.
+        FiunReplySender.flushPendingAsync(this);
+
         Map<String, String> data = remoteMessage.getData();
         if (data == null || data.isEmpty()) return;
 
@@ -40,17 +47,48 @@ public class FiunFirebaseMessagingService extends FirebaseMessagingService {
             "conversation_id",
             "conversationId"
         );
-
-        if (
+        String kind = firstValue(data, "message_kind", "kind");
+        boolean isActivity =
             "status_activity".equals(type) ||
-            "follow_request".equals(type)
-        ) {
+            "follow_request".equals(type);
+        boolean isNudge = !isActivity && "nudge".equals(type);
+        boolean isStatusReaction =
+            !isActivity && "status_reaction".equals(kind);
+        String sentAt = firstValue(data, "sent_at", "created_at");
+        String eventId = firstValue(
+            data,
+            "message_id",
+            "record_id",
+            "nudge_id",
+            "activity_id"
+        );
+
+        if (eventId.isEmpty()) return;
+
+        // Un aviso solo es válido si pertenece a otra persona y el servidor lo
+        // generó hace muy poco. Los FCM viejos en cola al reconectar se
+        // ignoran: la sincronización normal actualizará el historial.
+        SharedPreferences prefs = getSharedPreferences(
+            FiunNotificationRouter.PREFS,
+            Context.MODE_PRIVATE
+        );
+        String ownId = value(prefs.getString("watcherUserId", ""), "");
+        if (!isActivity) {
+            if (senderId.isEmpty() || senderId.equals(ownId)) return;
+        } else if (!senderId.isEmpty() && senderId.equals(ownId)) {
+            return;
+        }
+
+        long clockOffsetMs = prefs.getLong("clockOffsetMs", 0L);
+        if (!isStatusReaction && !isFreshEvent(sentAt, clockOffsetMs)) return;
+
+        if (isActivity) {
             // Reacciones, respuestas a un estado y solicitudes de seguimiento:
             // con Fiun visible Realtime ya muestra el aviso dentro de la app.
             if (isUiActive()) return;
 
             String activityId = value(data, "activity_id");
-            if (activityId.isEmpty()) activityId = value(data, "message_id");
+            if (activityId.isEmpty()) activityId = eventId;
 
             FiunMessageNotifier.show(
                 this,
@@ -86,10 +124,9 @@ public class FiunFirebaseMessagingService extends FirebaseMessagingService {
         // App en segundo plano o pantalla apagada: se muestra el aviso nativo
         // y el evento queda listo para pintarse al abrir/volver.
 
-        if ("nudge".equals(type)) {
+        if (isNudge) {
             String nudgeId = value(data, "nudge_id");
-            if (nudgeId.isEmpty()) nudgeId = value(data, "message_id");
-            String sentAt = firstValue(data, "sent_at", "created_at");
+            if (nudgeId.isEmpty()) nudgeId = eventId;
 
             FiunNudgePlayer.show(
                 this,
@@ -178,6 +215,31 @@ public class FiunFirebaseMessagingService extends FirebaseMessagingService {
     private static String value(Map<String, String> data, String key) {
         String value = data.get(key);
         return value == null ? "" : value.trim();
+    }
+
+    private static String value(String raw, String fallback) {
+        return raw == null ? fallback : raw.trim();
+    }
+
+    private static boolean isFreshEvent(String sentAt, long clockOffsetMs) {
+        if (sentAt == null || sentAt.isEmpty()) return false;
+
+        long sentAtMs;
+        try {
+            sentAtMs = OffsetDateTime.parse(sentAt)
+                .toInstant()
+                .toEpochMilli();
+        } catch (Exception ignored) {
+            try {
+                sentAtMs = Instant.parse(sentAt).toEpochMilli();
+            } catch (Exception invalid) {
+                return false;
+            }
+        }
+
+        long serverNow = System.currentTimeMillis() + clockOffsetMs;
+        long age = serverNow - sentAtMs;
+        return age <= 60_000L && age >= -300_000L;
     }
 
     private static String firstValue(

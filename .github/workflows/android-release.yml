@@ -57,7 +57,8 @@ jobs:
           # usuarios.
           VERSION=$(node -p "require('./package.json').version")
           PATCH=${VERSION##*.}
-          CODE=$((20000 + PATCH))
+          # Base 20200 para superar también las builds locales 20147/20148.
+          CODE=$((20200 + PATCH))
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
 
@@ -120,9 +121,9 @@ jobs:
           body: |
             Nueva versión de Fiun publicada automáticamente al subir a `main`.
 
-            - Corregida la subida de fotos a los estados en Android: el selector nativo entrega la imagen a la app y se materializa en memoria para que la vista previa y la subida a Supabase funcionen siempre.
-            - La vista previa de la foto elegida ya no queda rota tras ajustar el encuadre y el archivo se conserva en la mejor calidad permitida.
-            - Se mantiene el selector nativo para vídeos y la vista previa en vivo de texto, foto y vídeo.
+            - Indicador en tiempo real de «escribiendo...» y «grabando nota de voz...» por conversación mediante Supabase Realtime Broadcast, sin escribir en tablas.
+            - Checks de mensajes en tiempo real: enviado en gris, recibido en azul y leído en verde.
+            - Incluye las mejoras acumuladas de presencia, alertas nativas, galería, stickers y notas de voz.
           files: Fiun-${{ steps.version.outputs.version }}.apk
           make_latest: true
           generate_release_notes: true

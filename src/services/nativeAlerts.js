@@ -22,6 +22,30 @@ export function notifyNativeBootReady() {
   return callNative(NativeFiunAlerts, 'appReady')
 }
 
+/**
+ * Muestra el aviso nativo de un mensaje aunque la WebView no esté visible.
+ * Comparte el deduplicado con FCM para no duplicar avisos ni sonidos.
+ */
+export function notifyNativeMessage({
+  senderName,
+  body,
+  messageId,
+  conversationId,
+  senderId,
+  dedupeId,
+  data,
+}) {
+  return callNative(NativeFiunAlerts, 'notifyMessage', {
+    senderName: senderName || 'Alguien',
+    body: body || '',
+    messageId: messageId || '',
+    conversationId: conversationId || '',
+    senderId: senderId || '',
+    dedupeId: dedupeId || messageId || '',
+    data: data || {},
+  })
+}
+
 /** Muestra la notificación del zumbido y reproduce sonido/vibración nativos. */
 export function notifyNativeNudge(
   senderName,
@@ -34,6 +58,24 @@ export function notifyNativeNudge(
     nudgeId: nudgeId || null,
     conversationId: conversationId || '',
     senderId: senderId || '',
+  })
+}
+
+/** Comparte con Android el desfase de reloj para validar FCM con hora del servidor. */
+export function setClockOffset(offsetMs) {
+  return callNative(NativeFiunAlerts, 'setClockOffset', {
+    offsetMs: Number(offsetMs) || 0,
+  })
+}
+
+/**
+ * Obtiene la hora del servidor mediante una petición nativa ligera. En Android
+ * la WebView no puede leer la cabecera `Date` de Supabase por CORS.
+ */
+export function getNativeServerTime(url, apiKey) {
+  return callNative(NativeFiunAlerts, 'getServerTime', {
+    url: url || '',
+    apiKey: apiKey || '',
   })
 }
 

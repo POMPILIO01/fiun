@@ -20,7 +20,11 @@ import useChatMediaSrc from '../hooks/useChatMediaSrc'
 import useVideoPoster, { useVideoMedia } from '../hooks/useVideoPoster'
 import { ensureChatMediaCached } from '../services/chatMediaCache'
 import { formatAudioTime } from '../utils/audio'
-import { isVideoMessage, locationUrlFromText } from '../utils/chat'
+import {
+  isVideoMessage,
+  locationUrlFromText,
+  normalizeChatMessage,
+} from '../utils/chat'
 import { formatTime } from '../utils/format'
 import { isBrowserOnline } from '../utils/network'
 import {
@@ -302,7 +306,7 @@ function renderText(text) {
 }
 
 function MessageBubble({
-  message,
+  message: rawMessage,
   isOwn,
   senderName,
   currentUserId,
@@ -319,6 +323,7 @@ function MessageBubble({
   onForward,
   onReact,
 }) {
+  const message = normalizeChatMessage(rawMessage)
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const [imageFailedSrc, setImageFailedSrc] = useState('')
   const [reactionAnchor, setReactionAnchor] = useState(null)

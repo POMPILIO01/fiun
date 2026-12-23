@@ -10,6 +10,7 @@ import {
   Hourglass,
   Loader2,
   MapPin,
+  MessageCircle,
   MoreVertical,
   Music2,
   Send,
@@ -34,6 +35,13 @@ import {
 import { formatChatListTime } from '../utils/format'
 import { downloadMedia, downloadTextFile } from '../utils/media'
 import {
+  PRESENCE_OFFLINE,
+  presenceDotClass,
+  presenceStateLabel,
+  presenceStateLongLabel,
+  resolveContactPresence,
+} from '../utils/presence'
+import {
   formatStatusExpiry,
   formatStatusRelativeTime,
   getStatusAuthorId,
@@ -51,6 +59,23 @@ const VIDEO_MAX_MS = 30000
 // Mantener presionado este tiempo activa la pausa; al soltar se reanuda.
 const HOLD_TO_PAUSE_MS = 240
 const EMPTY_REACTIONS = { like: 0, love: 0, funny: 0, wow: 0, mine: null }
+
+function optimisticReactionState(current, reaction) {
+  const next = {
+    ...EMPTY_REACTIONS,
+    ...(current ?? {}),
+    like: Math.max(0, Number(current?.like) || 0),
+    love: Math.max(0, Number(current?.love) || 0),
+    funny: Math.max(0, Number(current?.funny) || 0),
+    wow: Math.max(0, Number(current?.wow) || 0),
+    mine: current?.mine ?? null,
+  }
+  if (next.mine === reaction) return next
+  if (next.mine) next[next.mine] = Math.max(0, next[next.mine] - 1)
+  next[reaction] = Math.max(0, Number(next[reaction]) || 0) + 1
+  next.mine = reaction
+  return next
+}
 
 const REPLY_EMOJIS = ['😂', '❤️', '🙌', '🔥', '👏', '😍', '😮', '🥰']
 
@@ -75,11 +100,14 @@ export default function StatusQuickView({
     getStatusViewers,
     markStatusSeen,
     markStatusViewed,
+    ownPresenceState,
     reactToStatus,
     remoteChatsEnabled,
     replyToStatus,
     sendNudgeToStore,
     showToast,
+    stores,
+    subscribeStatusReactions,
   } = useApp()
   const viewerList = useMemo(() => {
     const source = Array.isArray(statuses)
@@ -105,16 +133,15 @@ export default function StatusQuickView({
   const [index, setIndex] = useState(initialIndex)
   const [reactions, setReactions] = useState(EMPTY_REACTIONS)
   const [replyDraft, setReplyDraft] = useState('')
-  const [postingReply, setPostingReply] = useState(false)
   const [viewersOpen, setViewersOpen] = useState(false)
   const [viewers, setViewers] = useState([])
   const [viewersLoading, setViewersLoading] = useState(false)
+  const [viewerPhoto, setViewerPhoto] = useState(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [downloading, setDownloading] = useState(false)
-  const [reactionBusy, setReactionBusy] = useState(false)
   const [sendingNudge, setSendingNudge] = useState(false)
   const [replyFocused, setReplyFocused] = useState(false)
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
@@ -142,6 +169,11 @@ export default function StatusQuickView({
   })
 
   const handleViewerBack = useCallback(() => {
+    if (viewerPhoto) {
+      setViewerPhoto(null)
+      return
+    }
+
     if (shareOpen) {
       setShareOpen(false)
       return
@@ -181,6 +213,7 @@ export default function StatusQuickView({
     onClose,
     replyFocused,
     shareOpen,
+    viewerPhoto,
     viewersOpen,
   ])
 
@@ -191,6 +224,9 @@ export default function StatusQuickView({
     getElement: () => {
       const root = viewerRef.current
       if (!root) return null
+      if (viewerPhoto) {
+        return root.querySelector('.status-viewer__photo-preview')
+      }
       if (shareOpen || viewersOpen) {
         return root.querySelector('.status-viewer__sheet-backdrop')
       }
@@ -209,6 +245,12 @@ export default function StatusQuickView({
   const activeIndex = Math.min(index, viewerList.length - 1)
   const activeStatus = viewerList[activeIndex] ?? status
   const isOwn = activeStatus.userId === currentUser.id
+  const activeStore = stores.find((store) => store.id === activeStatus.storeId)
+  const activePresence = isOwn
+    ? ownPresenceState
+    : activeStore
+      ? resolveContactPresence(activeStore)
+      : resolveContactPresence(activeStatus)
   const canDownload = isOwn || statusAllowsDownload(activeStatus)
   const isVideo = Boolean(activeStatus.video)
   const isImage = Boolean(activeStatus.image)
@@ -220,6 +262,7 @@ export default function StatusQuickView({
   const interactionPaused =
     menuOpen ||
     viewersOpen ||
+    Boolean(viewerPhoto) ||
     deleteOpen ||
     shareOpen ||
     emojiPickerOpen ||
@@ -261,17 +304,31 @@ export default function StatusQuickView({
     markStatusViewed(activeStatus.id)
   }, [activeStatus?.id, isOwn, markStatusSeen, markStatusViewed])
 
-  // Carga las reacciones del estado y las mantiene sincronizadas en tiempo real.
+  // Carga las reacciones del estado y las mantiene sincronizadas en tiempo
+  // real. El contador optimista llega por suscripción directa del estado
+  // afectado, sin repintar la lista completa de estados.
   useEffect(() => {
     let active = true
     const statusId = activeStatus?.id
 
     if (!statusId) return undefined
 
-    function loadReactions() {
-      getStatusReactions(statusId).then((next) => {
-        if (active) setReactions(next ?? EMPTY_REACTIONS)
-      })
+    function applyReactions(next) {
+      if (!active) return
+      setReactions({ ...EMPTY_REACTIONS, ...(next ?? {}) })
+    }
+
+    const unsubscribeLocal =
+      subscribeStatusReactions?.(statusId, applyReactions) ?? (() => {})
+
+    function loadReactions(event) {
+      // Los cambios propios ya están aplicados por la cola local; ignorar su
+      // eco en tiempo real evita que una petición vieja pise el estado nuevo.
+      const changed = event?.new ?? event?.old ?? null
+      if (changed?.reactor_id && changed.reactor_id === currentUser.id) {
+        return
+      }
+      getStatusReactions(statusId, { force: true }).then(applyReactions)
     }
 
     loadReactions()
@@ -289,9 +346,16 @@ export default function StatusQuickView({
 
     return () => {
       active = false
+      unsubscribeLocal()
       if (channel) unsubscribeFromStatusReactions(channel)
     }
-  }, [activeStatus?.id, getStatusReactions, remoteChatsEnabled])
+  }, [
+    activeStatus?.id,
+    currentUser.id,
+    getStatusReactions,
+    remoteChatsEnabled,
+    subscribeStatusReactions,
+  ])
 
   // Cierra el selector de emojis al tocar fuera de él.
   useEffect(() => {
@@ -320,6 +384,7 @@ export default function StatusQuickView({
     setHolding(false)
     setMenuOpen(false)
     setViewersOpen(false)
+    setViewerPhoto(null)
     setDeleteOpen(false)
     setShareOpen(false)
     setEmojiPickerOpen(false)
@@ -546,21 +611,27 @@ export default function StatusQuickView({
     if (isOwn || !activeStatus.storeId) return
 
     setMenuOpen(false)
+    if (activeStore) {
+      onOpenChat(activeStore.id)
+      return
+    }
+
     onOpenChat({
       id: activeStatus.storeId,
       name: activeStatus.author,
       emoji: activeStatus.emoji ?? '💬',
       photo: activeStatus.photo ?? '',
       accent: activeStatus.accent ?? '#0b6fd1',
-      online: true,
-      lastSeen: new Date().toISOString(),
+      presenceState: activePresence,
+      online: activePresence === 'active',
+      lastSeen: activeStatus.lastSeen ?? new Date().toISOString(),
       city: '',
       category: 'Fiun',
       description: '',
       address: '',
       hours: '',
       tags: [],
-      presenceNote: 'En línea',
+      presenceNote: presenceStateLabel(activePresence),
     })
   }
 
@@ -574,8 +645,54 @@ export default function StatusQuickView({
     setViewersLoading(false)
   }
 
-  async function handleReaction(reaction) {
-    if (isOwn || reactionBusy) return
+  function openViewerPhoto(viewer) {
+    if (!viewer?.photo) return
+
+    setViewerPhoto({
+      name: viewer.name || viewer.username || 'Usuario de Fiun',
+      username: viewer.username ?? '',
+      photo: viewer.photo,
+    })
+  }
+
+  function openChatWithViewer(viewer) {
+    if (!viewer?.id) return
+
+    const name = viewer.name || viewer.username || 'Usuario de Fiun'
+    const viewerStore = stores.find((store) => store.id === viewer.id)
+
+    setMenuOpen(false)
+    setViewerPhoto(null)
+    setViewersOpen(false)
+
+    if (viewerStore) {
+      onOpenChat(viewerStore.id)
+      return
+    }
+
+    onOpenChat({
+      id: viewer.id,
+      name,
+      username: viewer.username ?? '',
+      photo: viewer.photo ?? '',
+      photoFraming: viewer.photoFraming ?? null,
+      emoji: getCommentEmoji(name),
+      accent: viewer.accent ?? '#0b6fd1',
+      presenceState: PRESENCE_OFFLINE,
+      online: false,
+      lastSeen: null,
+      city: '',
+      category: 'Fiun',
+      description: '',
+      address: '',
+      hours: '',
+      tags: [],
+      presenceNote: presenceStateLabel(PRESENCE_OFFLINE),
+    })
+  }
+
+  function handleReaction(reaction) {
+    if (isOwn) return
 
     const option = STATUS_REACTIONS.find((item) => item.key === reaction)
 
@@ -589,20 +706,15 @@ export default function StatusQuickView({
       return
     }
 
-    setReactionBusy(true)
-    try {
-      const next = await reactToStatus(activeStatus.id, reaction)
-      if (next) {
-        setReactions(next)
-        showToast(
-          `Reaccionaste con ${option?.emoji ?? ''} ${
-            option?.label ?? 'esta reacción'
-          }.`,
-        )
-      }
-    } finally {
-      setReactionBusy(false)
-    }
+    // Actualización optimista inmediata: el emoji se marca al instante y la
+    // petición a Supabase se sincroniza en segundo plano.
+    setReactions((current) => optimisticReactionState(current, reaction))
+    reactToStatus(activeStatus.id, reaction)
+    showToast(
+      `Reaccionaste con ${option?.emoji ?? ''} ${
+        option?.label ?? 'esta reacción'
+      }.`,
+    )
   }
 
   async function handleNudge() {
@@ -623,24 +735,33 @@ export default function StatusQuickView({
     window.requestAnimationFrame(() => replyInputRef.current?.focus())
   }
 
-  async function handleReplySubmit(event) {
+  function handleReplySubmit(event) {
     event.preventDefault()
 
     const body = replyDraft.trim()
-    if (!body || postingReply || !canReply) return
+    if (!body || !canReply) return
 
-    setPostingReply(true)
-    try {
-      const message = await replyToStatus(activeStatus, body)
-      if (message) {
-        setReplyDraft('')
-        setEmojiPickerOpen(false)
-        setReplyFocused(false)
-        replyInputRef.current?.blur()
-        showToast(`Respuesta enviada a ${getFirstName(activeStatus.author)}.`)
-      }
-    } finally {
-      setPostingReply(false)
+    const targetStatus = activeStatus
+    const authorName = getFirstName(targetStatus.author)
+
+    // Limpia el campo al instante; si el envío falla se restaura el texto.
+    setReplyDraft('')
+    setEmojiPickerOpen(false)
+    setReplyFocused(false)
+    replyInputRef.current?.blur()
+
+    const message = replyToStatus(targetStatus, body, {
+      onRevert: (restoredBody) => {
+        setReplyDraft((current) =>
+          current.trim() ? current : restoredBody || body,
+        )
+      },
+    })
+
+    if (message) {
+      showToast(`Respuesta enviada a ${authorName}.`)
+    } else {
+      setReplyDraft((current) => (current.trim() ? current : body))
     }
   }
 
@@ -958,6 +1079,19 @@ export default function StatusQuickView({
           <div className="status-viewer__who">
             <strong>{activeStatus.author}</strong>
             <span className="status-viewer__meta-line">
+              <span
+                className={`status-viewer__presence status-viewer__presence--${activePresence}`}
+                title={presenceStateLongLabel(activePresence)}
+              >
+                <span
+                  className={`presence-dot ${presenceDotClass(activePresence)}`}
+                  aria-hidden="true"
+                />
+                {presenceStateLabel(activePresence)}
+              </span>
+              <span className="status-viewer__dot" aria-hidden="true">
+                ·
+              </span>
               <span>{formatStatusRelativeTime(activeStatus.createdAt)}</span>
               <span className="status-viewer__dot" aria-hidden="true">
                 ·
@@ -970,7 +1104,7 @@ export default function StatusQuickView({
               ) : (
                 <span className="status-viewer__expiry">
                   <Hourglass size={11} aria-hidden="true" />
-                  {formatStatusExpiry(activeStatus)}
+                  <span>{formatStatusExpiry(activeStatus)}</span>
                 </span>
               )}
             </span>
@@ -1159,18 +1293,10 @@ export default function StatusQuickView({
                   <button
                     type="submit"
                     className="status-viewer__reply-send"
-                    disabled={!replyDraft.trim() || postingReply}
+                    disabled={!replyDraft.trim()}
                     aria-label="Enviar respuesta"
                   >
-                    {postingReply ? (
-                      <Loader2
-                        size={17}
-                        className="status-viewer__spin"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Send size={17} aria-hidden="true" />
-                    )}
+                    <Send size={17} aria-hidden="true" />
                   </button>
                 ) : (
                   <div
@@ -1189,7 +1315,6 @@ export default function StatusQuickView({
                             active ? 'is-active' : ''
                           }`.trim()}
                           onClick={() => handleReaction(option.key)}
-                          disabled={reactionBusy}
                           aria-label={`${option.label}, ${
                             reactions[option.key] ?? 0
                           } ${
@@ -1390,8 +1515,8 @@ export default function StatusQuickView({
                 </div>
               ) : (
                 <ul className="status-viewer__viewer-list">
-                  {viewers.map((viewer) => (
-                    <li className="status-viewer__viewer" key={viewer.id}>
+                  {viewers.map((viewer) => {
+                    const avatar = (
                       <ContactAvatar
                         contact={{
                           name: viewer.name,
@@ -1400,19 +1525,98 @@ export default function StatusQuickView({
                         }}
                         size="sm"
                       />
-                      <span>
-                        <strong>{viewer.name}</strong>
-                        {viewer.username && <small>@{viewer.username}</small>}
-                      </span>
-                      <time dateTime={viewer.viewedAt}>
-                        {formatChatListTime(viewer.viewedAt)}
-                      </time>
-                    </li>
-                  ))}
+                    )
+
+                    return (
+                      <li className="status-viewer__viewer" key={viewer.id}>
+                        {viewer.photo ? (
+                          <button
+                            type="button"
+                            className="status-viewer__viewer-avatar"
+                            onClick={() => openViewerPhoto(viewer)}
+                            aria-label={`Ver foto de perfil de ${viewer.name}`}
+                          >
+                            {avatar}
+                          </button>
+                        ) : (
+                          <span
+                            className="status-viewer__viewer-avatar status-viewer__viewer-avatar--static"
+                            aria-hidden="true"
+                          >
+                            {avatar}
+                          </span>
+                        )}
+                        <span className="status-viewer__viewer-info">
+                          <strong>{viewer.name}</strong>
+                          {viewer.username && <small>@{viewer.username}</small>}
+                        </span>
+                        <div className="status-viewer__viewer-actions">
+                          <time dateTime={viewer.viewedAt}>
+                            {formatChatListTime(viewer.viewedAt)}
+                          </time>
+                          <button
+                            type="button"
+                            className="status-viewer__viewer-message"
+                            onClick={() => openChatWithViewer(viewer)}
+                            aria-label={`Enviar mensaje a ${viewer.name}`}
+                            title="Enviar mensaje"
+                          >
+                            <MessageCircle size={18} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </li>
+                    )
+                  })}
                 </ul>
               )}
             </div>
           </section>
+        </div>
+      )}
+
+      {viewerPhoto && (
+        <div
+          className="status-viewer__photo-preview"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Foto de perfil de ${viewerPhoto.name}`}
+          onClick={(event) => {
+            if (
+              event.target.closest?.(
+                'button, .status-viewer__photo-preview-img',
+              )
+            ) {
+              return
+            }
+            setViewerPhoto(null)
+          }}
+          onTouchStart={(event) => event.stopPropagation()}
+          onTouchEnd={(event) => event.stopPropagation()}
+          onTouchCancel={(event) => event.stopPropagation()}
+        >
+          <header className="status-viewer__photo-preview-head">
+            <div className="status-viewer__photo-preview-who">
+              <strong>{viewerPhoto.name}</strong>
+              {viewerPhoto.username && <small>@{viewerPhoto.username}</small>}
+            </div>
+            <button
+              type="button"
+              className="status-viewer__photo-preview-close"
+              onClick={() => setViewerPhoto(null)}
+              aria-label="Cerrar la foto de perfil"
+            >
+              <X size={22} aria-hidden="true" />
+            </button>
+          </header>
+          <div className="status-viewer__photo-preview-body">
+            <img
+              className="status-viewer__photo-preview-img"
+              src={viewerPhoto.photo}
+              alt={`Foto de perfil de ${viewerPhoto.name}`}
+              draggable="false"
+              decoding="async"
+            />
+          </div>
         </div>
       )}
 

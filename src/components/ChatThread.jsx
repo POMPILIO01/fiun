@@ -53,10 +53,15 @@ import {
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { useBackOverlay } from '../hooks/useBackOverlay'
+import useChatActivity from '../hooks/useChatActivity'
 import useVoiceRecorder from '../hooks/useVoiceRecorder'
 import { getChatBackground } from '../config/chatBackgrounds'
 import { MESSAGE_REACTIONS } from '../config/messageReactions'
 import { readChatMediaBlob } from '../services/chatMediaCache'
+import {
+  canPickChatGalleryNatively,
+  pickChatGalleryMedia,
+} from '../services/chatGallery'
 import {
   getStickerFile,
   prepareStickerFile,
@@ -67,6 +72,7 @@ import { extractClipboardImageFiles } from '../utils/clipboardImages'
 import {
   PRESENCE_LABELS,
   collapseAlbumMessages,
+  connectionForStore,
   groupMessagesByDay,
   isVideoMessage,
   messagePreview,
@@ -74,11 +80,13 @@ import {
 } from '../utils/chat'
 import { framingStyle, resolveFraming } from '../utils/framing'
 import { formatTime, normalizeText } from '../utils/format'
+import { presenceStateLongLabel } from '../utils/presence'
+import { normalizeMediaQuality } from '../utils/chatMediaQuality'
 import {
   MAX_GALLERY_SELECTION,
   yieldToMainThread,
 } from '../utils/mediaGallery'
-import { isBrowserOnline } from '../utils/network'
+import { isAbortError, isBrowserOnline } from '../utils/network'
 import AudioMessagePlayer from './AudioMessagePlayer'
 import ChatBackgroundArt from './ChatBackgroundArt'
 import ChatMediaPreview from './ChatMediaPreview'
@@ -96,6 +104,11 @@ const StickerPanel = lazy(loadStickerPanel)
 
 // Ventana visible inicial de mensajes: los más antiguos se cargan al pedirlo.
 const MESSAGE_PAGE_SIZE = 40
+
+// Zonas de lectura al final del hilo para decidir si un mensaje entrante debe
+// arrastrar el scroll o quedarse como indicador de mensajes nuevos.
+const BOTTOM_ZONE_PX = 24
+const NEAR_BOTTOM_ZONE_PX = 100
 
 function isStickerMessage(message) {
   return message?.kind === 'image' && message?.statusMeta?.mediaType === 'sticker'
@@ -339,6 +352,38 @@ function captureErrorMessage(error, fallback) {
   return message && message !== 'User cancelled photos app' ? message : fallback
 }
 
+/** Resuelve o cancela al instante la espera de un envío con AbortSignal. */
+function waitForSendWithAbort(promise, signal) {
+  if (!signal) return promise
+
+  const createAbort = () => {
+    const error = new Error('Envío cancelado.')
+    error.name = 'AbortError'
+    error.code = 'ABORT_ERR'
+    return error
+  }
+
+  if (signal.aborted) return Promise.reject(createAbort())
+
+  return new Promise((resolve, reject) => {
+    function handleAbort() {
+      reject(createAbort())
+    }
+
+    signal.addEventListener('abort', handleAbort, { once: true })
+    Promise.resolve(promise).then(
+      (value) => {
+        signal.removeEventListener('abort', handleAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', handleAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 function mediaFileFromResult(result, fallbackKind = 'image') {
   return (async () => {
     const source =
@@ -455,6 +500,7 @@ function createLocalMediaItem(file, { resolution = '' } = {}) {
     id: nextMediaItemId(),
     file: normalized.mediaFile,
     kind: normalized.kind,
+    size: Math.max(0, Number(normalized.mediaFile.size) || 0),
     resolution,
     name:
       normalized.mediaFile.name ||
@@ -497,6 +543,7 @@ function createNativeGalleryItem(result) {
     nativeItem: result,
     sourceUrl: source,
     kind,
+    size: Math.max(0, Number(result?.metadata?.size) || 0),
     resolution: result?.metadata?.resolution ?? '',
     thumbnailUrl,
     name: kind === 'video' ? 'Vídeo' : 'Foto',
@@ -515,8 +562,8 @@ export default function ChatThread({ conversation, store, onBack }) {
     currentUser,
     deleteMessages,
     deleteMessagesForEveryone,
-    followStates,
     forwardMessage,
+    followStates,
     markChatRead,
     mutedConversationIds,
     reactToMessage,
@@ -543,6 +590,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [capturingMedia, setCapturingMedia] = useState(false)
   const [mediaPreview, setMediaPreview] = useState(null)
   const [sendingPreview, setSendingPreview] = useState(false)
+  const [previewFailed, setPreviewFailed] = useState(false)
   const [sendProgress, setSendProgress] = useState(null)
   const [uploadingImage, setUploadingImage] = useState(false)
   const [locating, setLocating] = useState(false)
@@ -563,6 +611,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [confirmAction, setConfirmAction] = useState(null)
   const [newIncomingCount, setNewIncomingCount] = useState(0)
+  const newIncomingCountRef = useRef(0)
   const [messageWindow, setMessageWindow] = useState(MESSAGE_PAGE_SIZE)
   const bodyRef = useRef(null)
   const inputRef = useRef(null)
@@ -578,6 +627,9 @@ export default function ChatThread({ conversation, store, onBack }) {
   const cameraBusyRef = useRef(false)
   const pastingStickerRef = useRef(false)
   const mediaPreviewRef = useRef(null)
+  const previewAbortRef = useRef(null)
+  const previewSendTokenRef = useRef(0)
+  const previewCloseRequestedRef = useRef(false)
   const emojiPanelRef = useRef(null)
   const stickerPanelRef = useRef(null)
   const stickerCloseTimerRef = useRef(0)
@@ -702,13 +754,28 @@ export default function ChatThread({ conversation, store, onBack }) {
     chatDecorations[store.id]?.backgroundId,
   )
 
-  const connection = store.connection ?? 'accepted'
+  const connection = connectionForStore(store, followStates)
   const connected = connection === 'accepted'
   const followState = followStates.get(store.id) ?? null
   const requestId = followState?.requestId ?? null
   const canAcceptRelation =
     connection === 'pending_in' ||
     (connection === 'rejected' && followState?.direction !== 'out')
+
+  const {
+    remoteActivity,
+    setTypingActive,
+    setRecordingActive,
+  } = useChatActivity({
+    conversationId: conversation.id,
+    currentUserId: currentUser.id,
+    peerId: store.id,
+    enabled: connected,
+  })
+
+  useEffect(() => {
+    setTypingActive(Boolean(draft.trim()))
+  }, [draft, setTypingActive])
 
   const peerMessages = useMemo(
     () =>
@@ -893,6 +960,10 @@ export default function ChatThread({ conversation, store, onBack }) {
   const voiceActive = voice.status !== 'idle'
 
   useEffect(() => {
+    setRecordingActive(voice.status === 'recording')
+  }, [setRecordingActive, voice.status])
+
+  useEffect(() => {
     if (!emojiOpen) return undefined
 
     function handlePointerDown(event) {
@@ -1058,15 +1129,39 @@ export default function ChatThread({ conversation, store, onBack }) {
     markChatRead,
   ])
 
-  // Nuevos mensajes/zumbidos recibidos con este chat abierto: incrementan el
-  // contador inferior sin notificación del sistema ni banner flotante.
+  // Nuevos mensajes/zumbidos recibidos con este chat abierto:
+  // - En el fondo o muy cerca del final: se mantiene el scroll abajo y no se
+  //   muestra la flecha ni el contador.
+  // - Leyendo historial más arriba: no se fuerza el scroll; solo se acumula el
+  //   contador para que la persona decida bajar tocando la flecha.
   useEffect(() => {
     function handleIncoming(event) {
       const detail = event?.detail
       if (!detail || detail.conversationId !== conversation.id) return
       if (!detail.senderId || detail.senderId === currentUser.id) return
       const amount = Math.max(1, Number(detail.count) || 1)
-      setNewIncomingCount((count) => Math.min(999, count + amount))
+
+      const body = bodyRef.current
+      const distance = body
+        ? Math.max(0, body.scrollHeight - body.scrollTop - body.clientHeight)
+        : 0
+
+      if (distance <= NEAR_BOTTOM_ZONE_PX) {
+        pinnedToBottomRef.current = true
+        if (newIncomingCountRef.current !== 0) {
+          newIncomingCountRef.current = 0
+          setNewIncomingCount(0)
+        }
+        return
+      }
+
+      pinnedToBottomRef.current = false
+      const nextCount = Math.min(
+        999,
+        newIncomingCountRef.current + amount,
+      )
+      newIncomingCountRef.current = nextCount
+      setNewIncomingCount(nextCount)
     }
 
     window.addEventListener('fiun:incoming-chat', handleIncoming)
@@ -1196,6 +1291,13 @@ export default function ChatThread({ conversation, store, onBack }) {
     function handleScroll() {
       const distance = body.scrollHeight - body.scrollTop - body.clientHeight
       pinnedToBottomRef.current = distance <= 90
+      if (
+        distance <= BOTTOM_ZONE_PX &&
+        newIncomingCountRef.current !== 0
+      ) {
+        newIncomingCountRef.current = 0
+        setNewIncomingCount(0)
+      }
     }
 
     const observer =
@@ -1288,6 +1390,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     cursorRef.current = null
     pendingCursorRef.current = null
     setDraft('')
+    setTypingActive(false)
     setReplyTarget(null)
     setToolsOpen(false)
     setEmojiOpen(false)
@@ -1307,6 +1410,11 @@ export default function ChatThread({ conversation, store, onBack }) {
       start: input.selectionStart,
       end: input.selectionEnd,
     }
+  }
+
+  function handleDraftBlur(event) {
+    handleDraftSelect(event)
+    setTypingActive(false)
   }
 
   const closeEmojiPanel = useCallback(() => setEmojiOpen(false), [])
@@ -1436,9 +1544,15 @@ export default function ChatThread({ conversation, store, onBack }) {
   function openMediaSelection(items) {
     if (!Array.isArray(items) || items.length === 0) return
 
+    previewAbortRef.current?.abort()
+    previewAbortRef.current = null
+    previewSendTokenRef.current += 1
+    previewCloseRequestedRef.current = false
+
     const next = { items, index: 0 }
     mediaPreviewRef.current = next
     setMediaPreview(next)
+    setPreviewFailed(false)
     setSendProgress(null)
     setEmojiOpen(false)
     setToolsOpen(false)
@@ -1517,6 +1631,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     if (items.length === 0) {
       mediaPreviewRef.current = null
       setMediaPreview(null)
+      setPreviewFailed(false)
       setSendProgress(null)
       return
     }
@@ -1531,17 +1646,31 @@ export default function ChatThread({ conversation, store, onBack }) {
   }
 
   function closeMediaPreview() {
-    if (sendingPreview) return
+    const wasSending = sendingPreview
+    previewSendTokenRef.current += 1
+    previewCloseRequestedRef.current = true
+    previewAbortRef.current?.abort()
+    previewAbortRef.current = null
     mediaPreviewRef.current = null
     setMediaPreview(null)
+    setPreviewFailed(false)
     setSendProgress(null)
+    setSendingPreview(false)
+    if (wasSending) showToast('Envío cancelado.')
   }
 
-  async function handleSendPreview(captionValues) {
+  function cancelPreviewSend() {
+    if (!previewAbortRef.current) return
+    previewCloseRequestedRef.current = false
+    previewAbortRef.current.abort()
+  }
+
+  async function handleSendPreview(captionValues, qualityValue) {
     const current = mediaPreviewRef.current
     if (!current?.items?.length || sendingPreview) return
 
     const items = [...current.items]
+    const quality = normalizeMediaQuality(qualityValue)
     const captions = Array.isArray(captionValues)
       ? captionValues
       : [String(captionValues ?? '')]
@@ -1552,13 +1681,22 @@ export default function ChatThread({ conversation, store, onBack }) {
       : ''
     const offline = !isBrowserOnline()
     const failedItems = []
+    const controller = new AbortController()
+    const sendToken = previewSendTokenRef.current + 1
+    previewSendTokenRef.current = sendToken
+    previewCloseRequestedRef.current = false
+    previewAbortRef.current = controller
     let sentCount = 0
+    let completed = 0
 
+    setPreviewFailed(false)
     setSendingPreview(true)
     setSendProgress({ current: 1, total: items.length })
 
     try {
       for (let index = 0; index < items.length; index += 1) {
+        if (controller.signal.aborted) break
+
         const item = items[index]
         const caption = String(captions[index] ?? '').trim().slice(0, 1000)
         setSendProgress({ current: index + 1, total: items.length })
@@ -1567,6 +1705,7 @@ export default function ChatThread({ conversation, store, onBack }) {
           // Los elementos nativos se leen de uno en uno, nunca todos de golpe.
           const file =
             item.file ?? (await mediaFileFromResult(item.nativeItem, item.kind))
+          if (controller.signal.aborted) break
           if (!file) throw new Error('No se pudo leer el archivo seleccionado.')
 
           const options = {
@@ -1576,16 +1715,31 @@ export default function ChatThread({ conversation, store, onBack }) {
             album: batch
               ? { id: albumId, index, total: items.length }
               : null,
+            quality,
+            signal: controller.signal,
           }
-          const sent =
+          const sent = await waitForSendWithAbort(
             item.kind === 'video'
-              ? await sendVideoMessage(conversation.id, file, options)
-              : await sendImageMessage(conversation.id, file, options)
+              ? sendVideoMessage(conversation.id, file, options)
+              : sendImageMessage(conversation.id, file, options),
+            controller.signal,
+          )
+
+          if (controller.signal.aborted) {
+            if (sent) {
+              sentCount += 1
+              completed = index + 1
+            }
+            break
+          }
 
           if (sent) sentCount += 1
           else failedItems.push(item)
+          completed = index + 1
         } catch (error) {
+          if (controller.signal.aborted || isAbortError(error)) break
           failedItems.push(item)
+          completed = index + 1
           if (!batch) {
             showToast(
               error?.message || 'No se pudo preparar el archivo seleccionado.',
@@ -1596,6 +1750,32 @@ export default function ChatThread({ conversation, store, onBack }) {
         // En gama baja se deja respirar a la interfaz entre archivo y archivo.
         if (index < items.length - 1) await yieldToMainThread()
       }
+
+      if (controller.signal.aborted && completed < items.length) {
+        if (
+          sendToken !== previewSendTokenRef.current ||
+          previewCloseRequestedRef.current
+        ) {
+          return
+        }
+
+        const remaining = items.slice(completed)
+        if (remaining.length === 0) {
+          mediaPreviewRef.current = null
+          setMediaPreview(null)
+        } else {
+          const next = { items: remaining, index: 0 }
+          mediaPreviewRef.current = next
+          setMediaPreview(next)
+        }
+        setPreviewFailed(false)
+        setSendProgress(null)
+        if (sentCount > 0) setReplyTarget(null)
+        showToast('Envío cancelado.')
+        return
+      }
+
+      if (sendToken !== previewSendTokenRef.current) return
 
       if (batch) {
         if (failedItems.length === 0) {
@@ -1626,17 +1806,24 @@ export default function ChatThread({ conversation, store, onBack }) {
       if (failedItems.length === 0) {
         mediaPreviewRef.current = null
         setMediaPreview(null)
+        setPreviewFailed(false)
         setSendProgress(null)
         setReplyTarget(null)
       } else {
         const next = { items: failedItems, index: 0 }
         mediaPreviewRef.current = next
         setMediaPreview(next)
+        setPreviewFailed(true)
         setSendProgress(null)
         if (sentCount > 0) setReplyTarget(null)
       }
     } finally {
-      setSendingPreview(false)
+      if (previewAbortRef.current === controller) {
+        previewAbortRef.current = null
+      }
+      if (sendToken === previewSendTokenRef.current) {
+        setSendingPreview(false)
+      }
     }
   }
 
@@ -1759,14 +1946,16 @@ export default function ChatThread({ conversation, store, onBack }) {
         return
       }
 
-      const result = await CameraPlugin.chooseFromGallery({
-        mediaType: MediaTypeSelection.All,
-        allowMultipleSelection: true,
-        limit: MAX_GALLERY_SELECTION,
-        editable: 'no',
-        quality: 100,
-        includeMetadata: true,
-      })
+      const result = canPickChatGalleryNatively()
+        ? await pickChatGalleryMedia({ limit: MAX_GALLERY_SELECTION })
+        : await CameraPlugin.chooseFromGallery({
+            mediaType: MediaTypeSelection.All,
+            allowMultipleSelection: true,
+            limit: MAX_GALLERY_SELECTION,
+            editable: 'no',
+            quality: 100,
+            includeMetadata: true,
+          })
       const rawItems = Array.isArray(result?.results)
         ? result.results
         : result
@@ -2072,6 +2261,7 @@ export default function ChatThread({ conversation, store, onBack }) {
       pinnedToBottomRef.current = true
       scrollBodyToBottom(body)
     }
+    newIncomingCountRef.current = 0
     setNewIncomingCount(0)
   }
 
@@ -2232,6 +2422,7 @@ export default function ChatThread({ conversation, store, onBack }) {
 
   const presence = resolvePresence(store)
   const presenceLabel = PRESENCE_LABELS[presence]
+  const presenceTitle = presenceStateLongLabel(presence)
   const personalStatus =
     String(store.phrase ?? store.statusMessage ?? '').trim() || presenceLabel
   const subStatus =
@@ -2249,7 +2440,7 @@ export default function ChatThread({ conversation, store, onBack }) {
         className={`thread-head thread-head--${presence} ${
           banner ? 'has-banner' : ''
         }`.trim()}
-        aria-label={`Conversación con ${store.name}, ${presenceLabel}`}
+        aria-label={`Conversación con ${store.name}, ${presenceTitle}`}
       >
         {banner && (
           <>
@@ -2353,14 +2544,37 @@ export default function ChatThread({ conversation, store, onBack }) {
           <div className="thread-head__identity">
             <div className="thread-head__title-row">
               <h2 className="thread-head__name">{store.name}</h2>
-              <span className="thread-head__state">
+              <span className="thread-head__state" title={presenceTitle}>
                 <span className="thread-head__state-dot" aria-hidden="true" />
                 {presenceLabel}
               </span>
             </div>
-            <p className="thread-head__status" title={subStatus}>
-              {subStatus}
-            </p>
+            {remoteActivity ? (
+              <p
+                className={`thread-head__activity is-${remoteActivity}`}
+                role="status"
+                aria-live="polite"
+              >
+                <span
+                  className="thread-head__activity-waves"
+                  aria-hidden="true"
+                >
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                <span className="thread-head__activity-text">
+                  {remoteActivity === 'recording'
+                    ? 'grabando nota de voz...'
+                    : 'escribiendo...'}
+                </span>
+              </p>
+            ) : (
+              <p className="thread-head__status" title={subStatus}>
+                {subStatus}
+              </p>
+            )}
           </div>
         </div>
       </header>
@@ -2866,7 +3080,7 @@ export default function ChatThread({ conversation, store, onBack }) {
                   value={draft}
                   onChange={handleDraftChange}
                   onSelect={handleDraftSelect}
-                  onBlur={handleDraftSelect}
+                  onBlur={handleDraftBlur}
                   onPaste={handleComposerPaste}
                   onFocus={() => setEmojiOpen(false)}
                   placeholder="Escribe…"
@@ -3680,8 +3894,10 @@ export default function ChatThread({ conversation, store, onBack }) {
           items={mediaPreview.items}
           activeIndex={mediaPreview.index}
           sending={sendingPreview}
+          failed={previewFailed}
           progress={sendProgress}
           onClose={closeMediaPreview}
+          onCancelSend={cancelPreviewSend}
           onSend={handleSendPreview}
           onSelect={handleSelectPreviewItem}
           onRemove={handleRemovePreviewItem}

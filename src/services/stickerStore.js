@@ -10,6 +10,7 @@ import { isBrowserOnline } from '../utils/network'
 import {
   cleanStickerLabel,
   extractWastickersWebpFiles,
+  isAnimatedStickerFile,
   isImageFile,
   isWastickersFile,
   normalizeImageFile,
@@ -637,6 +638,60 @@ export async function uninstallStorePack(packId) {
   return next
 }
 
+function stickerMimeForFile(file) {
+  const type = String(file?.type ?? '').toLowerCase().split(';')[0].trim()
+  if (type === 'image/gif' || type === 'image/webp' || type === 'image/png') {
+    return type
+  }
+  const name = String(file?.name ?? '').toLowerCase()
+  if (name.endsWith('.gif')) return 'image/gif'
+  if (name.endsWith('.png')) return 'image/png'
+  if (name.endsWith('.webp')) return 'image/webp'
+  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg'
+  return type || 'image/webp'
+}
+
+function extensionForStickerMime(mime, fallbackName = '') {
+  const type = String(mime ?? '').toLowerCase()
+  if (type.includes('gif')) return 'gif'
+  if (type.includes('png')) return 'png'
+  if (type.includes('jpeg') || type.includes('jpg')) return 'jpg'
+  if (type.includes('webp')) return 'webp'
+  const name = String(fallbackName ?? '')
+  const dot = name.lastIndexOf('.')
+  if (dot > 0 && dot < name.length - 1) {
+    const ext = name.slice(dot + 1).toLowerCase()
+    if (/^[a-z0-9]{2,5}$/.test(ext)) return ext
+  }
+  return 'webp'
+}
+
+/**
+ * Conserva intacto un GIF o WebP animado: mismos bytes, mismo content-type.
+ * Se envuelve en un File para que el nombre y el MIME real viajen al backend.
+ */
+function preserveAnimatedStickerFile(file, fallbackName = 'sticker') {
+  const mime = stickerMimeForFile(file)
+  const extension = extensionForStickerMime(mime, file?.name || fallbackName)
+  const base =
+    cleanStickerLabel(file?.name || fallbackName, fallbackName) || fallbackName
+  const name = String(file?.name ?? '').trim() || `${base}.${extension}`
+  try {
+    return new File([file], name, {
+      type: mime,
+      lastModified: file?.lastModified ?? Date.now(),
+    })
+  } catch {
+    try {
+      file.type = mime
+      file.name = name
+    } catch {
+      // Blob sin propiedades mutables: se devuelve tal cual.
+    }
+    return file
+  }
+}
+
 function loadImageElement(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file)
@@ -665,6 +720,11 @@ async function renderCustomStickerBlob(file) {
   }
   if (file.size > CUSTOM_FILE_MAX_BYTES) {
     throw new Error('La imagen es demasiado grande. Elige una más ligera.')
+  }
+
+  // Un GIF o WebP animado se guarda intacto para no perder la animación.
+  if (await isAnimatedStickerFile(file)) {
+    return preserveAnimatedStickerFile(file, 'sticker')
   }
 
   const image = await loadImageElement(file)
@@ -765,6 +825,16 @@ async function renderSavedStickerBlob(file) {
     throw new Error('La imagen es demasiado grande. Elige una más ligera.')
   }
 
+  // GIF y WebP animados: se preservan íntegros (sin canvas ni createImageBitmap).
+  if (await isAnimatedStickerFile(file)) {
+    const preserved = preserveAnimatedStickerFile(file, 'sticker')
+    return {
+      blob: preserved,
+      width: SAVED_STICKER_MAX_SIDE,
+      height: SAVED_STICKER_MAX_SIDE,
+    }
+  }
+
   const image = await loadImageElement(file)
   const sourceWidth = image.naturalWidth || image.width
   const sourceHeight = image.naturalHeight || image.height
@@ -843,7 +913,7 @@ export async function saveSavedSticker(file, { label = '', source = 'import' } =
 export async function prepareStickerFile(file, { label = 'Sticker' } = {}) {
   const { blob } = await renderSavedStickerBlob(file)
   const type = blob.type || 'image/webp'
-  const extension = type.includes('png') ? 'png' : 'webp'
+  const extension = extensionForStickerMime(type, blob.name)
   const base =
     cleanStickerLabel(label, 'sticker').replace(/\s+/g, '-').toLowerCase() ||
     'sticker'
@@ -1031,28 +1101,50 @@ export async function getStickerFile(sticker) {
   if (sticker.file instanceof File) return sticker.file
 
   let blob = null
+  const isFolderSticker = sticker.source === 'folder' || sticker.folder
   if (sticker.blobKey) {
     blob = await idbGet(sticker.blobKey)
   }
   if (!blob && sticker.url) {
-    if (!isBrowserOnline()) {
-      throw new Error('Sin conexión. Este sticker aún no está guardado.')
+    if (isFolderSticker) {
+      // La carpeta vinculada ya entrega un archivo local con su MIME real.
+      const response = await fetch(sticker.url)
+      if (!response.ok) throw new Error('No se pudo leer el sticker.')
+      blob = await response.blob()
+    } else {
+      if (!isBrowserOnline()) {
+        throw new Error('Sin conexión. Este sticker aún no está guardado.')
+      }
+      blob = await downloadBlob(sticker.url)
     }
-    blob = await downloadBlob(sticker.url)
   }
   if (!blob) throw new Error('No se pudo preparar el sticker.')
 
-  const type = blob.type || 'image/webp'
-  const extension = type.includes('png')
-    ? 'png'
-    : type.includes('jpeg') || type.includes('jpg')
-      ? 'jpg'
-      : 'webp'
+  const blobType = String(blob.type ?? '').toLowerCase()
+  const type =
+    (isFolderSticker && sticker.mimeType) ||
+    (blobType.startsWith('image/') ? blobType : '') ||
+    sticker.mimeType ||
+    'image/webp'
+  const extension = extensionForStickerMime(type, sticker.name)
+  const baseName =
+    cleanStickerLabel(sticker.name || sticker.label, 'sticker')
+      .replace(/\s+/g, '-')
+      .toLowerCase() || 'sticker'
+  const name = sticker.name || `${baseName}.${extension}`
   try {
-    return new File([blob], `sticker.${extension}`, { type })
+    return new File([blob], name, { type })
   } catch {
     // WebViews antiguos sin constructor File: se devuelve el Blob enriquecido.
-    blob.name = `sticker.${extension}`
+    blob.name = name
+    try {
+      Object.defineProperty(blob, 'type', {
+        value: type,
+        configurable: true,
+      })
+    } catch {
+      // El Blob conserva su tipo original si no se puede redefinir.
+    }
     return blob
   }
 }

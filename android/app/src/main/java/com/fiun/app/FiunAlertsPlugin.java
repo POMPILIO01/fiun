@@ -17,6 +17,13 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.firebase.FirebaseApp;
 import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
 import org.json.JSONObject;
 
 /**
@@ -77,6 +84,67 @@ public class FiunAlertsPlugin extends Plugin {
     public void appReady(PluginCall call) {
         MainActivity.webReady = true;
         FiunNudgePlayer.preload(getContext());
+        FiunReplySender.flushPendingAsync(getContext());
+        call.resolve();
+    }
+
+    /**
+     * Muestra el aviso nativo de un mensaje recibido cuando la WebView está en
+     * segundo plano. Comparte el deduplicado con FCM para no repetir avisos.
+     */
+    @PluginMethod
+    public void notifyMessage(PluginCall call) {
+        String senderName = String.valueOf(
+            call.getString("senderName", "Alguien")
+        ).trim();
+        String body = String.valueOf(call.getString("body", ""));
+        String messageId = String.valueOf(
+            call.getString("messageId", "")
+        ).trim();
+        String conversationId = String.valueOf(
+            call.getString("conversationId", "")
+        ).trim();
+        String senderId = String.valueOf(
+            call.getString("senderId", "")
+        ).trim();
+        String dedupeId = String.valueOf(
+            call.getString("dedupeId", "")
+        ).trim();
+
+        if (messageId.isEmpty() || conversationId.isEmpty()) {
+            call.resolve();
+            return;
+        }
+
+        Map<String, String> data = new HashMap<>();
+        try {
+            JSONObject extra = call.getData();
+            if (extra != null) {
+                Iterator<String> keys = extra.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    String value = extra.optString(key, "");
+                    if (value != null && !value.isEmpty()) {
+                        data.put(key, value);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Sin datos extra, el aviso se muestra igualmente.
+        }
+
+        FiunMessageNotifier.show(
+            getContext(),
+            senderName.isEmpty() ? "Alguien" : senderName,
+            body,
+            messageId,
+            conversationId,
+            senderId,
+            "message",
+            true,
+            data,
+            dedupeId.isEmpty() ? messageId : dedupeId
+        );
         call.resolve();
     }
 
@@ -96,6 +164,85 @@ public class FiunAlertsPlugin extends Plugin {
         );
 
         call.resolve();
+    }
+
+    /** Guarda el desfase de reloj (servidor - dispositivo) para validar FCM. */
+    @PluginMethod
+    public void setClockOffset(PluginCall call) {
+        Double requested = call.getDouble("offsetMs", 0d);
+        long offsetMs = requested == null ? 0L : Math.round(requested);
+
+        prefs().edit().putLong("clockOffsetMs", offsetMs).apply();
+        call.resolve();
+    }
+
+    /**
+     * Lee la cabecera Date del servidor sin las restricciones CORS de la
+     * WebView. Se usa una sola petición ligera cada varios minutos.
+     */
+    @PluginMethod
+    public void getServerTime(PluginCall call) {
+        String url = String.valueOf(call.getString("url", "")).trim();
+        String apiKey = String.valueOf(call.getString("apiKey", "")).trim();
+
+        if (url.isEmpty()) {
+            url = String.valueOf(
+                prefs().getString("watcherSupabaseUrl", "")
+            ).trim();
+        }
+        if (apiKey.isEmpty()) {
+            apiKey = String.valueOf(
+                prefs().getString("watcherAnonKey", "")
+            ).trim();
+        }
+        if (url.isEmpty()) {
+            call.reject("Sin URL de servidor.");
+            return;
+        }
+
+        final String endpoint =
+            url.replaceAll("/+$", "") + "/auth/v1/health";
+        final String key = apiKey;
+
+        new Thread(() -> {
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL(endpoint)
+                    .openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(2500);
+                connection.setReadTimeout(2500);
+                connection.setUseCaches(false);
+                if (!key.isEmpty()) {
+                    connection.setRequestProperty("apikey", key);
+                }
+                connection.getResponseCode();
+
+                String dateHeader = connection.getHeaderField("Date");
+                if (dateHeader == null || dateHeader.trim().isEmpty()) {
+                    call.reject("El servidor no devolvió cabecera Date.");
+                    return;
+                }
+
+                long serverTime = ZonedDateTime.parse(
+                    dateHeader.trim(),
+                    DateTimeFormatter.RFC_1123_DATE_TIME
+                ).toInstant().toEpochMilli();
+
+                JSObject result = new JSObject();
+                result.put("serverTime", serverTime);
+                call.resolve(result);
+            } catch (Exception error) {
+                String message = error.getMessage();
+                call.reject(
+                    message == null || message.isEmpty()
+                        ? "No se pudo consultar la hora del servidor."
+                        : message
+                );
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }).start();
     }
 
     /** Informa a Android del chat que la WebView está mostrando ahora. */
@@ -233,6 +380,7 @@ public class FiunAlertsPlugin extends Plugin {
 
             FiunNotificationRouter.clearPendingEvents(getContext());
             FiunNotificationRouter.clearPending(getContext());
+            FiunReplySender.clearPending(getContext());
 
             JSObject result = statusObject();
             result.put("watcher", false);
@@ -271,6 +419,10 @@ public class FiunAlertsPlugin extends Plugin {
             .putString("watcherAnonKey", anonKey);
 
         editor.apply();
+
+        // Con la sesión renovada, reintenta las respuestas que quedaron en
+        // cola desde la notificación (por ejemplo sin conexión o token viejo).
+        FiunReplySender.flushPendingAsync(getContext());
 
         JSObject result = statusObject();
         result.put("watcher", true);

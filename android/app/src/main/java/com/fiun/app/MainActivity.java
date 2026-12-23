@@ -32,6 +32,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FiunAlertsPlugin.class);
         registerPlugin(FiunUpdaterPlugin.class);
         registerPlugin(FiunSharePlugin.class);
+        registerPlugin(FiunGalleryPlugin.class);
+        registerPlugin(FiunStickerFolderPlugin.class);
 
         super.onCreate(savedInstanceState);
 

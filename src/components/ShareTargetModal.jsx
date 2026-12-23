@@ -21,6 +21,13 @@ import {
   messagePreview,
 } from '../utils/chat'
 import { normalizeText } from '../utils/format'
+import {
+  PRESENCE_ACTIVE,
+  PRESENCE_BACKGROUND,
+  presencePriority,
+  presenceStateLabel,
+  resolveContactPresence,
+} from '../utils/presence'
 import { cleanStickerLabel, isStickerFile } from '../utils/stickerImport'
 import ContactAvatar from './ContactAvatar'
 import Sheet from './Sheet'
@@ -316,7 +323,9 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
               (secondRecent?.timestamp ?? 0) - (firstRecent?.timestamp ?? 0)
             if (diff !== 0) return diff
           } else {
-            const diff = Number(second.online) - Number(first.online)
+            const diff =
+              presencePriority(resolveContactPresence(second)) -
+              presencePriority(resolveContactPresence(first))
             if (diff !== 0) return diff
           }
 
@@ -390,7 +399,10 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
     }
 
     const parts = []
-    if (store.online) parts.push('En línea')
+    const presence = resolveContactPresence(store)
+    if (presence === PRESENCE_ACTIVE || presence === PRESENCE_BACKGROUND) {
+      parts.push(presenceStateLabel(presence))
+    }
     if (store.username) parts.push(`@${store.username}`)
     else if (store.city) parts.push(store.city)
 

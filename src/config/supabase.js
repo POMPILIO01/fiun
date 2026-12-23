@@ -187,6 +187,47 @@ export function hasStoredLocalSession() {
  * forma sincrónica. El cliente se importa en un chunk aparte después del
  * primer pintado y queda cacheado para el resto de la sesión.
  */
+const SUPABASE_ABORT_HEADER = 'x-fiun-abort-id'
+const supabaseAbortSignals = new Map()
+let supabaseAbortSequence = 0
+
+/**
+ * Asocia una señal de cancelación a una subida concreta de Supabase Storage.
+ *
+ * `storage-js` no reenvía `signal` al `fetch` interno en `upload()`. Usamos una
+ * cabecera interna temporal que el fetch del cliente extrae y elimina antes de
+ * llegar a la red, aplicando así el `AbortSignal` real a la petición.
+ */
+export function registerSupabaseAbortSignal(signal) {
+  if (!signal) return null
+
+  supabaseAbortSequence += 1
+  const id = `fiun-abort-${Date.now()}-${supabaseAbortSequence}`
+  supabaseAbortSignals.set(id, signal)
+
+  return {
+    id,
+    release() {
+      supabaseAbortSignals.delete(id)
+    },
+  }
+}
+
+function abortableSupabaseFetch(input, init) {
+  if (!init?.headers) return fetch(input, init)
+
+  const headers = new Headers(init.headers)
+  const abortId = headers.get(SUPABASE_ABORT_HEADER)
+  if (!abortId) return fetch(input, init)
+
+  headers.delete(SUPABASE_ABORT_HEADER)
+  const linkedSignal = supabaseAbortSignals.get(abortId) ?? init.signal
+  const nextInit = { ...init, headers }
+
+  if (linkedSignal) nextInit.signal = linkedSignal
+  return fetch(input, nextInit)
+}
+
 let supabaseClient = null
 let supabasePromise = null
 
@@ -205,6 +246,9 @@ export function getSupabase() {
       .then(({ createClient }) => {
         if (!supabaseClient) {
           supabaseClient = createClient(rawUrl, rawKey, {
+            global: {
+              fetch: abortableSupabaseFetch,
+            },
             auth: {
               // La sesión vive en localStorage + copia de respaldo y solo la
               // borra el cierre de sesión manual. La WebView es la ÚNICA que

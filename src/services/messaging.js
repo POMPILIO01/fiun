@@ -1,9 +1,17 @@
-import { getSupabase, getSupabaseSync } from '../config/supabase'
+import {
+  getSupabase,
+  getSupabaseSync,
+  registerSupabaseAbortSignal,
+} from '../config/supabase'
 import { getContactThemeAccent } from '../config/themes'
-import { albumStatusMeta } from '../utils/chat'
+import { albumStatusMeta, normalizeChatMessage } from '../utils/chat'
 import { parseFramingFromUrl } from '../utils/framing'
 import { isNetworkError } from '../utils/network'
-import { presenceLabel } from './social'
+import { getServerNow } from './serverClock'
+import {
+  effectivePresenceState,
+  presenceStateLabel,
+} from '../utils/presence'
 
 export const MESSAGE_COLUMNS =
   'id, conversation_id, sender_id, body, kind, attachment_url, attachment_duration_ms, reply_to_id, forwarded, forward_quote, status_meta, created_at, edited_at, deleted_at, delivered_at, read_at'
@@ -19,7 +27,7 @@ export const CONVERSATION_COLUMNS = `
   updated_at,
   participants:conversation_participants(
     profile:profiles!conversation_participants_profile_id_fkey(
-      id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, last_seen_at, interface_theme
+      id, username, full_name, avatar_url, avatar_original_url, banner_url, banner_original_url, status, status_message, presence_state, last_seen_at, interface_theme
     )
   )
 `
@@ -30,10 +38,108 @@ async function requireSupabase() {
   return client
 }
 
-function wait(ms) {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, ms)
+function createAbortError() {
+  const error = new Error('Envío cancelado.')
+  error.name = 'AbortError'
+  error.code = 'ABORT_ERR'
+  return error
+}
+
+function wait(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError())
+      return
+    }
+
+    let timer = 0
+    function cleanup() {
+      window.clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    function onAbort() {
+      cleanup()
+      reject(createAbortError())
+    }
+
+    timer = window.setTimeout(() => {
+      cleanup()
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
+}
+
+export const CHAT_MEDIA_UPLOAD_TIMEOUT_MS = 120000
+
+/**
+ * Ejecuta una subida cancelable: une el `AbortController` de la vista previa
+ * con el timeout para abortar la petición real de inmediato al cancelar o si
+ * la red se queda colgada.
+ */
+async function runAbortableUpload(
+  requestFactory,
+  { signal = null, timeoutMs = CHAT_MEDIA_UPLOAD_TIMEOUT_MS } = {},
+) {
+  if (signal?.aborted) throw createAbortError()
+
+  const controller = new AbortController()
+  let timer = 0
+  let rejectAbort = null
+
+  const abortPromise = new Promise((_, reject) => {
+    rejectAbort = reject
+  })
+
+  function abortWith(error) {
+    if (controller.signal.aborted) return
+    controller.abort(error)
+    rejectAbort?.(error)
+  }
+
+  const handleExternalAbort = () => abortWith(createAbortError())
+  signal?.addEventListener('abort', handleExternalAbort, { once: true })
+
+  timer = window.setTimeout(() => {
+    const error = new Error(
+      'La subida tardó demasiado (timeout). Revisa tu conexión e inténtalo de nuevo.',
+    )
+    error.code = 'UPLOAD_TIMEOUT'
+    abortWith(error)
+  }, timeoutMs)
+
+  try {
+    const result = await Promise.race([
+      Promise.resolve().then(() => requestFactory(controller.signal)),
+      abortPromise,
+    ])
+    if (controller.signal.aborted) {
+      throw controller.signal.reason ?? createAbortError()
+    }
+    return result
+  } finally {
+    window.clearTimeout(timer)
+    signal?.removeEventListener('abort', handleExternalAbort)
+  }
+}
+
+function uploadWithSignal(client, path, file, mimeType, uploadSignal) {
+  const abortBridge = registerSupabaseAbortSignal(uploadSignal)
+
+  return client.storage
+    .from('chat_media')
+    .upload(path, file, {
+      contentType: mimeType,
+      cacheControl: '3600',
+      upsert: false,
+      signal: uploadSignal,
+      ...(abortBridge
+        ? { headers: { 'x-fiun-abort-id': abortBridge.id } }
+        : {}),
+    })
+    .finally(() => {
+      abortBridge?.release()
+    })
 }
 
 /** Estado visual de un mensaje a partir de sus recibos. */
@@ -45,7 +151,7 @@ export function messageStatus(row) {
 
 /** Convierte una fila de `messages` al formato que usa la interfaz. */
 export function mapMessage(row, reactions = []) {
-  return {
+  return normalizeChatMessage({
     id: row.id,
     senderId: row.sender_id,
     text: row.body,
@@ -66,7 +172,7 @@ export function mapMessage(row, reactions = []) {
     sentAt: row.created_at,
     status: messageStatus(row),
     deletedAt: row.deleted_at ?? null,
-  }
+  })
 }
 
 function mapReactionRow(row) {
@@ -82,8 +188,12 @@ export function mapProfileToContact(profile) {
   if (!profile?.id) return null
 
   const name = profile.full_name?.trim() || profile.username || 'Usuario'
-  const status = profile.status || 'online'
-  const statusLabel = presenceLabel(status)
+  const presenceState = effectivePresenceState(
+    profile.presence_state ?? profile.presenceState,
+    profile.last_seen_at ?? profile.lastSeen,
+    getServerNow(),
+  )
+  const presenceNote = presenceStateLabel(presenceState)
 
   return {
     id: profile.id,
@@ -108,10 +218,11 @@ export function mapProfileToContact(profile) {
       '#0b6fd1',
     ),
     themeId: profile.interface_theme ?? null,
-    online: status === 'online',
-    presenceNote: statusLabel,
-    phrase: profile.status_message?.trim() || statusLabel,
-    lastSeen: profile.last_seen_at,
+    presenceState,
+    online: presenceState === 'active',
+    presenceNote,
+    phrase: profile.status_message?.trim() || presenceNote,
+    lastSeen: profile.last_seen_at ?? profile.lastSeen ?? null,
     isRemoteContact: true,
   }
 }
@@ -374,12 +485,24 @@ export async function createAudioMessage(
     audioUrl,
     durationMs = 0,
     body = 'Nota de voz',
+    mimeType = '',
     replyToId = null,
     forwarded = false,
     forwardQuote = null,
   } = {},
 ) {
-  if (!audioUrl) throw new Error('Falta el archivo de la nota de voz.')
+  const normalizedAudioUrl = String(audioUrl ?? '').trim()
+  if (!normalizedAudioUrl) {
+    throw new Error('Falta el archivo de la nota de voz.')
+  }
+
+  const normalizedBody =
+    String(body ?? '').trim() || 'Nota de voz'
+  const normalizedMime =
+    String(mimeType ?? '')
+      .toLowerCase()
+      .split(';')[0]
+      .trim()
 
   const client = await requireSupabase()
   const { data, error } = await client
@@ -388,9 +511,17 @@ export async function createAudioMessage(
       conversation_id: conversationId,
       sender_id: senderId,
       kind: 'audio',
-      body,
-      attachment_url: audioUrl,
+      body: normalizedBody,
+      attachment_url: normalizedAudioUrl,
       attachment_duration_ms: Math.max(0, Math.round(Number(durationMs) || 0)),
+      ...(normalizedMime
+        ? {
+            status_meta: {
+              mediaType: 'audio',
+              mimeType: normalizedMime,
+            },
+          }
+        : {}),
       ...(replyToId ? { reply_to_id: replyToId } : {}),
       ...(forwarded ? { forwarded: true } : {}),
       ...(forwardQuote ? { forward_quote: forwardQuote } : {}),
@@ -427,7 +558,13 @@ function chatImageExtension(mimeType, fileName) {
 }
 
 /** Sube una foto del chat al bucket público `chat_media`. */
-export async function uploadChatImage(userId, conversationId, file) {
+export async function uploadChatImage(
+  userId,
+  conversationId,
+  file,
+  { signal = null, timeoutMs = CHAT_MEDIA_UPLOAD_TIMEOUT_MS } = {},
+) {
+  if (signal?.aborted) throw createAbortError()
   const client = await getSupabase()
   if (!client || !userId) throw new Error('Necesitas iniciar sesión.')
   if (!file) throw new Error('No hay foto para enviar.')
@@ -451,19 +588,18 @@ export async function uploadChatImage(userId, conversationId, file) {
   let lastError = null
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (attempt > 0) await wait(600 * attempt)
+    if (signal?.aborted) throw createAbortError()
+    if (attempt > 0) await wait(600 * attempt, signal)
 
     const path = `${userId}/${conversationId}/${Date.now()}-${Math.random()
       .toString(36)
       .slice(2, 8)}.${extension}`
 
-    const { error } = await client.storage
-      .from('chat_media')
-      .upload(path, file, {
-        contentType: mimeType,
-        cacheControl: '3600',
-        upsert: false,
-      })
+    const { error } = await runAbortableUpload(
+      (uploadSignal) =>
+        uploadWithSignal(client, path, file, mimeType, uploadSignal),
+      { signal, timeoutMs },
+    )
 
     if (!error) {
       const { data } = client.storage.from('chat_media').getPublicUrl(path)
@@ -567,7 +703,13 @@ function chatVideoExtension(mimeType, fileName) {
 }
 
 /** Sube un vídeo del chat al bucket público `chat_media`. */
-export async function uploadChatVideo(userId, conversationId, file) {
+export async function uploadChatVideo(
+  userId,
+  conversationId,
+  file,
+  { signal = null, timeoutMs = CHAT_MEDIA_UPLOAD_TIMEOUT_MS } = {},
+) {
+  if (signal?.aborted) throw createAbortError()
   const client = await getSupabase()
   if (!client || !userId) throw new Error('Necesitas iniciar sesión.')
   if (!file) throw new Error('No hay vídeo para enviar.')
@@ -591,19 +733,18 @@ export async function uploadChatVideo(userId, conversationId, file) {
   let lastError = null
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (attempt > 0) await wait(600 * attempt)
+    if (signal?.aborted) throw createAbortError()
+    if (attempt > 0) await wait(600 * attempt, signal)
 
     const path = `${userId}/${conversationId}/${Date.now()}-${Math.random()
       .toString(36)
       .slice(2, 8)}.${extension}`
 
-    const { error } = await client.storage
-      .from('chat_media')
-      .upload(path, file, {
-        contentType: mimeType,
-        cacheControl: '3600',
-        upsert: false,
-      })
+    const { error } = await runAbortableUpload(
+      (uploadSignal) =>
+        uploadWithSignal(client, path, file, mimeType, uploadSignal),
+      { signal, timeoutMs },
+    )
 
     if (!error) {
       const { data } = client.storage.from('chat_media').getPublicUrl(path)

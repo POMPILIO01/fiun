@@ -18,6 +18,11 @@ import {
 } from '../utils/framing'
 import { formatChatListTime } from '../utils/format'
 import {
+  presenceDotClass,
+  presenceStateLabel,
+  presenceStateLongLabel,
+} from '../utils/presence'
+import {
   formatStatusExpiry,
   getStatusTextFontSize,
 } from '../utils/status'
@@ -173,6 +178,7 @@ function sortNewestFirst(statuses) {
 export default function StatusOwnSpotlight({
   statuses = [],
   currentUser,
+  presenceState = 'active',
   onOpen,
   onCreate,
   active = true,
@@ -251,10 +257,23 @@ export default function StatusOwnSpotlight({
         <span className="status-own__top">
           <span className="status-own__avatar">
             <ContactAvatar contact={ownContact} size="md" />
+            <span
+              className={`status-own__presence presence-dot ${presenceDotClass(
+                presenceState,
+              )}`}
+              title={presenceStateLongLabel(presenceState)}
+              aria-hidden="true"
+            />
           </span>
 
           <span className="status-own__who">
-            <strong>Tú</strong>
+            <strong>
+              Tú
+              <span className="status-own__presence-label">
+                {' '}
+                · {presenceStateLabel(presenceState)}
+              </span>
+            </strong>
             <span>
               {formatChatListTime(latest.createdAt)} ·{' '}
               {formatStatusExpiry(latest)}

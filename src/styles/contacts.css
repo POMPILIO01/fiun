@@ -1,10 +1,23 @@
 /* ---------- Contactos reales (Supabase) ---------- */
 
-.presence-dot.is-away {
+.presence-dot.is-away,
+.presence-dot.is-background {
   background: #f2a51f;
   box-shadow:
     0 0 0 2px rgba(255, 255, 255, 0.92),
     0 0 8px rgba(242, 165, 31, 0.55);
+}
+
+.contact-presence--active {
+  color: #1e9e58;
+}
+
+.contact-presence--background {
+  color: #b9790b;
+}
+
+.contact-presence--offline {
+  color: var(--text-faint);
 }
 
 .presence-dot.is-busy {
@@ -487,16 +500,22 @@
   font-weight: 700;
 }
 
-.account-identity .contact-presence--online {
+.account-identity .contact-presence--online,
+.account-identity .contact-presence--active {
   color: #1e9e58;
 }
 
-.account-identity .contact-presence--ausente {
+.account-identity .contact-presence--ausente,
+.account-identity .contact-presence--background {
   color: #b9790b;
 }
 
 .account-identity .contact-presence--ocupado {
   color: #c23b3b;
+}
+
+.account-identity .contact-presence--offline {
+  color: var(--text-soft);
 }
 
 .account-identity .account-identity__message {

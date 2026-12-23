@@ -18,10 +18,15 @@ import { useLongPress } from '../hooks/useLongPress'
 import { mapProfileToContact } from '../services/messaging'
 import {
   normalizeTerm,
-  presenceDotClass,
-  presenceLabel,
   searchProfilesByUsername,
 } from '../services/social'
+import {
+  effectivePresenceState,
+  presenceDotClass,
+  presencePriority,
+  presenceStateLabel,
+  presenceStateLongLabel,
+} from '../utils/presence'
 import ContactAvatar from './ContactAvatar'
 import Sheet from './Sheet'
 
@@ -46,14 +51,25 @@ function profileToContact(profile) {
   )
 }
 
-function Presence({ status }) {
+function profilePresence(profile) {
+  return effectivePresenceState(
+    profile?.presence_state,
+    profile?.last_seen_at,
+  )
+}
+
+function Presence({ profile }) {
+  const presence = profilePresence(profile)
   return (
-    <span className={`contact-presence contact-presence--${status}`}>
+    <span
+      className={`contact-presence contact-presence--${presence}`}
+      title={presenceStateLongLabel(presence)}
+    >
       <span
-        className={`presence-dot ${presenceDotClass(status)}`}
+        className={`presence-dot ${presenceDotClass(presence)}`}
         aria-hidden="true"
       />
-      {presenceLabel(status)}
+      {presenceStateLabel(presence)}
     </span>
   )
 }
@@ -85,7 +101,7 @@ function SearchResult({
         <span className="contact-result__body">
           <span className="contact-result__name">{name}</span>
           <span className="contact-result__meta">
-            @{profile.username} · <Presence status={profile.status} />
+            @{profile.username} · <Presence profile={profile} />
           </span>
           {profile.status_message && (
             <span className="contact-result__note">
@@ -183,7 +199,7 @@ function SavedContact({ profile, onChat, onLongPress }) {
         <span className="contact-result__body">
           <span className="contact-result__name">{name}</span>
           <span className="contact-result__meta">
-            @{profile.username} · <Presence status={profile.status} />
+            @{profile.username} · <Presence profile={profile} />
           </span>
           {profile.status_message && (
             <span className="contact-result__note">
@@ -357,8 +373,8 @@ export default function SupabaseContactPicker({
     () =>
       [...followContacts].sort(
         (first, second) =>
-          Number(second.status === 'online') -
-            Number(first.status === 'online') ||
+          presencePriority(profilePresence(second)) -
+            presencePriority(profilePresence(first)) ||
           (first.full_name || first.username || '').localeCompare(
             second.full_name || second.username || '',
             'es',

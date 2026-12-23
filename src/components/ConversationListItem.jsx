@@ -4,6 +4,12 @@ import ContactAvatar from './ContactAvatar'
 import { getChatColor, getChatSticker } from '../config/chatDecorations'
 import { formatChatListTime } from '../utils/format'
 import { getLastMessage, isVideoMessage } from '../utils/chat'
+import {
+  presenceDotClass,
+  presenceStateLabel,
+  presenceStateLongLabel,
+  resolveContactPresence,
+} from '../utils/presence'
 import { statusReactionSentence } from '../utils/status'
 import { useLongPress } from '../hooks/useLongPress'
 
@@ -60,6 +66,7 @@ function ConversationListItem({
           }`
     : 'Inicia la conversación'
 
+  const presence = resolveContactPresence(store)
   const color = getChatColor(decoration?.colorId)
   const sticker = getChatSticker(decoration?.stickerId)
   const hasColor = Boolean(
@@ -131,10 +138,12 @@ function ConversationListItem({
         <span className="chat-item__avatar">
           <ContactAvatar contact={store} size="lg" />
           <span
-            className={`presence-dot chat-item__presence ${
-              store.online ? 'is-online' : 'is-offline'
-            }`}
-            aria-label={store.online ? 'En línea' : 'Desconectado'}
+            className={`presence-dot chat-item__presence ${presenceDotClass(
+              presence,
+            )}`}
+            role="img"
+            aria-label={presenceStateLabel(presence)}
+            title={presenceStateLongLabel(presence)}
           />
           {unreadCount > 0 && (
             <span

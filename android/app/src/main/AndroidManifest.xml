@@ -82,6 +82,17 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <!-- Respuesta rápida desde la notificación (RemoteInput). Solo se
+             activa mediante PendingIntent explícito de la propia app. -->
+        <receiver
+            android:name=".FiunReplyReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.fiun.app.action.REPLY_MESSAGE" />
+                <action android:name="com.fiun.app.action.MARK_READ" />
+            </intent-filter>
+        </receiver>
     </application>
 
     <!-- Permissions -->

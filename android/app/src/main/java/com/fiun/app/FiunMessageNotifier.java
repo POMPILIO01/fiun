@@ -12,8 +12,10 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.media.MediaPlayer;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -23,8 +25,10 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.service.notification.StatusBarNotification;
+import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.app.RemoteInput;
 import androidx.core.content.ContextCompat;
 import java.util.HashMap;
 import java.util.Map;
@@ -41,9 +45,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 final class FiunMessageNotifier {
 
-    private static final String CHANNEL_ID = "fiun_messages_v2";
+    // Cada tono tiene su propio canal de alta importancia con sonido y
+    // vibración declarados en el sistema. Android bloquea los cambios de
+    // sonido/vibración de un canal ya creado, por eso la versión va en el id.
+    private static final String CHANNEL_PREFIX = "fiun_messages_v3_";
     private static final String PREFS = "fiun_native";
     private static final String KEY_SEEN = "seenMessageIds";
+    private static final long[] MESSAGE_VIBRATION_PATTERN = { 0, 240, 90, 240, 80 };
+    private static final String TAG = "FiunNotify";
     // Tono por defecto: MP3 ligero incluido en res/raw. Independiente del
     // sonido de zumbido (que usa su propia preferencia "nudgeSound").
     private static final String DEFAULT_SOUND = "fiun";
@@ -57,6 +66,9 @@ final class FiunMessageNotifier {
     private static final ExecutorService PRELOAD_EXECUTOR =
         Executors.newSingleThreadExecutor();
     private static PowerManager.WakeLock wakeLock;
+    private static AudioManager lastAudioManager;
+    private static int previousNotificationVolume = -1;
+    private static int raisedNotificationVolume = -1;
     private static AudioTrack activeTrack;
     private static MediaPlayer activePlayer;
     // Un único tono activo en memoria; al cambiar de selección se sustituye.
@@ -126,12 +138,17 @@ final class FiunMessageNotifier {
         if (isDuplicate(context, duplicateKey)) return;
 
         Context appContext = context.getApplicationContext();
-        ensureChannel(appContext);
+        String sound = getStoredSound(appContext);
+        String channelId = ensureChannel(appContext, sound);
         wakeScreenBriefly(appContext);
-        playMessageSound(appContext);
-        vibrate(appContext);
-        postNotification(
+        ensureNotificationAudible(appContext);
+
+        // El canal de alta importancia reproduce el tono y la vibración desde
+        // el sistema, incluso con otra app en primer plano. Solo si Android no
+        // permite publicar la notificación se usa el reproductor manual.
+        boolean posted = postNotification(
             appContext,
+            channelId,
             senderName,
             body,
             messageId,
@@ -141,6 +158,11 @@ final class FiunMessageNotifier {
             collapseByChat,
             data
         );
+
+        if (!posted) {
+            playMessageSound(appContext);
+            vibrate(appContext);
+        }
     }
 
     private static String dataValue(
@@ -298,56 +320,158 @@ final class FiunMessageNotifier {
         }
     }
 
+    private static final Runnable restoreNotificationVolume = () -> {
+        try {
+            AudioManager audio = lastAudioManager;
+            if (audio == null) return;
+            if (
+                previousNotificationVolume >= 0 &&
+                raisedNotificationVolume >= 0 &&
+                audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION) ==
+                raisedNotificationVolume
+            ) {
+                audio.setStreamVolume(
+                    AudioManager.STREAM_NOTIFICATION,
+                    previousNotificationVolume,
+                    0
+                );
+            }
+        } catch (Exception ignored) {
+            // El volumen se restaura en el siguiente aviso.
+        } finally {
+            previousNotificationVolume = -1;
+            raisedNotificationVolume = -1;
+        }
+    };
+
+    /**
+     * Si el volumen de notificaciones está a cero, lo sube temporalmente para
+     * que el canal de mensajes se oiga aunque el usuario esté en otra app.
+     * Respeta el volumen elegido por el usuario cuando ya es audible.
+     */
+    private static synchronized void ensureNotificationAudible(Context context) {
+        try {
+            AudioManager audio = (AudioManager) context.getSystemService(
+                Context.AUDIO_SERVICE
+            );
+            if (audio == null) return;
+            lastAudioManager = audio;
+
+            if (previousNotificationVolume >= 0 && raisedNotificationVolume >= 0) {
+                handler.removeCallbacks(restoreNotificationVolume);
+                handler.postDelayed(restoreNotificationVolume, 5_000);
+                return;
+            }
+
+            int current = audio.getStreamVolume(
+                AudioManager.STREAM_NOTIFICATION
+            );
+            if (current > 0) return;
+
+            int max = audio.getStreamMaxVolume(
+                AudioManager.STREAM_NOTIFICATION
+            );
+            int target = Math.max(1, max);
+            previousNotificationVolume = current;
+            handler.removeCallbacks(restoreNotificationVolume);
+            audio.setStreamVolume(
+                AudioManager.STREAM_NOTIFICATION,
+                target,
+                0
+            );
+            raisedNotificationVolume = target;
+            handler.postDelayed(restoreNotificationVolume, 5_000);
+        } catch (Exception ignored) {
+            // Algunos dispositivos bloquean el cambio de volumen.
+        }
+    }
+
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     private static boolean isDuplicate(Context context, String messageId) {
-        if (messageId == null || messageId.trim().isEmpty()) return false;
+        String id = clean(messageId);
+        if (id.isEmpty()) return false;
 
         SharedPreferences preferences = prefs(context);
         String seen = preferences.getString(KEY_SEEN, "");
+        String[] entries = seen.isEmpty() ? new String[0] : seen.split(",");
 
-        if (seen.contains(messageId)) return true;
+        for (String entry : entries) {
+            if (id.equals(entry.trim())) return true;
+        }
 
-        String[] entries = (messageId + "," + seen).split(",");
-        StringBuilder next = new StringBuilder();
-
-        for (int index = 0; index < entries.length && index < 60; index += 1) {
-            String entry = entries[index].trim();
-            if (entry.isEmpty()) continue;
-            if (next.length() > 0) next.append(',');
-            next.append(entry);
+        StringBuilder next = new StringBuilder(id);
+        int count = 1;
+        for (String entry : entries) {
+            String trimmed = entry.trim();
+            if (trimmed.isEmpty() || trimmed.equals(id)) continue;
+            if (count >= 60) break;
+            next.append(',').append(trimmed);
+            count += 1;
         }
 
         preferences.edit().putString(KEY_SEEN, next.toString()).apply();
         return false;
     }
 
-    private static void ensureChannel(Context context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+    private static String channelIdForSound(String sound) {
+        String normalized = normalizeSound(sound).replaceAll(
+            "[^a-zA-Z0-9_-]",
+            "_"
+        );
+        return CHANNEL_PREFIX + normalized;
+    }
+
+    private static String ensureChannel(Context context, String sound) {
+        String channelId = channelIdForSound(sound);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return channelId;
 
         NotificationManager manager =
             (NotificationManager) context.getSystemService(
                 Context.NOTIFICATION_SERVICE
             );
-        if (manager == null) return;
+        if (manager == null) return channelId;
+
+        if (manager.getNotificationChannel(channelId) != null) {
+            return channelId;
+        }
 
         NotificationChannel channel = new NotificationChannel(
-            CHANNEL_ID,
+            channelId,
             "Mensajes de Fiun",
             NotificationManager.IMPORTANCE_HIGH
         );
         channel.setDescription(
-            "Avisos de mensajes nuevos cuando Fiun está en segundo plano."
+            "Avisos de mensajes nuevos con sonido y vibración, también cuando Fiun está en segundo plano."
         );
         channel.enableLights(true);
         channel.setLightColor(Color.RED);
-        channel.enableVibration(false);
-        channel.setSound(null, null);
+        channel.enableVibration(true);
+        channel.setVibrationPattern(MESSAGE_VIBRATION_PATTERN);
+
+        Integer soundRaw = SOUND_RESOURCES.get(normalizeSound(sound));
+        if (soundRaw == null) {
+            soundRaw = R.raw.fiun_notification_default;
+        }
+
+        Uri soundUri = Uri.parse(
+            "android.resource://" +
+                context.getPackageName() +
+                "/" +
+                soundRaw
+        );
+        AudioAttributes attributes = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+        channel.setSound(soundUri, attributes);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         channel.setShowBadge(true);
         manager.createNotificationChannel(channel);
+        Log.i(TAG, "Canal de mensajes creado: " + channelId);
+        return channelId;
     }
 
     private static String normalizeSound(String sound) {
@@ -363,6 +487,7 @@ final class FiunMessageNotifier {
     private static Map<String, Integer> buildSoundResources() {
         Map<String, Integer> sounds = new HashMap<>();
         sounds.put(DEFAULT_SOUND, R.raw.fiun_notification_default);
+        sounds.put("bip", R.raw.fiun_snd_bip);
         sounds.put("campana-cristalina", R.raw.fiun_snd_campana_cristalina);
         sounds.put("campana-clasica", R.raw.fiun_snd_campana_clasica);
         sounds.put("campanilla", R.raw.fiun_snd_campanilla);
@@ -713,17 +838,7 @@ final class FiunMessageNotifier {
         }
     }
 
-    private static void postNotification(
-        Context context,
-        String senderName,
-        String body,
-        String messageId,
-        String conversationId,
-        String senderId,
-        String notificationType,
-        boolean collapseByChat,
-        Map<String, String> data
-    ) {
+    private static boolean canPostNotifications(Context context) {
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
@@ -731,23 +846,26 @@ final class FiunMessageNotifier {
                 Manifest.permission.POST_NOTIFICATIONS
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            return;
+            return false;
         }
 
-        String name = senderName == null || senderName.trim().isEmpty()
-            ? "Alguien"
-            : senderName;
-        String conversation = clean(conversationId);
-        String sender = clean(senderId);
-        String type = clean(notificationType);
-        if (type.isEmpty()) type = "message";
-        String text = body == null ? "" : body;
-        String notificationMessageId = clean(messageId);
+        try {
+            return NotificationManagerCompat.from(context)
+                .areNotificationsEnabled();
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
 
-        int notificationId = collapseByChat
-            ? chatNotificationId(conversation, sender)
-            : NEXT_NOTIFICATION.incrementAndGet();
-
+    private static Intent buildOpenIntent(
+        Context context,
+        String name,
+        String text,
+        String conversation,
+        String sender,
+        String notificationMessageId,
+        String type
+    ) {
         Intent open = new Intent(context, MainActivity.class);
         open.setFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK |
@@ -767,6 +885,69 @@ final class FiunMessageNotifier {
         );
         open.putExtra(FiunNotificationRouter.EXTRA_BODY, text);
         open.putExtra(FiunNotificationRouter.EXTRA_TYPE, type);
+        return open;
+    }
+
+    private static Bundle buildNotificationExtras(
+        String conversation,
+        String sender,
+        String name,
+        String notificationMessageId,
+        String type
+    ) {
+        Bundle extraData = new Bundle();
+        extraData.putString("fiun_conversation_id", conversation);
+        extraData.putString("fiun_sender_id", sender);
+        extraData.putString("fiun_sender_name", name);
+        extraData.putString("fiun_message_id", notificationMessageId);
+        extraData.putString("fiun_notification_type", type);
+        return extraData;
+    }
+
+    private static int pendingFlags(int baseFlags) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return baseFlags | PendingIntent.FLAG_MUTABLE;
+        }
+        return baseFlags;
+    }
+
+    private static boolean postNotification(
+        Context context,
+        String channelId,
+        String senderName,
+        String body,
+        String messageId,
+        String conversationId,
+        String senderId,
+        String notificationType,
+        boolean collapseByChat,
+        Map<String, String> data
+    ) {
+        if (!canPostNotifications(context)) return false;
+
+        String name = senderName == null || senderName.trim().isEmpty()
+            ? "Alguien"
+            : senderName;
+        String conversation = clean(conversationId);
+        String sender = clean(senderId);
+        String type = clean(notificationType);
+        if (type.isEmpty()) type = "message";
+        String text = body == null ? "" : body;
+        String notificationMessageId = clean(messageId);
+
+        int notificationId = collapseByChat
+            ? chatNotificationId(conversation, sender)
+            : NEXT_NOTIFICATION.incrementAndGet();
+
+        Intent open = buildOpenIntent(
+            context,
+            name,
+            text,
+            conversation,
+            sender,
+            notificationMessageId,
+            type
+        );
 
         String kind = firstDataValue(data, "message_kind", "kind");
         if (kind.isEmpty() && "nudge".equals(type)) kind = "nudge";
@@ -795,16 +976,17 @@ final class FiunMessageNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        Bundle extraData = new Bundle();
-        extraData.putString("fiun_conversation_id", conversation);
-        extraData.putString("fiun_sender_id", sender);
-        extraData.putString("fiun_sender_name", name);
-        extraData.putString("fiun_message_id", notificationMessageId);
-        extraData.putString("fiun_notification_type", type);
+        Bundle extraData = buildNotificationExtras(
+            conversation,
+            sender,
+            name,
+            notificationMessageId,
+            type
+        );
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(
             context,
-            CHANNEL_ID
+            channelId
         )
             .setSmallIcon(R.drawable.ic_stat_fiun)
             .setColor(0xFF0B6FD1)
@@ -822,13 +1004,240 @@ final class FiunMessageNotifier {
             .setGroup("fiun_messages")
             .addExtras(extraData);
 
+        if (
+            collapseByChat &&
+            !conversation.isEmpty() &&
+            !"nudge".equals(type)
+        ) {
+            Intent replyIntent = new Intent(context, FiunReplyReceiver.class);
+            replyIntent.setAction(FiunReplyReceiver.ACTION_REPLY);
+            replyIntent.putExtra(
+                FiunNotificationRouter.EXTRA_CONVERSATION_ID,
+                conversation
+            );
+            replyIntent.putExtra(
+                FiunNotificationRouter.EXTRA_SENDER_ID,
+                sender
+            );
+            replyIntent.putExtra(
+                FiunNotificationRouter.EXTRA_SENDER_NAME,
+                name
+            );
+            replyIntent.putExtra(
+                FiunNotificationRouter.EXTRA_MESSAGE_ID,
+                notificationMessageId
+            );
+            replyIntent.putExtra(FiunNotificationRouter.EXTRA_TYPE, type);
+            replyIntent.putExtra(
+                FiunReplyReceiver.EXTRA_NOTIFICATION_ID,
+                notificationId
+            );
+            replyIntent.putExtra(
+                FiunReplyReceiver.EXTRA_CHANNEL_ID,
+                channelId
+            );
+
+            PendingIntent replyPendingIntent = PendingIntent.getBroadcast(
+                context,
+                (notificationId & 0x7fffffff) ^ 0x1f3a5,
+                replyIntent,
+                pendingFlags(PendingIntent.FLAG_UPDATE_CURRENT)
+            );
+
+            RemoteInput remoteInput = new RemoteInput.Builder(
+                FiunReplyReceiver.KEY_REPLY_TEXT
+            )
+                .setLabel("Responder")
+                .setAllowFreeFormInput(true)
+                .build();
+
+            NotificationCompat.Action replyAction =
+                new NotificationCompat.Action.Builder(
+                    R.drawable.ic_fiun_reply,
+                    "Responder",
+                    replyPendingIntent
+                )
+                    .addRemoteInput(remoteInput)
+                    .setAllowGeneratedReplies(true)
+                    .setSemanticAction(
+                        NotificationCompat.Action.SEMANTIC_ACTION_REPLY
+                    )
+                    .build();
+
+            builder.addAction(replyAction);
+
+            Intent markReadIntent = new Intent(
+                context,
+                FiunReplyReceiver.class
+            );
+            markReadIntent.setAction(FiunReplyReceiver.ACTION_MARK_READ);
+            markReadIntent.putExtra(
+                FiunNotificationRouter.EXTRA_CONVERSATION_ID,
+                conversation
+            );
+            markReadIntent.putExtra(
+                FiunNotificationRouter.EXTRA_SENDER_ID,
+                sender
+            );
+            markReadIntent.putExtra(
+                FiunNotificationRouter.EXTRA_SENDER_NAME,
+                name
+            );
+            markReadIntent.putExtra(
+                FiunNotificationRouter.EXTRA_MESSAGE_ID,
+                notificationMessageId
+            );
+            markReadIntent.putExtra(
+                FiunNotificationRouter.EXTRA_TYPE,
+                type
+            );
+            markReadIntent.putExtra(
+                FiunReplyReceiver.EXTRA_NOTIFICATION_ID,
+                notificationId
+            );
+
+            PendingIntent markReadPendingIntent = PendingIntent.getBroadcast(
+                context,
+                (notificationId & 0x7fffffff) ^ 0x2d1b4,
+                markReadIntent,
+                pendingFlags(PendingIntent.FLAG_UPDATE_CURRENT)
+            );
+
+            NotificationCompat.Action markReadAction =
+                new NotificationCompat.Action.Builder(
+                    R.drawable.ic_fiun_mark_read,
+                    "Marcar como leído",
+                    markReadPendingIntent
+                )
+                    .setSemanticAction(
+                        NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ
+                    )
+                    .setShowsUserInterface(false)
+                    .build();
+
+            builder.addAction(markReadAction);
+        }
+
         try {
             NotificationManagerCompat.from(context).notify(
                 notificationId,
                 builder.build()
             );
+            return true;
         } catch (SecurityException ignored) {
-            // Sin permiso de notificaciones: el sonido sigue funcionando.
+            // Sin permiso de notificaciones: se usa el sonido manual.
+            return false;
         }
+    }
+
+    /**
+     * Actualiza la notificación de chat mientras se envía la respuesta rápida
+     * o si no se pudo entregar. Usa un canal silencioso implícito
+     * (setOnlyAlertOnce + setSilent) para no repetir sonido ni vibración.
+     */
+    static void updateReplyState(
+        Context context,
+        int notificationId,
+        String channelId,
+        String senderName,
+        String text,
+        String conversationId,
+        String senderId,
+        String messageId,
+        String type,
+        boolean failed
+    ) {
+        if (context == null || notificationId == 0) return;
+        if (!canPostNotifications(context)) return;
+
+        Context appContext = context.getApplicationContext();
+        String name = clean(senderName);
+        if (name.isEmpty()) name = "Alguien";
+        String conversation = clean(conversationId);
+        String sender = clean(senderId);
+        String notificationMessageId = clean(messageId);
+        String notificationType = clean(type);
+        if (notificationType.isEmpty()) notificationType = "message";
+        String body = text == null ? "" : text;
+        String channel = clean(channelId);
+        if (channel.isEmpty()) {
+            channel = ensureChannel(appContext, getStoredSound(appContext));
+        }
+
+        Intent open = buildOpenIntent(
+            appContext,
+            name,
+            body,
+            conversation,
+            sender,
+            notificationMessageId,
+            notificationType
+        );
+        PendingIntent contentIntent = PendingIntent.getActivity(
+            appContext,
+            notificationId & 0x7fffffff,
+            open,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        Bundle extraData = buildNotificationExtras(
+            conversation,
+            sender,
+            name,
+            notificationMessageId,
+            notificationType
+        );
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(
+            appContext,
+            channel
+        )
+            .setSmallIcon(R.drawable.ic_stat_fiun)
+            .setColor(failed ? 0xFFD92D20 : 0xFF0B6FD1)
+            .setContentTitle(name)
+            .setContentText(body)
+            .setStyle(
+                new NotificationCompat.BigTextStyle().bigText(body)
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(contentIntent)
+            .setDefaults(0)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setGroup("fiun_messages")
+            .addExtras(extraData);
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(
+                notificationId,
+                builder.build()
+            );
+        } catch (SecurityException ignored) {
+            // La notificación ya no se puede actualizar.
+        }
+    }
+
+    static void dismissReplyNotification(
+        Context context,
+        int notificationId,
+        String conversationId,
+        String senderId
+    ) {
+        if (context == null) return;
+        Context appContext = context.getApplicationContext();
+
+        if (notificationId != 0) {
+            try {
+                NotificationManagerCompat.from(appContext).cancel(
+                    notificationId
+                );
+            } catch (Exception ignored) {
+                // La notificación ya no existía.
+            }
+        }
+
+        clearForConversation(appContext, conversationId, senderId);
     }
 }

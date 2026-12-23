@@ -110,12 +110,28 @@ import {
   consumePendingNudge,
   ensureNativePriority,
   isNativeApp,
+  notifyNativeMessage,
   notifyNativeNudge,
+  setClockOffset as setNativeClockOffset,
   setNativeActiveChat,
   setNotificationSound as setNativeNotificationSound,
   setNudgesEnabled as setNativeNudgesEnabled,
   subscribeToNativeChatEvents,
 } from '../services/nativeAlerts'
+import {
+  getClockOffset,
+  getServerNow,
+  persistSharedClockOffset,
+  syncServerClock,
+} from '../services/serverClock'
+import { syncOwnPresence } from '../services/presence'
+import {
+  PRESENCE_ACTIVE,
+  PRESENCE_BACKGROUND,
+  PRESENCE_HEARTBEAT_MS,
+  PRESENCE_OFFLINE,
+  presenceStateLabel,
+} from '../utils/presence'
 import {
   notificationTargetKey,
   normalizeNotificationTarget,
@@ -168,12 +184,26 @@ import {
 } from '../services/statuses'
 import { normalizeText } from '../utils/format'
 import {
+  ALERT_FRESH_MS,
+  firstTimestamp,
+  isFreshAlertMessage,
+  isFreshAlertTimestamp,
+  isFreshLocalTimestamp,
+  isValidIncomingSenderId,
+  markSeenBounded,
+  messageAlertTime,
+  readLastAlertedTs,
+  shouldSkipByWatermark,
+  writeLastAlertedTs,
+} from '../utils/alertGate'
+import {
   albumFromStatusMeta,
   albumStatusMeta,
   incomingMessagePreview,
   isVideoMessage,
   isViewingChatFromSender,
   messagePreview,
+  normalizeChatMessage,
 } from '../utils/chat'
 import {
   STATUS_DEFAULT_FRAMING,
@@ -181,9 +211,19 @@ import {
   resolveFraming,
   sameFraming,
 } from '../utils/framing'
+import {
+  MEDIA_QUALITY_OPTIMIZED,
+  MEDIA_QUALITY_ORIGINAL,
+  normalizeMediaQuality,
+} from '../utils/chatMediaQuality'
 import { prepareStatusImage } from '../utils/images'
+import { prepareChatVideoForUpload } from '../utils/video'
 import { prefetchStatusVideoPosters } from '../utils/videoPoster'
-import { isBrowserOnline, isNetworkError } from '../utils/network'
+import {
+  isAbortError,
+  isBrowserOnline,
+  isNetworkError,
+} from '../utils/network'
 import { preloadNudgeSound } from '../utils/nudgeSound'
 import {
   getNotificationSoundPresetId,
@@ -238,8 +278,15 @@ function getInitialNudgesEnabled() {
 }
 
 const BLOCKED_STORAGE_PREFIX = 'fiun-blocked-contacts'
+const CONNECTION_STATES = new Set(Object.values(CONNECTION))
 
-function normalizeBlockedContact(raw) {
+function normalizeConnectionState(value) {
+  return typeof value === 'string' && CONNECTION_STATES.has(value)
+    ? value
+    : null
+}
+
+function normalizeBlockedContact(raw, { confirmed = false } = {}) {
   if (!raw || typeof raw.id !== 'string' || !raw.id) return null
 
   const name = String(raw.name ?? '').trim() || 'Contacto bloqueado'
@@ -254,7 +301,17 @@ function normalizeBlockedContact(raw) {
         : name.charAt(0).toUpperCase(),
     accent:
       typeof raw.accent === 'string' && raw.accent ? raw.accent : '#0b6fd1',
+    // Solo un bloqueo confirmado (RPC del servidor o bloqueo local explícito
+    // en modo de prueba) puede mostrarse en «Vetados».
+    confirmed: confirmed === true || raw.confirmed === true,
   }
+}
+
+function normalizeCachedBlockedUsers(list) {
+  if (!Array.isArray(list)) return []
+  return list
+    .map((contact) => normalizeBlockedContact(contact))
+    .filter((contact) => contact?.confirmed === true)
 }
 
 function getInitialBlockedUsers(userId) {
@@ -267,7 +324,11 @@ function getInitialBlockedUsers(userId) {
     )
 
     return Array.isArray(stored)
-      ? stored.map(normalizeBlockedContact).filter(Boolean)
+      ? stored
+          .map((contact) =>
+            normalizeBlockedContact(contact, { confirmed: true }),
+          )
+          .filter(Boolean)
       : []
   } catch {
     return []
@@ -433,8 +494,9 @@ function createNotificationStore(storeId, senderName) {
     bannerFraming: null,
     emoji: name.charAt(0).toUpperCase() || '?',
     accent: '#0b6fd1',
+    presenceState: PRESENCE_OFFLINE,
     online: false,
-    presenceNote: 'Desconectado',
+    presenceNote: presenceStateLabel(PRESENCE_OFFLINE),
     phrase: '',
     lastSeen: null,
     isRemoteContact: true,
@@ -561,7 +623,7 @@ function notificationTargetMessage(target, currentUserId) {
       ? parsedSentAt.toISOString()
       : new Date(rawAt || Date.now()).toISOString()
 
-  return {
+  return normalizeChatMessage({
     id: target.messageId,
     senderId: target.senderId,
     text,
@@ -576,7 +638,7 @@ function notificationTargetMessage(target, currentUserId) {
     sentAt,
     status: 'delivered',
     deletedAt: null,
-  }
+  })
 }
 
 function mergeChatMessage(existing, incoming) {
@@ -855,32 +917,47 @@ function mergeIncomingChatMessage({
  * recién llegados (tiempo real, notificación o zumbido) que la caché aún no
  * incluía.
  */
+function withNormalizedMessages(conversation) {
+  if (!conversation || typeof conversation !== 'object') return conversation
+  if (!Array.isArray(conversation.messages)) return conversation
+
+  return {
+    ...conversation,
+    messages: conversation.messages.map((message) =>
+      normalizeChatMessage(message),
+    ),
+  }
+}
+
 function mergeCachedConversations(current, cached) {
   const byId = new Map()
 
   for (const conversation of Array.isArray(cached) ? cached : []) {
-    if (conversation?.id) byId.set(conversation.id, conversation)
+    if (conversation?.id) {
+      byId.set(conversation.id, withNormalizedMessages(conversation))
+    }
   }
 
   for (const conversation of Array.isArray(current) ? current : []) {
     if (!conversation?.id) continue
     const base = byId.get(conversation.id)
+    const normalizedCurrent = withNormalizedMessages(conversation)
 
     if (!base) {
-      byId.set(conversation.id, conversation)
+      byId.set(conversation.id, normalizedCurrent)
       continue
     }
 
     const messagesById = new Map(
       (base.messages ?? []).map((message) => [message.id, message]),
     )
-    for (const message of conversation.messages ?? []) {
+    for (const message of normalizedCurrent.messages ?? []) {
       if (message?.id) messagesById.set(message.id, message)
     }
 
     byId.set(conversation.id, {
       ...base,
-      ...conversation,
+      ...normalizedCurrent,
       messages: sortMessages([...messagesById.values()]),
     })
   }
@@ -1028,8 +1105,347 @@ function applyNotificationTarget(
 }
 
 /**
- * Prepara una foto del chat igual que antes de subirla: conserva el original
- * si ya es compatible y ligero; solo convierte o reduce cuando hace falta.
+ * Lee las dimensiones reales de la cabecera (JPEG/PNG/WebP/GIF) sin decodificar
+ * la imagen completa. Así se puede pedir a `createImageBitmap` una decodificación
+ * ya reducida y evitar el pico de RAM de fotos gigantes en gama baja.
+ */
+async function readImageDimensionsFromBlob(file) {
+  try {
+    const size = Number(file?.size) || 0
+    if (size <= 0 || typeof file.slice !== 'function') return null
+
+    const head = new Uint8Array(
+      await file.slice(0, Math.min(size, 512 * 1024)).arrayBuffer(),
+    )
+    if (head.length < 10) return null
+
+    // PNG: IHDR en los bytes 16..23.
+    if (
+      head[0] === 0x89 &&
+      head[1] === 0x50 &&
+      head[2] === 0x4e &&
+      head[3] === 0x47
+    ) {
+      if (head.length < 24) return null
+      const view = new DataView(head.buffer, head.byteOffset, head.byteLength)
+      const width = view.getUint32(16, false)
+      const height = view.getUint32(20, false)
+      return width > 0 && height > 0 ? { width, height } : null
+    }
+
+    // GIF: ancho y alto little-endian en los bytes 6..9.
+    if (head[0] === 0x47 && head[1] === 0x49 && head[2] === 0x46) {
+      const width = head[6] | (head[7] << 8)
+      const height = head[8] | (head[9] << 8)
+      return width > 0 && height > 0 ? { width, height } : null
+    }
+
+    // WebP: VP8X, VP8 o VP8L.
+    if (
+      head.length >= 30 &&
+      head[0] === 0x52 &&
+      head[1] === 0x49 &&
+      head[2] === 0x46 &&
+      head[3] === 0x46 &&
+      head[8] === 0x57 &&
+      head[9] === 0x45 &&
+      head[10] === 0x42 &&
+      head[11] === 0x50
+    ) {
+      const chunk = String.fromCharCode(head[12], head[13], head[14], head[15])
+
+      if (chunk === 'VP8X') {
+        const width = 1 + (head[24] | (head[25] << 8) | (head[26] << 16))
+        const height = 1 + (head[27] | (head[28] << 8) | (head[29] << 16))
+        return width > 0 && height > 0 ? { width, height } : null
+      }
+
+      if (
+        chunk === 'VP8 ' &&
+        head[23] === 0x9d &&
+        head[24] === 0x01 &&
+        head[25] === 0x2a
+      ) {
+        const width = (head[26] | (head[27] << 8)) & 0x3fff
+        const height = (head[28] | (head[29] << 8)) & 0x3fff
+        return width > 0 && height > 0 ? { width, height } : null
+      }
+
+      if (chunk === 'VP8L' && head[20] === 0x2f) {
+        const bits =
+          head[21] | (head[22] << 8) | (head[23] << 16) | (head[24] << 24)
+        const width = (bits & 0x3fff) + 1
+        const height = ((bits >> 14) & 0x3fff) + 1
+        return width > 0 && height > 0 ? { width, height } : null
+      }
+    }
+
+    // JPEG: recorrer marcadores hasta el bloque SOF.
+    if (head[0] === 0xff && head[1] === 0xd8) {
+      let offset = 2
+
+      while (offset + 8 < head.length) {
+        if (head[offset] !== 0xff) {
+          offset += 1
+          continue
+        }
+
+        let marker = head[offset + 1]
+        while (marker === 0xff && offset + 2 < head.length) {
+          offset += 1
+          marker = head[offset + 1]
+        }
+
+        if (
+          marker === 0xd8 ||
+          marker === 0x01 ||
+          (marker >= 0xd0 && marker <= 0xd9)
+        ) {
+          offset += 2
+          continue
+        }
+
+        if (offset + 3 >= head.length) break
+        const length = (head[offset + 2] << 8) | head[offset + 3]
+        if (length < 2) break
+
+        const isSof =
+          marker >= 0xc0 &&
+          marker <= 0xcf &&
+          marker !== 0xc4 &&
+          marker !== 0xc8 &&
+          marker !== 0xcc
+        if (isSof) {
+          if (offset + 8 >= head.length) break
+          // SOF: FF marker(2), longitud(2), precisión(1), alto(2), ancho(2).
+          const height = (head[offset + 5] << 8) | head[offset + 6]
+          const width = (head[offset + 7] << 8) | head[offset + 8]
+          return width > 0 && height > 0 ? { width, height } : null
+        }
+
+        offset += 2 + length
+      }
+    }
+  } catch {
+    // Cabecera no reconocida: se usará el fallback de decodificación.
+  }
+
+  return null
+}
+
+function chatCanvasToBlob(canvas, type, quality) {
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      resolve(value)
+    }
+
+    try {
+      canvas.toBlob((blob) => finish(blob), type, quality)
+    } catch {
+      finish(null)
+    }
+  })
+}
+
+/**
+ * Reducción con decodificación reducida real para el modo «Optimizada».
+ *
+ * - Intenta `createImageBitmap(blob, { resizeWidth, resizeHeight, resizeQuality })`
+ *   para que el decodificador nativo entregue directamente un bitmap pequeño.
+ * - Si el WebView no soporta esas opciones, usa un único bitmap (o `<img>`)
+ *   como fallback, sin crear buffers duplicados.
+ * - El bitmap/Canvas se liberan siempre en `finally`, incluso si el envío se
+ *   cancela o ocurre un error.
+ */
+async function reduceChatImageForOptimized(
+  file,
+  { maxSide = 1920, quality = 0.86 } = {},
+) {
+  if (!file || !String(file.type ?? '').startsWith('image/')) return file
+  if (String(file.type ?? '').toLowerCase().includes('gif')) return file
+
+  const dimensions = await readImageDimensionsFromBlob(file)
+  let targetWidth = 0
+  let targetHeight = 0
+
+  if (dimensions) {
+    const scale = Math.min(
+      1,
+      maxSide / Math.max(dimensions.width, dimensions.height),
+    )
+    // Si ya es pequeña y ligera, no hace falta recomprimirla.
+    if (scale === 1 && file.size <= 900 * 1024) return file
+    targetWidth = Math.max(1, Math.round(dimensions.width * scale))
+    targetHeight = Math.max(1, Math.round(dimensions.height * scale))
+  }
+
+  let bitmap = null
+  let imageElement = null
+  let objectUrl = ''
+  let canvas = null
+  let context = null
+  let releaseSource = null
+
+  try {
+    if (typeof createImageBitmap === 'function') {
+      if (targetWidth > 0 && targetHeight > 0) {
+        try {
+          bitmap = await createImageBitmap(file, {
+            resizeWidth: targetWidth,
+            resizeHeight: targetHeight,
+            resizeQuality: 'low',
+          })
+        } catch {
+          bitmap = null
+        }
+      } else {
+        // Sin dimensiones en la cabecera: una sola decodificación reducida
+        // para obtener la proporción sin cargar el bitmap original completo.
+        try {
+          bitmap = await createImageBitmap(file, {
+            resizeWidth: maxSide,
+            resizeQuality: 'low',
+          })
+          const sourceWidth = bitmap.width || maxSide
+          const sourceHeight = bitmap.height || maxSide
+          const scale = Math.min(
+            1,
+            maxSide / Math.max(sourceWidth, sourceHeight),
+          )
+          targetWidth = Math.max(1, Math.round(sourceWidth * scale))
+          targetHeight = Math.max(1, Math.round(sourceHeight * scale))
+        } catch {
+          bitmap = null
+        }
+      }
+
+      releaseSource = () => {
+        try {
+          bitmap?.close?.()
+        } catch {
+          // El bitmap ya estaba cerrado.
+        }
+        bitmap = null
+      }
+
+      if (!bitmap) {
+        // Fallback para WebView sin opciones de resize: un único bitmap.
+        try {
+          bitmap = await createImageBitmap(file)
+          const sourceWidth = bitmap.width || 1
+          const sourceHeight = bitmap.height || 1
+          const scale = Math.min(
+            1,
+            maxSide / Math.max(sourceWidth, sourceHeight),
+          )
+          if (!targetWidth || !targetHeight) {
+            targetWidth = Math.max(1, Math.round(sourceWidth * scale))
+            targetHeight = Math.max(1, Math.round(sourceHeight * scale))
+          }
+        } catch {
+          bitmap = null
+        }
+      }
+    }
+
+    if (!bitmap) {
+      // Fallback final: <img> con object URL; se revoca siempre en finally.
+      objectUrl = URL.createObjectURL(file)
+      imageElement = await new Promise((resolve, reject) => {
+        const image = new Image()
+        image.decoding = 'async'
+        image.onload = () => resolve(image)
+        image.onerror = () =>
+          reject(new Error('La imagen seleccionada no es válida.'))
+        image.src = objectUrl
+      })
+      const sourceWidth = imageElement.naturalWidth || imageElement.width || 1
+      const sourceHeight =
+        imageElement.naturalHeight || imageElement.height || 1
+      const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight))
+      if (!targetWidth || !targetHeight) {
+        targetWidth = Math.max(1, Math.round(sourceWidth * scale))
+        targetHeight = Math.max(1, Math.round(sourceHeight * scale))
+      }
+      releaseSource = () => {
+        try {
+          imageElement.src = ''
+        } catch {
+          // La imagen ya no estaba cargada.
+        }
+        imageElement = null
+      }
+    }
+
+    if (!targetWidth || !targetHeight) return file
+
+    canvas = document.createElement('canvas')
+    canvas.width = targetWidth
+    canvas.height = targetHeight
+    context = canvas.getContext('2d')
+    if (!context) return file
+
+    context.imageSmoothingEnabled = true
+    context.imageSmoothingQuality = 'high'
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, targetWidth, targetHeight)
+    context.drawImage(bitmap || imageElement, 0, 0, targetWidth, targetHeight)
+
+    // Liberar la fuente decodificada antes de codificar el JPEG.
+    releaseSource?.()
+    releaseSource = null
+
+    const blob = await chatCanvasToBlob(canvas, 'image/jpeg', quality)
+    if (!blob?.size || blob.size >= file.size) return file
+
+    const baseName =
+      String(file.name ?? 'foto').replace(/\.[^.]+$/, '') || 'foto'
+    return new File([blob], `${baseName}.jpg`, {
+      type: 'image/jpeg',
+      lastModified: Date.now(),
+    })
+  } catch {
+    return file
+  } finally {
+    releaseSource?.()
+    if (bitmap) {
+      try {
+        bitmap.close?.()
+      } catch {
+        // El bitmap ya estaba cerrado.
+      }
+      bitmap = null
+    }
+    if (objectUrl) {
+      try {
+        URL.revokeObjectURL(objectUrl)
+      } catch {
+        // La URL ya estaba revocada.
+      }
+      objectUrl = ''
+    }
+    imageElement = null
+    if (canvas) {
+      try {
+        canvas.width = 0
+        canvas.height = 0
+      } catch {
+        // El canvas ya no estaba disponible.
+      }
+      canvas = null
+    }
+    context = null
+  }
+}
+
+/**
+ * Prepara una foto del chat en calidad «Optimizada»: convierte formatos no
+ * compatibles y aplica un redimensionado/compresión ligera (máx. 1920 px en
+ * JPEG) con decodificación reducida para que viaje ligera y sin picos de
+ * memoria en gama baja.
  */
 async function prepareChatImageForUpload(file) {
   const maxBytes = 15 * 1024 * 1024
@@ -1053,15 +1469,24 @@ async function prepareChatImageForUpload(file) {
     })
   }
 
+  const isGif = String(prepared.type ?? '').toLowerCase().includes('gif')
+  if (!isGif) {
+    const light = await reduceChatImageForOptimized(prepared, {
+      maxSide: 1920,
+      quality: 0.86,
+    }).catch(() => prepared)
+    if (light?.size) prepared = light
+  }
+
   if (prepared.size > maxBytes) {
     const attempts = [
-      { maxSide: 8192, quality: 0.94 },
-      { maxSide: 4096, quality: 0.92 },
-      { maxSide: 2048, quality: 0.86 },
+      { maxSide: 1920, quality: 0.8 },
+      { maxSide: 1280, quality: 0.76 },
+      { maxSide: 1080, quality: 0.7 },
     ]
 
     for (const attempt of attempts) {
-      const candidate = await prepareStatusImage(file, attempt)
+      const candidate = await prepareStatusImage(prepared, attempt)
       if (candidate?.size && candidate.size < prepared.size) {
         prepared = candidate
       }
@@ -1094,9 +1519,14 @@ async function submitQueuedMessage(item, file, userId) {
 
   if (item.kind === 'image') {
     if (!file) throw new Error('No se encontró la foto pendiente.')
-    const prepared = await prepareChatImageForUpload(file)
+    const isSticker = item.statusMeta?.mediaType === 'sticker'
+    const quality = normalizeMediaQuality(item.mediaQuality)
+    const prepared =
+      isSticker || quality === MEDIA_QUALITY_ORIGINAL
+        ? file
+        : await prepareChatImageForUpload(file)
     const imageUrl = await uploadChatImage(userId, conversationId, prepared)
-    return createImageMessage(conversationId, userId, {
+    const row = await createImageMessage(conversationId, userId, {
       imageUrl,
       body: item.text || 'Foto',
       replyToId,
@@ -1104,20 +1534,31 @@ async function submitQueuedMessage(item, file, userId) {
       forwardQuote,
       statusMeta: item.statusMeta ?? null,
     })
+    return { row, file: prepared }
   }
 
   if (item.kind === 'file') {
     if (!file) throw new Error('No se encontró el archivo pendiente.')
     const meta = item.statusMeta ?? {}
-    const mimeType = meta.mimeType || file.type || 'application/octet-stream'
-    const fileName = meta.fileName || file.name || 'archivo'
+    const baseMimeType = meta.mimeType || file.type || 'application/octet-stream'
     const mediaType =
-      meta.mediaType || (mimeType.toLowerCase().startsWith('video/') ? 'video' : 'file')
+      meta.mediaType || (baseMimeType.toLowerCase().startsWith('video/') ? 'video' : 'file')
+    const quality = normalizeMediaQuality(item.mediaQuality)
+    const prepared =
+      mediaType === 'video' && quality !== MEDIA_QUALITY_ORIGINAL
+        ? await prepareChatVideoForUpload(file)
+        : file
+    const mimeType = prepared.type || baseMimeType
+    const fileName =
+      (prepared !== file && prepared.name) ||
+      meta.fileName ||
+      prepared.name ||
+      'archivo'
     const attachmentUrl =
       mediaType === 'video'
-        ? await uploadChatVideo(userId, conversationId, file)
+        ? await uploadChatVideo(userId, conversationId, prepared)
         : await uploadChatFile(userId, conversationId, file)
-    return createFileMessage(conversationId, userId, {
+    const row = await createFileMessage(conversationId, userId, {
       attachmentUrl,
       body: item.text || (mediaType === 'video' ? 'Vídeo' : 'Archivo'),
       fileName,
@@ -1128,13 +1569,15 @@ async function submitQueuedMessage(item, file, userId) {
       forwardQuote,
       album: albumFromStatusMeta(meta),
     })
+    return { row, file: prepared }
   }
 
-  return sendTextMessage(conversationId, userId, item.text, {
+  const row = await sendTextMessage(conversationId, userId, item.text, {
     replyToId,
     forwarded,
     forwardQuote,
   })
+  return { row, file: null }
 }
 
 /**
@@ -1254,6 +1697,9 @@ function sameStoreList(next, previous) {
       current.bannerOriginal === store.bannerOriginal &&
       sameFraming(current.bannerFraming, store.bannerFraming) &&
       current.online === store.online &&
+      current.presenceState === store.presenceState &&
+      (store.presenceState === PRESENCE_ACTIVE ||
+        current.lastSeen === store.lastSeen) &&
       current.presenceNote === store.presenceNote &&
       current.phrase === store.phrase &&
       current.lastSeen === store.lastSeen &&
@@ -1311,6 +1757,24 @@ function sameStatusList(next, previous) {
   }
 
   return true
+}
+
+function applyStatusReactionOptimistic(current, reaction) {
+  const next = {
+    ...EMPTY_STATUS_REACTIONS,
+    ...(current ?? {}),
+    like: Math.max(0, Number(current?.like) || 0),
+    love: Math.max(0, Number(current?.love) || 0),
+    funny: Math.max(0, Number(current?.funny) || 0),
+    wow: Math.max(0, Number(current?.wow) || 0),
+    mine: current?.mine ?? null,
+  }
+
+  if (next.mine === reaction) return next
+  if (next.mine) next[next.mine] = Math.max(0, next[next.mine] - 1)
+  next[reaction] = Math.max(0, Number(next[reaction]) || 0) + 1
+  next.mine = reaction
+  return next
 }
 
 const BASE_NAVIGATION = {
@@ -1422,6 +1886,7 @@ export function AppProvider({ children, authUser = null }) {
     }
   }, [auth.profile, auth.isDev, authUser, localCurrentUser])
 
+  const [ownPresenceState, setOwnPresenceState] = useState(PRESENCE_ACTIVE)
   const [themeId, setThemeId] = useState(getInitialThemeId)
   const themeChannelRef = useRef(null)
   const themePushRef = useRef('')
@@ -1433,6 +1898,7 @@ export function AppProvider({ children, authUser = null }) {
   // lee de forma sincrónica para pintar contactos, chats y estados en el primer
   // render; IndexedDB completa la hidratación justo después.
   const cacheUserId = remoteUserId ?? currentUser.id
+  const alertUserId = remoteUserId ?? currentUser.id ?? 'local'
   const [bootCache] = useState(() => {
     const snapshot = readCachedSnapshotSync(cacheUserId)
     const pending = readPendingMessagesSync(cacheUserId)
@@ -1446,7 +1912,7 @@ export function AppProvider({ children, authUser = null }) {
 
     const baseConversations = snapshot
       ? attachPendingToConversations(
-          snapshot.conversations ?? [],
+          (snapshot.conversations ?? []).map(withNormalizedMessages),
           pending,
         )
       : isRemoteChat
@@ -1494,8 +1960,8 @@ export function AppProvider({ children, authUser = null }) {
     return isRemoteChat ? [] : INITIAL_STATUSES
   })
   // En modo de prueba las reacciones y vistas viven en memoria para poder
-  // probar toda la experiencia sin base de datos.
-  const [, setLocalStatusReactions] = useState({})
+  // probar toda la experiencia sin base de datos. En remoto las reacciones se
+  // cachean por estado y se notifican solo a los suscriptores de ese estado.
   const [, setLocalStatusViewers] = useState({})
   const [seenStatusIds, setSeenStatusIds] = useState(getInitialSeenStatusIds)
   const [showStatusSlider, setShowStatusSlider] = useState(true)
@@ -1524,7 +1990,9 @@ export function AppProvider({ children, authUser = null }) {
   })
   const [followNotice, setFollowNotice] = useState(null)
   const [blockedUsers, setBlockedUsers] = useState(() => {
-    if (cachedSnapshot) return cachedSnapshot.follow?.blocked ?? []
+    if (cachedSnapshot) {
+      return normalizeCachedBlockedUsers(cachedSnapshot.follow?.blocked)
+    }
     return isRemoteChat ? [] : getInitialBlockedUsers(localCurrentUser.id)
   })
   const [chatDecorations, setChatDecorations] = useState(() =>
@@ -1786,12 +2254,14 @@ export function AppProvider({ children, authUser = null }) {
   const notificationOpenRef = useRef(null)
   const viewedStatusIdsRef = useRef(new Set())
   const localStatusReactionsRef = useRef({})
-  const statusReactionBusyRef = useRef(new Set())
+  const statusReactionConfirmedRef = useRef(new Map())
+  const statusReactionSyncRef = useRef(new Map())
+  const statusReactionVersionRef = useRef(new Map())
+  const statusReactionListenersRef = useRef(new Map())
   const localStatusViewersRef = useRef({})
   const nudgeSeenRef = useRef(new Set())
   const activitySeenRef = useRef(new Set())
   const activityTimerRef = useRef(0)
-  const nudgeTimerRef = useRef(0)
   const nudgeBannerTimerRef = useRef(0)
   const lastNudgeSentAtRef = useRef(0)
   // En Android, document.visibilityState puede seguir en «visible» con la
@@ -1799,9 +2269,16 @@ export function AppProvider({ children, authUser = null }) {
   // plano, así que lo usamos para no duplicar avisos.
   const nativeAppActiveRef = useRef(true)
   const messageSoundRef = useRef(new Set())
-  const messageSoundTimerRef = useRef(0)
+  const lastAlertedTsRef = useRef({ userId: '', value: 0 })
+  const appliedClockOffsetRef = useRef(null)
   const followSignatureRef = useRef('')
-  const followSeenRef = useRef(new Set())
+  const followSeenRef = useRef(
+    new Set(
+      (bootCache.snapshot?.follow?.requests ?? [])
+        .map((request) => request?.id)
+        .filter((id) => typeof id === 'string' && id),
+    ),
+  )
   const blockedUserIdsRef = useRef(new Set())
   const mutedConversationIdsRef = useRef(new Set())
   const chatOriginRef = useRef(null)
@@ -1824,6 +2301,199 @@ export function AppProvider({ children, authUser = null }) {
   const statusesPromiseRef = useRef(null)
   const initialSyncDoneRef = useRef(false)
   const [realtimeKey, setRealtimeKey] = useState(0)
+
+  const getLastAlertedTs = useCallback(() => {
+    const state = lastAlertedTsRef.current
+    if (state.userId !== alertUserId) {
+      state.userId = alertUserId
+      state.value = readLastAlertedTs(alertUserId)
+    }
+    return state.value
+  }, [alertUserId])
+
+  const recordLastAlertedTs = useCallback(
+    (timestamp) => {
+      const state = lastAlertedTsRef.current
+      if (state.userId !== alertUserId) {
+        state.userId = alertUserId
+        state.value = readLastAlertedTs(alertUserId)
+      }
+      const value = firstTimestamp(timestamp) || getServerNow()
+      if (value > state.value) {
+        state.value = value
+        writeLastAlertedTs(alertUserId, value)
+      }
+    },
+    [alertUserId],
+  )
+
+  const applyServerClockOffset = useCallback(() => {
+    const offset = getClockOffset()
+    if (offset === appliedClockOffsetRef.current) return
+    appliedClockOffsetRef.current = offset
+    setNativeClockOffset(offset).catch(() => {})
+    persistSharedClockOffset(offset)
+  }, [])
+
+  // Latido de presencia: activo mientras la app está en primer plano, se
+  // detiene al pasar a segundo plano y aplica un TTL corto para que un cierre
+  // forzado no deje el contacto «en línea» de forma fantasma.
+  useEffect(() => {
+    let active = true
+    let appListener = null
+    let heartbeatTimer = 0
+    let lastState = ''
+    let lastSentAt = 0
+    const nativePlatform = Capacitor.isNativePlatform()
+
+    function isForeground() {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState !== 'visible'
+      ) {
+        return false
+      }
+      if (nativePlatform && !nativeAppActiveRef.current) return false
+      return true
+    }
+
+    function sendPresence(nextState, { force = false } = {}) {
+      if (!active) return
+
+      const now = Date.now()
+      if (
+        nextState === lastState &&
+        nextState !== PRESENCE_ACTIVE &&
+        now - lastSentAt < 1200
+      ) {
+        return
+      }
+      if (
+        !force &&
+        nextState === PRESENCE_ACTIVE &&
+        nextState === lastState &&
+        now - lastSentAt < PRESENCE_HEARTBEAT_MS - 3000
+      ) {
+        return
+      }
+
+      lastState = nextState
+      lastSentAt = now
+      setOwnPresenceState((previous) =>
+        previous === nextState ? previous : nextState,
+      )
+
+      if (!remoteUserId) return
+
+      syncOwnPresence(remoteUserId, nextState)
+        .then((result) => {
+          if (!active || !result) return
+          patchAuthProfile?.({
+            presence_state: result.state,
+            last_seen_at: result.lastSeenAt,
+          })
+        })
+        .catch(() => {})
+    }
+
+    function stopHeartbeat() {
+      if (!heartbeatTimer) return
+      window.clearInterval(heartbeatTimer)
+      heartbeatTimer = 0
+    }
+
+    function startHeartbeat() {
+      if (heartbeatTimer || !active) return
+      heartbeatTimer = window.setInterval(() => {
+        if (!active) return
+        if (!isForeground()) {
+          stopHeartbeat()
+          sendPresence(PRESENCE_BACKGROUND)
+          return
+        }
+        sendPresence(PRESENCE_ACTIVE, { force: true })
+      }, PRESENCE_HEARTBEAT_MS)
+    }
+
+    function enterForeground() {
+      if (!active || !isForeground()) return
+      sendPresence(PRESENCE_ACTIVE, { force: true })
+      startHeartbeat()
+    }
+
+    function enterBackground() {
+      stopHeartbeat()
+      sendPresence(PRESENCE_BACKGROUND, { force: true })
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') enterForeground()
+      else enterBackground()
+    }
+
+    function handleFocus() {
+      enterForeground()
+    }
+
+    function handleBlur() {
+      if (!nativePlatform) enterBackground()
+    }
+
+    function handleOnline() {
+      if (isForeground()) enterForeground()
+      else enterBackground()
+    }
+
+    function handlePageHide() {
+      // En web/escritorio, cerrar la pestaña o ventana sí es un cierre real.
+      // En Android el paso a segundo plano se gestiona con appStateChange.
+      if (nativePlatform) return
+      stopHeartbeat()
+      sendPresence(PRESENCE_OFFLINE, { force: true })
+    }
+
+    const cancelIdle = scheduleIdle(
+      () => {
+        if (!active) return
+        if (isForeground()) enterForeground()
+        else enterBackground()
+      },
+      { delay: 250, timeout: 1200 },
+    )
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('focus', handleFocus)
+    window.addEventListener('blur', handleBlur)
+    window.addEventListener('online', handleOnline)
+    if (!nativePlatform) {
+      window.addEventListener('pagehide', handlePageHide)
+    }
+
+    if (nativePlatform) {
+      CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        nativeAppActiveRef.current = Boolean(isActive)
+        if (isActive) enterForeground()
+        else enterBackground()
+      }).then((handle) => {
+        if (active) appListener = handle
+        else handle.remove()
+      })
+    }
+
+    return () => {
+      active = false
+      cancelIdle()
+      stopHeartbeat()
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      window.removeEventListener('focus', handleFocus)
+      window.removeEventListener('blur', handleBlur)
+      window.removeEventListener('online', handleOnline)
+      if (!nativePlatform) {
+        window.removeEventListener('pagehide', handlePageHide)
+      }
+      appListener?.remove()
+    }
+  }, [patchAuthProfile, remoteUserId])
 
   useEffect(() => {
     remoteConversationIdsRef.current = new Set(
@@ -2301,7 +2971,7 @@ export function AppProvider({ children, authUser = null }) {
       }
 
       if (Array.isArray(follow.blocked)) {
-        setBlockedUsers(follow.blocked)
+        setBlockedUsers(normalizeCachedBlockedUsers(follow.blocked))
       }
     }
   }, [])
@@ -2445,6 +3115,10 @@ export function AppProvider({ children, authUser = null }) {
   const mergeRemoteStores = useCallback(
     (chatProfiles, graph) => {
       const byId = new Map()
+      const previousById = new Map(
+        (storesRef.current ?? []).map((store) => [store.id, store]),
+      )
+      const hasGraphStates = graph?.stateByUserId instanceof Map
 
       function addProfile(profile) {
         if (!profile?.id || profile.id === remoteUserId) return
@@ -2452,10 +3126,22 @@ export function AppProvider({ children, authUser = null }) {
         const contact = mapProfileToContact(profile)
         if (!contact) return
 
-        const state = graph?.stateByUserId?.get(profile.id)?.state
+        // Si el grafo de seguimiento falló o no vino en esta respuesta no se
+        // inventa una relación «none»: se conserva la última conocida. Así un
+        // fallo parcial de red no convierte chats válidos en «Vetados».
+        const state = hasGraphStates
+          ? graph.stateByUserId.get(profile.id)?.state
+          : null
+        const previousConnection = normalizeConnectionState(
+          previousById.get(contact.id)?.connection,
+        )
+        const connection = hasGraphStates
+          ? (normalizeConnectionState(state) ?? CONNECTION.none)
+          : (previousConnection ?? CONNECTION.accepted)
+
         byId.set(contact.id, {
           ...contact,
-          connection: state ?? CONNECTION.none,
+          connection,
         })
       }
 
@@ -2480,13 +3166,22 @@ export function AppProvider({ children, authUser = null }) {
     (graph) => {
       if (!graph) return
 
-      const blockedIds = graph.blockedIds ?? new Set()
+      const blockedIds =
+        graph.blockedIds instanceof Set ? graph.blockedIds : new Set()
       const blockedList = (graph.blocked ?? [])
-        .filter((row) => row?.id && row.id !== remoteUserId)
+        .filter(
+          (row) =>
+            typeof row?.id === 'string' &&
+            row.id &&
+            row.id !== remoteUserId &&
+            blockedIds.has(row.id),
+        )
         .map((row) => {
           const contact = row.profile ? mapProfileToContact(row.profile) : null
+          const source = contact ?? { id: row.id, name: 'Contacto bloqueado' }
           return normalizeBlockedContact(
-            contact ?? { id: row.id, name: 'Contacto bloqueado' },
+            { ...source, id: row.id },
+            { confirmed: true },
           )
         })
         .filter(Boolean)
@@ -2551,23 +3246,34 @@ export function AppProvider({ children, authUser = null }) {
       if (!userId) return Promise.reject(new Error('Sin sesión activa.'))
 
       if (!remoteChatsPromiseRef.current) {
+        const clockTask = syncServerClock().catch(() => getClockOffset())
         const task = Promise.all([
           fetchDirectConversations(userId),
           fetchSharedFollowGraph(userId).catch(() => null),
+          clockTask,
         ])
-          .then(([chatData, graph]) => ({ chatData, graph }))
+          .then(([chatData, graph]) => {
+            applyServerClockOffset()
+            return { chatData, graph }
+          })
           .finally(() => {
             if (remoteChatsPromiseRef.current === task) {
               remoteChatsPromiseRef.current = null
             }
           })
 
+        // Si la carga de chats falla antes que el reloj, igualmente aplicamos
+        // el offset cuando llegue la respuesta del servidor.
+        clockTask
+          .then(() => applyServerClockOffset())
+          .catch(() => {})
+
         remoteChatsPromiseRef.current = task
       }
 
       return remoteChatsPromiseRef.current
     },
-    [fetchSharedFollowGraph],
+    [applyServerClockOffset, fetchSharedFollowGraph],
   )
 
   const refreshFollows = useCallback(async () => {
@@ -2802,28 +3508,32 @@ export function AppProvider({ children, authUser = null }) {
     [cacheUserId, currentUser.id, remoteUserId],
   )
 
-  const triggerNudge = useCallback((message) => {
+  const triggerNudge = useCallback((message, { live = false } = {}) => {
     if (!message?.id) return
-    if (nudgeSeenRef.current.has(message.id)) return
 
     const senderId = message.senderId ?? message.sender_id
+    const ownId = remoteUserId ?? currentUser.id
     const conversationId =
       message.conversationId ?? message.conversation_id ?? null
+    const eventTs = messageAlertTime(message)
 
-    // Un zumbido enviado desde esta misma cuenta nunca debe sonar en el
-    // teléfono que lo envía, y uno de alguien bloqueado no se avisa.
-    if (senderId && senderId === remoteUserId) return
-    if (senderId && blockedUserIdsRef.current.has(senderId)) return
+    // En vivo (Realtime) manda el ID único y el remitente válido; los flujos
+    // de sincronización/FCM sí exigen timestamp reciente y marca de agua.
+    if (!isValidIncomingSenderId(senderId, ownId)) return
+    if (!live && !isFreshAlertMessage(message)) return
+    if (
+      shouldSkipByWatermark(eventTs, getLastAlertedTs(), { bypass: live })
+    ) {
+      return
+    }
+    if (nudgeSeenRef.current.has(message.id)) return
+    if (blockedUserIdsRef.current.has(senderId)) return
     if (conversationId && mutedConversationIdsRef.current.has(conversationId)) {
       return
     }
 
-    nudgeSeenRef.current.add(message.id)
-
-    window.clearTimeout(nudgeTimerRef.current)
-    nudgeTimerRef.current = window.setTimeout(() => {
-      nudgeSeenRef.current.clear()
-    }, 60_000)
+    markSeenBounded(nudgeSeenRef.current, message.id)
+    recordLastAlertedTs(eventTs)
 
     // Los zumbidos desactivados desde Herramientas no suenan ni vibran.
     if (!nudgesEnabled) return
@@ -2880,7 +3590,13 @@ export function AppProvider({ children, authUser = null }) {
     nudgeBannerTimerRef.current = window.setTimeout(() => {
       setNudgeNotice(null)
     }, 8000)
-  }, [nudgesEnabled, remoteUserId])
+  }, [
+    currentUser.id,
+    getLastAlertedTs,
+    nudgesEnabled,
+    recordLastAlertedTs,
+    remoteUserId,
+  ])
 
   /**
    * Indica si la persona ya está dentro del chat del remitente, que es el
@@ -2982,109 +3698,153 @@ export function AppProvider({ children, authUser = null }) {
   )
 
   /** Aviso y bip para mensajes recibidos; nunca para los enviados. */
-  const playIncomingMessageSound = useCallback((message) => {
-    const messageId =
-      typeof message === 'string' ? message : message?.id ?? null
+  const playIncomingMessageSound = useCallback(
+    (message, { skipFreshnessCheck = false, live = false } = {}) => {
+      if (!message || typeof message !== 'object') return
 
-    if (!messageId || messageSoundRef.current.has(messageId)) return
+      const messageId = message.id ?? null
+      const senderId = message.senderId ?? message.sender_id ?? null
+      const conversationId =
+        message.conversationId ?? message.conversation_id ?? null
+      const ownId = remoteUserId ?? currentUser.id
+      const eventTs = messageAlertTime(message)
 
-    messageSoundRef.current.add(messageId)
-
-    const isObject = typeof message === 'object'
-    const senderId = isObject
-      ? message.senderId ?? message.sender_id
-      : null
-    const conversationId = isObject
-      ? message.conversationId ?? message.conversation_id
-      : null
-
-    // Los mensajes de contactos bloqueados no generan aviso ni sonido.
-    if (senderId && blockedUserIdsRef.current.has(senderId)) return
-
-    // Los chats silenciados no suenan ni muestran avisos.
-    if (conversationId && mutedConversationIdsRef.current.has(conversationId)) {
-      return
-    }
-
-    const sender = storesRef.current.find((item) => item.id === senderId)
-    const statusMeta =
-      isObject && message.statusMeta && typeof message.statusMeta === 'object'
-        ? message.statusMeta
-        : null
-    const senderName =
-      sender?.name?.trim() ||
-      String(statusMeta?.actorName ?? '').trim() ||
-      'Alguien'
-    const preview = isObject
-      ? incomingMessagePreview(message)
-      : 'Nuevo mensaje'
-
-    const appVisible = isNativeApp
-      ? nativeAppActiveRef.current && document.visibilityState === 'visible'
-      : document.visibilityState === 'visible' && document.hasFocus()
-
-    // Con Fiun en segundo plano, la notificación push nativa ya muestra el
-    // aviso, hace vibrar y suena; la WebView no debe duplicarlo.
-    if (isNativeApp && !appVisible) return
-
-    const viewingConversation = isViewingChatWith({
-      conversationId,
-      senderId,
-    })
-
-    // Dentro del chat del remitente el tono es más suave y no hay banner.
-    playReceiveBeep(appVisible && viewingConversation ? 0.38 : 1)
-
-    if (appVisible && !viewingConversation) {
-      showToast(`${senderName}: ${preview}`)
-    }
-
-    if (!appVisible) {
-      const messageNotificationId = isObject ? message.id : null
+      // Sin ID único, remitente válido distinto al propio o timestamp reciente
+      // no se dispara ningún sonido ni aviso.
+      if (!messageId) return
+      if (!isValidIncomingSenderId(senderId, ownId)) return
+      if (!skipFreshnessCheck && !isFreshAlertMessage(message)) return
       if (
-        showMessageNotification(senderName, preview, {
-          tag: conversationId
-            ? `fiun-message-${conversationId}`
-            : 'fiun-message',
-          onClick: () =>
-            notificationOpenRef.current?.({
-              conversationId,
-              senderId,
-              senderName,
-              messageId: messageNotificationId,
-              type: 'message',
-              kind: isObject ? (message.kind ?? 'text') : 'text',
-              attachmentUrl: isObject
-                ? (message.attachmentUrl ?? message.attachment_url ?? '')
-                : '',
-              audioDurationMs: isObject
-                ? (message.audioDurationMs ??
-                  message.attachment_duration_ms ??
-                  0)
-                : 0,
-              statusMeta: isObject
-                ? (message.statusMeta ?? message.status_meta ?? null)
-                : null,
-              replyToId: isObject
-                ? (message.replyToId ?? message.reply_to_id ?? null)
-                : null,
-              sentAt: isObject
-                ? (message.sentAt ?? message.created_at ?? '')
-                : '',
-              body: preview,
-              at: Date.now(),
-            }),
-        })
+        shouldSkipByWatermark(eventTs, getLastAlertedTs(), { bypass: live })
       ) {
-        wakeScreenForNudge()
+        return
       }
-    }
+      if (messageSoundRef.current.has(messageId)) return
 
-    window.clearTimeout(messageSoundTimerRef.current)
-    messageSoundTimerRef.current = window.setTimeout(() => {
-      messageSoundRef.current.clear()
-    }, 120_000)
-  }, [isViewingChatWith, showToast])
+      // Los mensajes de contactos bloqueados no generan aviso ni sonido.
+      if (blockedUserIdsRef.current.has(senderId)) return
+
+      // Los chats silenciados no suenan ni muestran avisos.
+      if (
+        conversationId &&
+        mutedConversationIdsRef.current.has(conversationId)
+      ) {
+        return
+      }
+
+      markSeenBounded(messageSoundRef.current, messageId)
+      recordLastAlertedTs(eventTs)
+
+      const sender = storesRef.current.find((item) => item.id === senderId)
+      const statusMeta =
+        message.statusMeta && typeof message.statusMeta === 'object'
+          ? message.statusMeta
+          : null
+      const senderName =
+        sender?.name?.trim() ||
+        String(statusMeta?.actorName ?? '').trim() ||
+        'Alguien'
+      const preview = incomingMessagePreview(message)
+
+      const appVisible = isNativeApp
+        ? nativeAppActiveRef.current && document.visibilityState === 'visible'
+        : document.visibilityState === 'visible' && document.hasFocus()
+
+      // Con Fiun en segundo plano se delega en el aviso nativo: su canal de
+      // alta importancia reproduce sonido y vibración aunque la WebView no
+      // esté en primer plano. FCM y esta llamada comparten el deduplicado por
+      // id para no mostrar dos avisos.
+      if (isNativeApp && !appVisible) {
+        const reaction =
+          message.kind === 'status_reaction'
+            ? String(statusMeta?.reaction ?? '')
+            : ''
+        const dedupeId =
+          reaction && messageId ? `${messageId}:${reaction}` : messageId
+
+        notifyNativeMessage({
+          senderName,
+          body: preview,
+          messageId,
+          conversationId: conversationId || '',
+          senderId: senderId || '',
+          dedupeId,
+          data: {
+            message_kind: message.kind || 'text',
+            kind: message.kind || 'text',
+            attachment_url:
+              message.attachmentUrl ?? message.attachment_url ?? '',
+            attachment_duration_ms: String(
+              Math.max(
+                0,
+                Number(
+                  message.audioDurationMs ??
+                    message.attachment_duration_ms ??
+                    0,
+                ) || 0,
+              ),
+            ),
+            reply_to_id: message.replyToId ?? message.reply_to_id ?? '',
+            status_meta: statusMeta ? JSON.stringify(statusMeta) : '',
+            sent_at: message.sentAt ?? message.created_at ?? '',
+          },
+        }).catch(() => {})
+        return
+      }
+
+      const viewingConversation = isViewingChatWith({
+        conversationId,
+        senderId,
+      })
+
+      // Dentro del chat del remitente el tono es más suave y no hay banner.
+      playReceiveBeep(appVisible && viewingConversation ? 0.38 : 1)
+
+      if (appVisible && !viewingConversation) {
+        showToast(`${senderName}: ${preview}`)
+      }
+
+      if (!appVisible) {
+        if (
+          showMessageNotification(senderName, preview, {
+            tag: conversationId
+              ? `fiun-message-${conversationId}`
+              : 'fiun-message',
+            onClick: () =>
+              notificationOpenRef.current?.({
+                conversationId,
+                senderId,
+                senderName,
+                messageId,
+                type: 'message',
+                kind: message.kind ?? 'text',
+                attachmentUrl:
+                  message.attachmentUrl ?? message.attachment_url ?? '',
+                audioDurationMs:
+                  message.audioDurationMs ??
+                  message.attachment_duration_ms ??
+                  0,
+                statusMeta: message.statusMeta ?? message.status_meta ?? null,
+                replyToId: message.replyToId ?? message.reply_to_id ?? null,
+                sentAt: message.sentAt ?? message.created_at ?? '',
+                body: preview,
+                at: Date.now(),
+              }),
+          })
+        ) {
+          wakeScreenForNudge()
+        }
+      }
+    },
+    [
+      currentUser.id,
+      getLastAlertedTs,
+      isViewingChatWith,
+      recordLastAlertedTs,
+      remoteUserId,
+      showToast,
+    ],
+  )
 
   /**
    * Si la notificación push nativa recibió el zumbido con la app cerrada, al
@@ -3099,9 +3859,19 @@ export function AppProvider({ children, authUser = null }) {
       if (!pending?.nudgeId) return
 
       const at = Number(pending.at) || 0
-      if (at > 0 && Date.now() - at > 60_000) return
+      if (at > 0 && Date.now() - at > ALERT_FRESH_MS) return
+
+      const pendingTs = firstTimestamp(pending.sentAt)
+      if (
+        pendingTs > 0 &&
+        (!isFreshAlertTimestamp(pendingTs) ||
+          shouldSkipByWatermark(pendingTs, getLastAlertedTs()))
+      ) {
+        return
+      }
 
       const ownId = remoteUserId ?? currentUser.id
+      const validSender = isValidIncomingSenderId(pending.senderId, ownId)
       const alreadyPresent = conversationsRef.current.some((conversation) =>
         conversation.messages.some((message) => message.id === pending.nudgeId),
       )
@@ -3125,8 +3895,8 @@ export function AppProvider({ children, authUser = null }) {
         if (
           resolved &&
           !alreadyPresent &&
-          pending.senderId &&
-          pending.senderId !== ownId
+          validSender &&
+          !blockedUserIdsRef.current.has(pending.senderId)
         ) {
           publishIncomingChatMessage(
             resolved.conversationId,
@@ -3136,9 +3906,18 @@ export function AppProvider({ children, authUser = null }) {
         }
       }
 
+      if (!validSender) return
+      if (blockedUserIdsRef.current.has(pending.senderId)) return
+      if (
+        pending.conversationId &&
+        mutedConversationIdsRef.current.has(pending.conversationId)
+      ) {
+        return
+      }
       if (nudgeSeenRef.current.has(pending.nudgeId)) return
 
-      nudgeSeenRef.current.add(pending.nudgeId)
+      markSeenBounded(nudgeSeenRef.current, pending.nudgeId)
+      recordLastAlertedTs(pendingTs)
 
       const viewingChat = isViewingChatFromSender(
         currentNavigationRef.current,
@@ -3153,10 +3932,6 @@ export function AppProvider({ children, authUser = null }) {
         // El sonido y la vibración ya los ejecutó el proceso nativo; al abrir
         // directamente el chat del remitente todavía debe sacudirse la pantalla.
         shakeScreen()
-        window.clearTimeout(nudgeTimerRef.current)
-        nudgeTimerRef.current = window.setTimeout(() => {
-          nudgeSeenRef.current.clear()
-        }, 60_000)
         return
       }
 
@@ -3171,15 +3946,16 @@ export function AppProvider({ children, authUser = null }) {
       nudgeBannerTimerRef.current = window.setTimeout(() => {
         setNudgeNotice(null)
       }, 8000)
-
-      window.clearTimeout(nudgeTimerRef.current)
-      nudgeTimerRef.current = window.setTimeout(() => {
-        nudgeSeenRef.current.clear()
-      }, 60_000)
     } catch {
       // El aviso nativo se reintenta al volver a la app.
     }
-  }, [commitTargetToState, currentUser.id, remoteUserId])
+  }, [
+    commitTargetToState,
+    currentUser.id,
+    getLastAlertedTs,
+    recordLastAlertedTs,
+    remoteUserId,
+  ])
 
   /** Aplica al instante un mensaje/zumbido que entra por FCM con Fiun abierta. */
   const applyNativeChatEvent = useCallback(
@@ -3190,8 +3966,25 @@ export function AppProvider({ children, authUser = null }) {
         return
       }
 
-      const isOwn =
-        Boolean(target.senderId) && target.senderId === remoteUserId
+      const ownId = remoteUserId ?? currentUser.id
+      const isOwn = Boolean(target.senderId) && target.senderId === ownId
+      const validSender = isValidIncomingSenderId(target.senderId, ownId)
+      const isStatusReaction =
+        target.kind === 'status_reaction' ||
+        target.type === 'status_reaction'
+      const isChatEvent =
+        target.type !== 'follow_request' && target.type !== 'status_activity'
+      // Las reacciones a estados se actualizan sobre un mensaje antiguo: para
+      // ese caso la frescura se mide por la recepción local del evento, no por
+      // el `created_at` original del mensaje.
+      const freshEvent = isStatusReaction
+        ? isFreshLocalTimestamp(target.at) || isFreshAlertMessage(target)
+        : isFreshAlertMessage(target)
+      const ignoredByWatermark = shouldSkipByWatermark(
+        messageAlertTime(target),
+        getLastAlertedTs(),
+        { bypass: isStatusReaction },
+      )
       const alreadyPresent =
         Boolean(target.messageId) &&
         conversationsRef.current.some((conversation) =>
@@ -3202,12 +3995,18 @@ export function AppProvider({ children, authUser = null }) {
       const resolved = commitTargetToState(target)
       if (!resolved) return
 
-      if (
+      const canAlert =
         !isOwn &&
+        validSender &&
+        isChatEvent &&
+        freshEvent &&
+        !ignoredByWatermark &&
+        !blockedUserIdsRef.current.has(target.senderId)
+
+      if (
+        canAlert &&
         !alreadyPresent &&
-        target.messageId &&
-        target.type !== 'follow_request' &&
-        target.type !== 'status_activity'
+        target.messageId
       ) {
         publishIncomingChatMessage(
           resolved.conversationId,
@@ -3216,27 +4015,43 @@ export function AppProvider({ children, authUser = null }) {
         )
       }
 
-      if (!isOwn && target.type !== 'follow_request' && target.type !== 'status_activity') {
+      if (canAlert) {
         if (target.kind === 'nudge') {
-          triggerNudge({
-            id: target.messageId,
-            senderId: target.senderId,
-            conversationId: resolved.conversationId,
-            kind: 'nudge',
-          })
-        } else {
-          const message =
-            resolved.message ||
-            notificationTargetMessage(target, remoteUserId ?? currentUser.id)
-          if (message) {
-            playIncomingMessageSound({
-              ...message,
-              id:
-                target.dedupeId && target.dedupeId !== message.id
-                  ? target.dedupeId
-                  : message.id,
+          if (!alreadyPresent) {
+            triggerNudge({
+              id: target.messageId,
+              senderId: target.senderId,
               conversationId: resolved.conversationId,
+              kind: 'nudge',
+              sentAt: target.sentAt,
+              at: target.at,
             })
+          }
+        } else {
+          const shouldAlert = isStatusReaction
+            ? Boolean(target.dedupeId)
+            : !alreadyPresent
+          if (shouldAlert) {
+            const message =
+              resolved.message ||
+              notificationTargetMessage(target, ownId)
+            if (message) {
+              playIncomingMessageSound(
+                {
+                  ...message,
+                  id:
+                    target.dedupeId && target.dedupeId !== message.id
+                      ? target.dedupeId
+                      : message.id,
+                  conversationId: resolved.conversationId,
+                  sentAt: message.sentAt || target.sentAt,
+                },
+                {
+                  skipFreshnessCheck: isStatusReaction,
+                  live: isStatusReaction,
+                },
+              )
+            }
           }
         }
 
@@ -3248,6 +4063,7 @@ export function AppProvider({ children, authUser = null }) {
     [
       commitTargetToState,
       currentUser.id,
+      getLastAlertedTs,
       playIncomingMessageSound,
       remoteUserId,
       triggerNudge,
@@ -3264,6 +4080,7 @@ export function AppProvider({ children, authUser = null }) {
       const events = Array.isArray(result?.events) ? result.events : []
       if (events.length === 0) return
 
+      const ownId = remoteUserId ?? currentUser.id
       for (const rawEvent of events) {
         const target = normalizeNotificationTarget(rawEvent)
         if (!target) continue
@@ -3271,8 +4088,19 @@ export function AppProvider({ children, authUser = null }) {
           continue
         }
         const isOwn =
-          Boolean(target.senderId) &&
-          target.senderId === (remoteUserId ?? currentUser.id)
+          Boolean(target.senderId) && target.senderId === ownId
+        const validSender = isValidIncomingSenderId(target.senderId, ownId)
+        const isStatusReaction =
+          target.kind === 'status_reaction' ||
+          target.type === 'status_reaction'
+        const freshEvent = isStatusReaction
+          ? isFreshLocalTimestamp(target.at) || isFreshAlertMessage(target)
+          : isFreshAlertMessage(target)
+        const ignoredByWatermark = shouldSkipByWatermark(
+          messageAlertTime(target),
+          getLastAlertedTs(),
+          { bypass: isStatusReaction },
+        )
         const alreadyPresent =
           Boolean(target.messageId) &&
           conversationsRef.current.some((conversation) =>
@@ -3284,6 +4112,9 @@ export function AppProvider({ children, authUser = null }) {
         if (
           resolved &&
           !isOwn &&
+          validSender &&
+          freshEvent &&
+          !ignoredByWatermark &&
           !alreadyPresent &&
           target.messageId &&
           target.type !== 'follow_request' &&
@@ -3299,7 +4130,12 @@ export function AppProvider({ children, authUser = null }) {
     } catch {
       // El aviso se mantiene en la cola nativa para el próximo intento.
     }
-  }, [commitTargetToState, currentUser.id, remoteUserId])
+  }, [
+    commitTargetToState,
+    currentUser.id,
+    getLastAlertedTs,
+    remoteUserId,
+  ])
 
   useEffect(() => {
     if (!isNativeApp) return undefined
@@ -3348,7 +4184,6 @@ export function AppProvider({ children, authUser = null }) {
   const refreshRemoteChats = useCallback(
     async ({ silent = true } = {}) => {
       if (!remoteUserId) return
-      const refreshStartedAt = Date.now()
 
       try {
         const { chatData, graph } = await loadRemoteSnapshot(remoteUserId)
@@ -3370,34 +4205,46 @@ export function AppProvider({ children, authUser = null }) {
           setStores(nextStores)
         }
 
-        const incomingNudges = []
-        const incomingMessages = []
+        const incomingAlerts = []
+        const ownId = remoteUserId ?? currentUser.id
+        const alertNow = getServerNow()
+        const lastAlertedTs = getLastAlertedTs()
 
         for (const conversation of chatData.conversations) {
           for (const message of conversation.messages) {
             if (
+              !message?.id ||
               knownIds.has(message.id) ||
-              message.senderId === remoteUserId ||
-              blockedUserIdsRef.current.has(message.senderId)
+              !isValidIncomingSenderId(message.senderId, ownId) ||
+              blockedUserIdsRef.current.has(message.senderId) ||
+              !isFreshAlertMessage(message, alertNow) ||
+              shouldSkipByWatermark(
+                messageAlertTime(message),
+                lastAlertedTs,
+              )
             ) {
               continue
             }
 
-            if (message.kind === 'nudge') {
-              incomingNudges.push({
+            // `mapMessage` no incluye la conversación; la añadimos para que
+            // el aviso pueda saber si ese chat ya está abierto.
+            incomingAlerts.push({
+              nudge: message.kind === 'nudge',
+              message: {
                 ...message,
                 conversationId: conversation.id,
-              })
-            } else {
-              // `mapMessage` no incluye la conversación; la añadimos para que
-              // el aviso pueda saber si ese chat ya está abierto.
-              incomingMessages.push({
-                ...message,
-                conversationId: conversation.id,
-              })
-            }
+              },
+            })
           }
         }
+
+        // Procesar en orden cronológico evita que un evento más nuevo suba la
+        // marca de agua antes de alertar de otro evento reciente anterior.
+        incomingAlerts.sort(
+          (first, second) =>
+            messageAlertTime(first.message) -
+            messageAlertTime(second.message),
+        )
 
         const previousConversations = conversationsRef.current
         const byId = new Map(
@@ -3500,23 +4347,16 @@ export function AppProvider({ children, authUser = null }) {
           patchCachedSnapshot(cacheUserId, { stores: nextStores })
         }
 
-        for (const message of incomingNudges) {
-          triggerNudge(message)
-          if (messageTimestamp(message) >= refreshStartedAt - 60_000) {
+        for (const entry of incomingAlerts) {
+          const message = entry.message
+          if (entry.nudge) triggerNudge(message)
+          else playIncomingMessageSound(message)
+
+          if (isFreshAlertMessage(message)) {
             publishIncomingChatMessage(
               message.conversationId,
               message.senderId,
-              'nudge',
-            )
-          }
-        }
-        for (const message of incomingMessages) {
-          playIncomingMessageSound(message)
-          if (messageTimestamp(message) >= refreshStartedAt - 60_000) {
-            publishIncomingChatMessage(
-              message.conversationId,
-              message.senderId,
-              message.kind,
+              entry.nudge ? 'nudge' : message.kind,
             )
           }
         }
@@ -3532,6 +4372,8 @@ export function AppProvider({ children, authUser = null }) {
       applyFollowGraph,
       cacheUserId,
       commitConversations,
+      currentUser.id,
+      getLastAlertedTs,
       loadRemoteSnapshot,
       mergeRemoteStores,
       playIncomingMessageSound,
@@ -3915,10 +4757,8 @@ export function AppProvider({ children, authUser = null }) {
       document.removeEventListener('visibilitychange', handleVisible)
       window.removeEventListener('focus', handleVisible)
       appListener?.remove()
-      window.clearTimeout(nudgeTimerRef.current)
       window.clearTimeout(nudgeBannerTimerRef.current)
       window.clearTimeout(activityTimerRef.current)
-      window.clearTimeout(messageSoundTimerRef.current)
     }
   }, [
     consumeNativePendingEvents,
@@ -3994,7 +4834,9 @@ export function AppProvider({ children, authUser = null }) {
         // Un contacto bloqueado no puede reactivar la conversación con avisos.
         if (blockedUserIdsRef.current.has(row.sender_id)) return
 
-        const isOwn = row.sender_id === remoteUserId
+        const ownId = remoteUserId ?? currentUser.id
+        const isOwn = row.sender_id === ownId
+        const validSender = isValidIncomingSenderId(row.sender_id, ownId)
         const message = mapMessage(row)
         const existingConversation = conversationsRef.current.find(
           (conversation) => conversation.id === row.conversation_id,
@@ -4053,7 +4895,13 @@ export function AppProvider({ children, authUser = null }) {
         }
 
         if (!isOwn) {
-          if (committed?.messageAdded) {
+          // Flujo en vivo: el ID nuevo (messageAdded) y un remitente válido
+          // bastan para avisar; no se descarta por desfase de reloj.
+          const isNewIncoming = Boolean(
+            committed?.messageAdded && validSender,
+          )
+
+          if (isNewIncoming) {
             publishIncomingChatMessage(
               row.conversation_id,
               row.sender_id,
@@ -4063,12 +4911,17 @@ export function AppProvider({ children, authUser = null }) {
 
           markConversationDelivered(row.conversation_id).catch(() => {})
 
-          if (row.kind === 'nudge') triggerNudge(row)
-          else {
-            playIncomingMessageSound({
-              ...row,
-              conversationId: row.conversation_id,
-            })
+          if (isNewIncoming) {
+            if (row.kind === 'nudge') triggerNudge(row, { live: true })
+            else {
+              playIncomingMessageSound(
+                {
+                  ...row,
+                  conversationId: row.conversation_id,
+                },
+                { skipFreshnessCheck: true, live: true },
+              )
+            }
           }
         }
       },
@@ -4181,15 +5034,21 @@ export function AppProvider({ children, authUser = null }) {
         // la app abierta (con Fiun en segundo plano lo hace el push nativo).
         if (
           row.kind === 'status_reaction' &&
-          row.sender_id !== remoteUserId &&
+          isValidIncomingSenderId(
+            row.sender_id,
+            remoteUserId ?? currentUser.id,
+          ) &&
           nextReaction &&
           previousReaction !== nextReaction
         ) {
-          playIncomingMessageSound({
-            ...updatedMessage,
-            conversationId: row.conversation_id,
-            id: `${row.id}:${nextReaction}:${row.edited_at ?? ''}`,
-          })
+          playIncomingMessageSound(
+            {
+              ...updatedMessage,
+              conversationId: row.conversation_id,
+              id: `${row.id}:${nextReaction}:${row.edited_at ?? ''}`,
+            },
+            { skipFreshnessCheck: true, live: true },
+          )
         }
       },
       onReaction: ({ type, row }) => {
@@ -4280,6 +5139,7 @@ export function AppProvider({ children, authUser = null }) {
     cacheUserId,
     commitConversations,
     commitIncomingChatMessage,
+    currentUser.id,
     forgetPendingMessage,
     playIncomingMessageSound,
     realtimeKey,
@@ -4593,38 +5453,118 @@ export function AppProvider({ children, authUser = null }) {
     [currentUser, remoteUserId, statuses],
   )
 
+  const emitStatusReactions = useCallback((statusId) => {
+    const listeners = statusReactionListenersRef.current.get(statusId)
+    if (!listeners || listeners.size === 0) return
+    const snapshot = {
+      ...EMPTY_STATUS_REACTIONS,
+      ...(localStatusReactionsRef.current[statusId] ?? {}),
+    }
+    for (const listener of [...listeners]) {
+      try {
+        listener(snapshot)
+      } catch {
+        // Un oyente desmontado no debe afectar al resto.
+      }
+    }
+  }, [])
+
+  const setStatusReactionCache = useCallback(
+    (statusId, next) => {
+      const map = { ...localStatusReactionsRef.current }
+      if (next) map[statusId] = next
+      else delete map[statusId]
+      localStatusReactionsRef.current = map
+      emitStatusReactions(statusId)
+    },
+    [emitStatusReactions],
+  )
+
+  /** Suscribe el visor de un estado a sus contadores sin repintar el resto. */
+  const subscribeStatusReactions = useCallback((statusId, listener) => {
+    if (!statusId || typeof listener !== 'function') return () => {}
+    let listeners = statusReactionListenersRef.current.get(statusId)
+    if (!listeners) {
+      listeners = new Set()
+      statusReactionListenersRef.current.set(statusId, listeners)
+    }
+    listeners.add(listener)
+    listener({
+      ...EMPTY_STATUS_REACTIONS,
+      ...(localStatusReactionsRef.current[statusId] ?? {}),
+    })
+    return () => {
+      const current = statusReactionListenersRef.current.get(statusId)
+      if (!current) return
+      current.delete(listener)
+      if (current.size === 0) {
+        statusReactionListenersRef.current.delete(statusId)
+      }
+    }
+  }, [])
+
   /** Contadores de «me gusta» / «me divierte» y la reacción de esta cuenta. */
   const getStatusReactions = useCallback(
-    async (statusId) => {
+    async (statusId, { force = false } = {}) => {
       if (!statusId) return { ...EMPTY_STATUS_REACTIONS }
+      const cached = localStatusReactionsRef.current[statusId] ?? null
 
-      if (remoteUserId) {
-        try {
-          return await fetchStatusReactions(statusId, remoteUserId)
-        } catch {
-          return { ...EMPTY_STATUS_REACTIONS }
-        }
+      if (!remoteUserId) {
+        return { ...EMPTY_STATUS_REACTIONS, ...(cached ?? {}) }
       }
 
-      return (
-        localStatusReactionsRef.current[statusId] ?? {
-          ...EMPTY_STATUS_REACTIONS,
+      if (cached && !force) return { ...cached }
+
+      const versionAtStart =
+        statusReactionVersionRef.current.get(statusId) ?? 0
+      try {
+        const fresh = await fetchStatusReactions(statusId, remoteUserId)
+        // Si el usuario reaccionó mientras llegaba la respuesta, la acción
+        // optimista manda y no se pisa con datos antiguos.
+        if (
+          versionAtStart !==
+            (statusReactionVersionRef.current.get(statusId) ?? 0) ||
+          statusReactionSyncRef.current.has(statusId)
+        ) {
+          return {
+            ...EMPTY_STATUS_REACTIONS,
+            ...(localStatusReactionsRef.current[statusId] ?? fresh ?? {}),
+          }
         }
-      )
+        const normalized = { ...EMPTY_STATUS_REACTIONS, ...fresh }
+        statusReactionConfirmedRef.current.set(statusId, normalized)
+        setStatusReactionCache(statusId, normalized)
+        return normalized
+      } catch {
+        return {
+          ...EMPTY_STATUS_REACTIONS,
+          ...(localStatusReactionsRef.current[statusId] ?? {}),
+        }
+      }
     },
-    [remoteUserId],
+    [remoteUserId, setStatusReactionCache],
   )
 
   /**
-   * Guarda la reacción del usuario (una sola por estado) y la refleja como
-   * mensaje dentro del chat directo con quien publicó el estado. Si el usuario
-   * elige otro emoji se reemplaza el anterior; repetir el mismo no hace nada.
+   * Actualiza la reacción en pantalla al instante (optimista) y sincroniza con
+   * Supabase en segundo plano. Si la petición falla se revierte el estado y se
+   * muestra un aviso discreto. No recarga la lista de estados ni miniaturas.
    */
   const reactToStatus = useCallback(
-    async (statusId, reaction) => {
+    (statusId, reaction) => {
       if (!statusId || !reaction) return null
-      if (statusReactionBusyRef.current.has(statusId)) return null
-      statusReactionBusyRef.current.add(statusId)
+
+      const current = localStatusReactionsRef.current[statusId] ?? {
+        ...EMPTY_STATUS_REACTIONS,
+      }
+      const previous = { ...EMPTY_STATUS_REACTIONS, ...current }
+      if (previous.mine === reaction) return previous
+
+      const next = applyStatusReactionOptimistic(previous, reaction)
+      const nextVersion =
+        (statusReactionVersionRef.current.get(statusId) ?? 0) + 1
+      statusReactionVersionRef.current.set(statusId, nextVersion)
+      setStatusReactionCache(statusId, next)
 
       const status = statuses.find((item) => item.id === statusId) ?? null
       const authorId = getStatusAuthorId(status)
@@ -4635,46 +5575,7 @@ export function AppProvider({ children, authUser = null }) {
         reaction,
       })
 
-      try {
-        if (remoteUserId) {
-          try {
-            const current = await fetchStatusReactions(statusId, remoteUserId)
-            if (current.mine === reaction) return current
-
-            // Nunca alternamos con null: si ya había otro emoji, el upsert lo
-            // reemplaza y el trigger actualiza el mismo mensaje del chat.
-            await saveStatusReaction(statusId, remoteUserId, reaction)
-            await refreshRemoteChats({ silent: true })
-            return await fetchStatusReactions(statusId, remoteUserId)
-          } catch (error) {
-            showToast(error?.message || 'No se pudo guardar tu reacción.')
-            return null
-          }
-        }
-
-        const current = localStatusReactionsRef.current[statusId] ?? {
-          ...EMPTY_STATUS_REACTIONS,
-        }
-        const next = {
-          ...EMPTY_STATUS_REACTIONS,
-          ...current,
-          like: Math.max(0, Number(current.like) || 0),
-          love: Math.max(0, Number(current.love) || 0),
-          funny: Math.max(0, Number(current.funny) || 0),
-          wow: Math.max(0, Number(current.wow) || 0),
-          mine: current.mine ?? null,
-        }
-
-        if (next.mine === reaction) return next
-
-        if (next.mine) next[next.mine] = Math.max(0, next[next.mine] - 1)
-        next[reaction] += 1
-        next.mine = reaction
-
-        const map = { ...localStatusReactionsRef.current, [statusId]: next }
-        localStatusReactionsRef.current = map
-        setLocalStatusReactions(map)
-
+      if (!remoteUserId) {
         if (!status || !authorId || authorId === currentUser.id || !meta) {
           return next
         }
@@ -4683,8 +5584,8 @@ export function AppProvider({ children, authUser = null }) {
           status.author || 'tu contacto'
         } con ${meta.emoji} ${meta.label}`
 
-        setConversations((previous) => {
-          const existingConversation = previous.find(
+        setConversations((previousConversations) => {
+          const existingConversation = previousConversations.find(
             (conversation) => conversation.storeId === authorId,
           )
 
@@ -4724,7 +5625,7 @@ export function AppProvider({ children, authUser = null }) {
           }
 
           if (existingConversation) {
-            return previous.map((conversation) =>
+            return previousConversations.map((conversation) =>
               conversation.id === existingConversation.id
                 ? applyReactionMessage(conversation)
                 : conversation,
@@ -4737,31 +5638,125 @@ export function AppProvider({ children, authUser = null }) {
               storeId: authorId,
               messages: [],
             }),
-            ...previous,
+            ...previousConversations,
           ]
         })
 
         return next
-      } finally {
-        statusReactionBusyRef.current.delete(statusId)
       }
+
+      if (!statusReactionConfirmedRef.current.has(statusId)) {
+        statusReactionConfirmedRef.current.set(statusId, previous)
+      }
+
+      const existingSync = statusReactionSyncRef.current.get(statusId)
+      if (existingSync) {
+        existingSync.reaction = reaction
+        existingSync.version += 1
+        return next
+      }
+
+      const syncEntry = { reaction, version: 1 }
+      statusReactionSyncRef.current.set(statusId, syncEntry)
+
+      ;(async () => {
+        let desired = reaction
+        let desiredVersion = syncEntry.version
+
+        while (desired) {
+          const latestBefore = statusReactionSyncRef.current.get(statusId)
+          if (latestBefore !== syncEntry) return
+          if (
+            latestBefore.reaction !== desired ||
+            latestBefore.version !== desiredVersion
+          ) {
+            desired = latestBefore.reaction
+            desiredVersion = latestBefore.version
+            continue
+          }
+
+          try {
+            // Un solo upsert por cambio; el trigger del servidor actualiza el
+            // mensaje del chat sin bloquear la UI del visor.
+            await saveStatusReaction(statusId, remoteUserId, desired)
+          } catch (error) {
+            const latest = statusReactionSyncRef.current.get(statusId)
+            if (latest !== syncEntry) return
+            if (latest.version !== desiredVersion) {
+              // Llegó una reacción más nueva mientras fallaba la anterior: se
+              // descarta la intermedia y solo se intenta la última.
+              desired = latest.reaction
+              desiredVersion = latest.version
+              continue
+            }
+
+            statusReactionSyncRef.current.delete(statusId)
+            const confirmed =
+              statusReactionConfirmedRef.current.get(statusId) ??
+              EMPTY_STATUS_REACTIONS
+            statusReactionVersionRef.current.set(
+              statusId,
+              (statusReactionVersionRef.current.get(statusId) ?? 0) + 1,
+            )
+            setStatusReactionCache(statusId, {
+              ...EMPTY_STATUS_REACTIONS,
+              ...confirmed,
+            })
+            showToast(error?.message || 'No se pudo guardar tu reacción.')
+            return
+          }
+
+          const latest = statusReactionSyncRef.current.get(statusId)
+          if (latest !== syncEntry) return
+          if (latest.version !== desiredVersion) {
+            // La petición vieja terminó, pero ya hay una reacción más nueva en
+            // cola: no se confirma ni se pisa el estado optimista actual.
+            desired = latest.reaction
+            desiredVersion = latest.version
+            continue
+          }
+
+          statusReactionSyncRef.current.delete(statusId)
+          const displayed =
+            localStatusReactionsRef.current[statusId] ?? next
+          statusReactionConfirmedRef.current.set(statusId, {
+            ...EMPTY_STATUS_REACTIONS,
+            ...displayed,
+          })
+          statusReactionVersionRef.current.set(
+            statusId,
+            (statusReactionVersionRef.current.get(statusId) ?? 0) + 1,
+          )
+          scheduleIdle(
+            () => {
+              refreshRemoteChats({ silent: true }).catch(() => {})
+            },
+            { delay: 0, timeout: 600 },
+          )
+          return
+        }
+      })()
+
+      return next
     },
     [
       currentUser.id,
       currentUser.nombre,
       refreshRemoteChats,
       remoteUserId,
+      setStatusReactionCache,
       showToast,
       statuses,
     ],
   )
 
   /**
-   * Envía la respuesta escrita en el visor de estados como mensaje privado al
-   * contacto autor, con la vista previa del estado en `status_meta`.
+   * Envía la respuesta/comentario del visor de estados como mensaje privado al
+   * contacto autor. Se pinta de inmediato (optimista) y se sincroniza en
+   * segundo plano; si falla se quita el mensaje y se restaura el borrador.
    */
   const replyToStatus = useCallback(
-    async (statusOrId, rawText) => {
+    (statusOrId, rawText, { onRevert } = {}) => {
       const status =
         typeof statusOrId === 'string'
           ? statuses.find((item) => item.id === statusOrId) ?? null
@@ -4789,112 +5784,19 @@ export function AppProvider({ children, authUser = null }) {
         return null
       }
 
+      if (remoteUserId && !isBrowserOnline()) {
+        showToast(
+          'Sin conexión. Conéctate para responder al estado por chat.',
+        )
+        return null
+      }
+
       const statusMeta = buildStatusMessageMeta(status, {
         actorId: currentUser.id,
         actorName: currentUser.nombre || 'Alguien',
       })
       const sentAt = new Date().toISOString()
-
-      if (remoteUserId) {
-        if (!isBrowserOnline()) {
-          showToast(
-            'Sin conexión. Conéctate para responder al estado por chat.',
-          )
-          return null
-        }
-
-        try {
-          let conversation = conversationsRef.current.find(
-            (item) => item.storeId === authorId,
-          )
-
-          if (!conversation) {
-            const conversationId = await startDirectConversation(authorId)
-            conversation =
-              conversationsRef.current.find(
-                (item) => item.id === conversationId,
-              ) ?? {
-                id: conversationId,
-                storeId: authorId,
-                createdBy: remoteUserId,
-                messages: [],
-              }
-          }
-
-          const row = await createStatusReplyMessage(
-            conversation.id,
-            remoteUserId,
-            body,
-            statusMeta,
-          )
-          const message = mapMessage(row)
-          const target = conversation
-
-          setConversations((previous) => {
-            const existing = previous.find((item) => item.id === target.id)
-
-            if (existing) {
-              if (
-                existing.messages.some(
-                  (existingMessage) => existingMessage.id === message.id,
-                )
-              ) {
-                return previous
-              }
-
-              return previous.map((item) =>
-                item.id === target.id
-                  ? {
-                      ...item,
-                      messages: sortMessages([...item.messages, message]),
-                    }
-                  : item,
-              )
-            }
-
-            return [
-              {
-                ...target,
-                messages: sortMessages([...target.messages, message]),
-              },
-              ...previous,
-            ]
-          })
-
-          setStores((previous) => {
-            if (previous.some((store) => store.id === authorId)) return previous
-
-            return [
-              {
-                id: authorId,
-                name: status.author || 'Contacto',
-                photo: status.photo ?? '',
-                photoFraming: status.photoFraming ?? null,
-                emoji:
-                  String(status.author ?? '')
-                    .trim()
-                    .charAt(0)
-                    .toUpperCase() || '?',
-                accent: status.accent ?? '#0b6fd1',
-                online: false,
-                presenceNote: '',
-                lastSeen: sentAt,
-                connection:
-                  followStates.get(authorId)?.state ?? CONNECTION.accepted,
-              },
-              ...previous,
-            ]
-          })
-
-          refreshRemoteChats({ silent: true })
-          return message
-        } catch (error) {
-          showToast(error?.message || 'No se pudo enviar tu respuesta.')
-          return null
-        }
-      }
-
-      const message = {
+      const optimisticMessage = {
         id: createId('msg'),
         senderId: currentUser.id,
         text: body,
@@ -4903,37 +5805,218 @@ export function AppProvider({ children, authUser = null }) {
         sentAt,
         status: 'sent',
         reactions: [],
+        ...(remoteUserId ? { pending: true } : {}),
       }
 
-      setConversations((previous) => {
-        const existing = previous.find(
+      const existingConversation =
+        conversationsRef.current.find(
           (conversation) => conversation.storeId === authorId,
-        )
+        ) ?? null
+      const tempConversationId = existingConversation?.id ?? createId('conv')
 
+      setConversations((previous) => {
+        const existing =
+          previous.find((conversation) => conversation.id === tempConversationId) ??
+          previous.find((conversation) => conversation.storeId === authorId)
         if (existing) {
+          if (
+            existing.messages?.some(
+              (message) => message.id === optimisticMessage.id,
+            )
+          ) {
+            return previous
+          }
           return previous.map((conversation) =>
             conversation.id === existing.id
               ? {
                   ...conversation,
-                  messages: sortMessages([...conversation.messages, message]),
+                  messages: sortMessages([
+                    ...(conversation.messages ?? []),
+                    optimisticMessage,
+                  ]),
                 }
               : conversation,
           )
         }
-
         return [
-          { id: createId('conv'), storeId: authorId, messages: [message] },
+          {
+            id: tempConversationId,
+            storeId: authorId,
+            ...(remoteUserId
+              ? { createdBy: remoteUserId, localOnly: true }
+              : {}),
+            messages: [optimisticMessage],
+          },
           ...previous,
         ]
       })
 
-      return message
+      if (!remoteUserId) return optimisticMessage
+
+      setStores((previous) => {
+        if (previous.some((store) => store.id === authorId)) return previous
+
+        return [
+          {
+            id: authorId,
+            name: status.author || 'Contacto',
+            photo: status.photo ?? '',
+            photoFraming: status.photoFraming ?? null,
+            emoji:
+              String(status.author ?? '')
+                .trim()
+                .charAt(0)
+                .toUpperCase() || '?',
+            accent: status.accent ?? '#0b6fd1',
+            presenceState: PRESENCE_OFFLINE,
+            online: false,
+            presenceNote: presenceStateLabel(PRESENCE_OFFLINE),
+            lastSeen: sentAt,
+            connection:
+              followStates.get(authorId)?.state ?? CONNECTION.accepted,
+          },
+          ...previous,
+        ]
+      })
+
+      const removeOptimisticReply = () => {
+        setConversations((previous) =>
+          previous.flatMap((conversation) => {
+            const messages = conversation.messages ?? []
+            if (
+              !messages.some(
+                (message) => message.id === optimisticMessage.id,
+              )
+            ) {
+              return [conversation]
+            }
+            const nextMessages = messages.filter(
+              (message) => message.id !== optimisticMessage.id,
+            )
+            if (
+              conversation.localOnly &&
+              conversation.storeId === authorId &&
+              nextMessages.length === 0
+            ) {
+              return []
+            }
+            return [{ ...conversation, messages: nextMessages }]
+          }),
+        )
+      }
+
+      const applySavedReply = (saved, conversationId) => {
+        setConversations((previous) => {
+          const withoutOptimistic = previous.map((conversation) => ({
+            ...conversation,
+            messages: (conversation.messages ?? []).filter(
+              (message) => message.id !== optimisticMessage.id,
+            ),
+          }))
+          const target = withoutOptimistic.find(
+            (conversation) => conversation.id === conversationId,
+          )
+
+          if (target) {
+            const messages = target.messages.some(
+              (message) => message.id === saved.id,
+            )
+              ? target.messages.map((message) =>
+                  message.id === saved.id
+                    ? mergeChatMessage(message, saved)
+                    : message,
+                )
+              : [...target.messages, saved]
+
+            return withoutOptimistic
+              .filter(
+                (conversation) =>
+                  !(
+                    conversation.localOnly &&
+                    conversation.storeId === authorId &&
+                    conversation.id !== conversationId &&
+                    (conversation.messages?.length ?? 0) === 0
+                  ),
+              )
+              .map((conversation) =>
+                conversation.id === conversationId
+                  ? {
+                      ...conversation,
+                      localOnly: false,
+                      messages: sortMessages(messages),
+                    }
+                  : conversation,
+              )
+          }
+
+          const temp = withoutOptimistic.find(
+            (conversation) => conversation.id === tempConversationId,
+          )
+          if (temp) {
+            return withoutOptimistic.map((conversation) =>
+              conversation.id === tempConversationId
+                ? {
+                    ...conversation,
+                    id: conversationId,
+                    localOnly: false,
+                    messages: sortMessages([
+                      ...(conversation.messages ?? []),
+                      saved,
+                    ]),
+                  }
+                : conversation,
+            )
+          }
+
+          return [
+            {
+              id: conversationId,
+              storeId: authorId,
+              createdBy: remoteUserId,
+              messages: [saved],
+            },
+            ...withoutOptimistic.filter(
+              (conversation) =>
+                !(
+                  conversation.localOnly &&
+                  conversation.storeId === authorId &&
+                  (conversation.messages?.length ?? 0) === 0
+                ),
+            ),
+          ]
+        })
+      }
+
+      ;(async () => {
+        try {
+          let conversationId =
+            existingConversation && !existingConversation.localOnly
+              ? existingConversation.id
+              : null
+          if (!conversationId) {
+            conversationId = await startDirectConversation(authorId)
+          }
+          const row = await createStatusReplyMessage(
+            conversationId,
+            remoteUserId,
+            body,
+            statusMeta,
+          )
+          const saved = mapMessage(row)
+          applySavedReply(saved, conversationId)
+        } catch (error) {
+          removeOptimisticReply()
+          onRevert?.(body)
+          showToast(error?.message || 'No se pudo enviar tu respuesta.')
+        }
+      })()
+
+      return optimisticMessage
     },
     [
       currentUser.id,
       currentUser.nombre,
       followStates,
-      refreshRemoteChats,
       remoteUserId,
       showToast,
       statuses,
@@ -4979,11 +6062,6 @@ export function AppProvider({ children, authUser = null }) {
       setStatuses((previous) =>
         previous.filter((item) => item.id !== statusId),
       )
-      setLocalStatusReactions((previous) => {
-        const next = { ...previous }
-        delete next[statusId]
-        return next
-      })
       setLocalStatusViewers((previous) => {
         const next = { ...previous }
         delete next[statusId]
@@ -4996,12 +6074,16 @@ export function AppProvider({ children, authUser = null }) {
       delete viewers[statusId]
       localStatusReactionsRef.current = reactions
       localStatusViewersRef.current = viewers
+      statusReactionConfirmedRef.current.delete(statusId)
+      statusReactionSyncRef.current.delete(statusId)
+      statusReactionVersionRef.current.delete(statusId)
+      emitStatusReactions(statusId)
 
       deleteStatusMedia(statusId).catch(() => {})
       showToast('Tu estado se eliminó.')
       return true
     },
-    [currentUser.id, remoteUserId, showToast, statuses],
+    [currentUser.id, emitStatusReactions, remoteUserId, showToast, statuses],
   )
 
   const toggleStatusSlider = useCallback(() => {
@@ -5332,7 +6414,8 @@ export function AppProvider({ children, authUser = null }) {
         category: 'Contacto',
         emoji: name.charAt(0).toUpperCase(),
         accent: '#0b6fd1',
-        online: true,
+        presenceState: PRESENCE_OFFLINE,
+        online: false,
         lastSeen: new Date().toISOString(),
         presenceNote: 'Nuevo contacto',
         description: 'Contacto agregado desde el botón CHAT.',
@@ -5422,6 +6505,7 @@ export function AppProvider({ children, authUser = null }) {
           Math.round(Number(spec.audioDurationMs) || 0),
         ),
         statusMeta: spec.statusMeta ?? null,
+        mediaQuality: normalizeMediaQuality(spec.mediaQuality),
         replyToId: spec.replyToId ?? null,
         forwarded: Boolean(spec.forwarded),
         forwardQuote: spec.forwardQuote ?? null,
@@ -5499,14 +6583,21 @@ export function AppProvider({ children, authUser = null }) {
             }
           }
 
-          const row = await submitQueuedMessage(item, file, remoteUserId)
+          const result = await submitQueuedMessage(
+            item,
+            file,
+            remoteUserId,
+          )
+          const row = result?.row ?? result
+          const sentFile = result?.file ?? file
           const message = mapMessage(row)
 
           // Antes de borrar la copia de la cola, el archivo se guarda en la
-          // caché multimedia del chat: el mensaje enviado sigue disponible sin
-          // conexión y la burbuja no parpadea al pasar a «Enviado».
-          if (file && message.attachmentUrl) {
-            await cacheSentChatMedia(message, file)
+          // caché multimedia del chat con la versión realmente subida: el
+          // mensaje enviado sigue disponible sin conexión y la burbuja no
+          // parpadea al pasar a «Enviado».
+          if (sentFile && message.attachmentUrl) {
+            await cacheSentChatMedia(message, sentFile)
           }
 
           replacePendingWithServerMessage(
@@ -5735,6 +6826,7 @@ export function AppProvider({ children, authUser = null }) {
           const row = await createAudioMessage(conversationId, remoteUserId, {
             audioUrl,
             durationMs: audioDurationMs,
+            mimeType: file.type || 'audio/webm',
             replyToId,
           })
           const message = mapMessage(row)
@@ -5776,17 +6868,18 @@ export function AppProvider({ children, authUser = null }) {
         }
       }
 
-      const message = {
+      const message = normalizeChatMessage({
         id: createId('msg'),
         senderId: currentUser.id,
         text: 'Nota de voz',
         kind: 'audio',
         attachmentUrl: URL.createObjectURL(file),
         audioDurationMs,
+        mimeType: file.type || 'audio/webm',
         replyToId,
         sentAt: new Date().toISOString(),
         status: 'sent',
-      }
+      })
 
       setConversations((previous) =>
         previous.map((conversation) =>
@@ -5811,11 +6904,17 @@ export function AppProvider({ children, authUser = null }) {
         silent = false,
         album = null,
         stickerMeta = null,
+        quality = MEDIA_QUALITY_OPTIMIZED,
+        signal = null,
       } = {},
     ) => {
       if (!conversationId || !file) return false
+      if (signal?.aborted) return false
 
       const isSticker = Boolean(stickerMeta)
+      const qualityMode = isSticker
+        ? MEDIA_QUALITY_ORIGINAL
+        : normalizeMediaQuality(quality)
       const captionText = String(caption ?? '').trim().slice(0, 1000)
       const body = isSticker ? 'Sticker' : captionText || 'Foto'
       const statusMeta = isSticker
@@ -5831,14 +6930,13 @@ export function AppProvider({ children, authUser = null }) {
       const noun = isSticker ? 'sticker' : 'foto'
 
       if (remoteUserId) {
-        let prepared = file
-
         const queueImage = () => {
-          queuePendingAttachment(conversationId, prepared, {
+          queuePendingAttachment(conversationId, file, {
             kind: 'image',
             text: body,
             statusMeta,
             replyToId,
+            mediaQuality: qualityMode,
           })
         }
 
@@ -5855,17 +6953,20 @@ export function AppProvider({ children, authUser = null }) {
         }
 
         try {
-          // Las fotos de cámara y galería se envían originales (sin recortes
-          // ni reducción de megapíxeles). Solo se convierten formatos no
-          // compatibles o se ajusta el peso cuando supera el límite de subida.
-          prepared = isSticker
-            ? file
-            : await prepareChatImageForUpload(file)
+          // «Calidad original» sube el archivo tal cual, sin conversiones
+          // pesadas en memoria. «Optimizada» redimensiona/comprime un poco.
+          const prepared =
+            isSticker || qualityMode === MEDIA_QUALITY_ORIGINAL
+              ? file
+              : await prepareChatImageForUpload(file)
+          if (signal?.aborted) return false
           const imageUrl = await uploadChatImage(
             remoteUserId,
             conversationId,
             prepared,
+            { signal },
           )
+          if (signal?.aborted) return false
           const row = await createImageMessage(conversationId, remoteUserId, {
             imageUrl,
             body,
@@ -5895,6 +6996,8 @@ export function AppProvider({ children, authUser = null }) {
 
           return true
         } catch (error) {
+          if (isAbortError(error) || signal?.aborted) return false
+
           if (isNetworkError(error)) {
             queueImage()
             if (!silent) {
@@ -5914,12 +7017,18 @@ export function AppProvider({ children, authUser = null }) {
         }
       }
 
+      let localFile = file
+      if (!isSticker && qualityMode !== MEDIA_QUALITY_ORIGINAL) {
+        localFile = await prepareChatImageForUpload(file).catch(() => file)
+      }
+      if (signal?.aborted) return false
+
       const message = {
         id: createId('msg'),
         senderId: currentUser.id,
         text: body,
         kind: 'image',
-        attachmentUrl: URL.createObjectURL(file),
+        attachmentUrl: URL.createObjectURL(localFile),
         statusMeta,
         replyToId,
         sentAt: new Date().toISOString(),
@@ -5956,19 +7065,28 @@ export function AppProvider({ children, authUser = null }) {
     async (
       conversationId,
       file,
-      { replyToId = null, caption = '', silent = false, album = null } = {},
+      {
+        replyToId = null,
+        caption = '',
+        silent = false,
+        album = null,
+        quality = MEDIA_QUALITY_OPTIMIZED,
+        signal = null,
+      } = {},
     ) => {
       if (!conversationId || !file) return false
+      if (signal?.aborted) return false
 
-      const fileName = file.name || 'video.mp4'
-      const mimeType = file.type || 'video/mp4'
+      const qualityMode = normalizeMediaQuality(quality)
+      const originalName = file.name || 'video.mp4'
+      const originalMime = file.type || 'video/mp4'
       const captionText = String(caption ?? '').trim().slice(0, 1000)
       const body = captionText || 'Vídeo'
       const albumFields = albumStatusMeta(album)
       const statusMeta = {
         mediaType: 'video',
-        fileName,
-        mimeType,
+        fileName: originalName,
+        mimeType: originalMime,
         ...(albumFields ?? {}),
       }
 
@@ -5979,6 +7097,7 @@ export function AppProvider({ children, authUser = null }) {
             text: body,
             statusMeta,
             replyToId,
+            mediaQuality: qualityMode,
           })
         }
 
@@ -5993,11 +7112,22 @@ export function AppProvider({ children, authUser = null }) {
         }
 
         try {
+          // «Calidad original» sube el Blob original directamente. «Optimizada»
+          // recodifica solo si el vídeo es pesado y el dispositivo lo permite.
+          const prepared =
+            qualityMode === MEDIA_QUALITY_ORIGINAL
+              ? file
+              : await prepareChatVideoForUpload(file)
+          if (signal?.aborted) return false
+          const fileName = prepared.name || originalName
+          const mimeType = prepared.type || originalMime
           const videoUrl = await uploadChatVideo(
             remoteUserId,
             conversationId,
-            file,
+            prepared,
+            { signal },
           )
+          if (signal?.aborted) return false
           const row = await createFileMessage(conversationId, remoteUserId, {
             attachmentUrl: videoUrl,
             body,
@@ -6008,7 +7138,7 @@ export function AppProvider({ children, authUser = null }) {
             album,
           })
           const message = mapMessage(row)
-          cacheSentChatMedia(message, file)
+          cacheSentChatMedia(message, prepared)
 
           setConversations((previous) =>
             previous.map((conversation) => {
@@ -6030,6 +7160,8 @@ export function AppProvider({ children, authUser = null }) {
 
           return true
         } catch (error) {
+          if (isAbortError(error) || signal?.aborted) return false
+
           if (isNetworkError(error)) {
             queueVideo()
             if (!silent) {
@@ -6050,13 +7182,24 @@ export function AppProvider({ children, authUser = null }) {
         }
       }
 
+      const localFile =
+        qualityMode === MEDIA_QUALITY_ORIGINAL
+          ? file
+          : await prepareChatVideoForUpload(file).catch(() => file)
+      if (signal?.aborted) return false
+      const localStatusMeta = {
+        ...statusMeta,
+        fileName: localFile.name || statusMeta.fileName,
+        mimeType: localFile.type || statusMeta.mimeType,
+      }
+
       const message = {
         id: createId('msg'),
         senderId: currentUser.id,
         text: body,
         kind: 'file',
-        attachmentUrl: URL.createObjectURL(file),
-        statusMeta,
+        attachmentUrl: URL.createObjectURL(localFile),
+        statusMeta: localStatusMeta,
         replyToId,
         sentAt: new Date().toISOString(),
         status: 'sent',
@@ -6462,6 +7605,7 @@ export function AppProvider({ children, authUser = null }) {
             row = await createAudioMessage(conversation.id, remoteUserId, {
               audioUrl: message.attachmentUrl,
               durationMs: message.audioDurationMs,
+              mimeType: message.statusMeta?.mimeType || '',
               forwarded: true,
               forwardQuote,
             })
@@ -7361,7 +8505,9 @@ export function AppProvider({ children, authUser = null }) {
       const known = storesRef.current.find((item) => item.id === storeId)
       const source =
         known ?? (typeof contactOrId === 'object' ? contactOrId : null)
-      const contact = normalizeBlockedContact(source ?? { id: storeId })
+      const contact = normalizeBlockedContact(source ?? { id: storeId }, {
+        confirmed: true,
+      })
       const name = contact?.name ?? 'Este contacto'
 
       if (blockedUserIdsRef.current.has(storeId)) {
@@ -7855,6 +9001,7 @@ export function AppProvider({ children, authUser = null }) {
     openSharedConversation,
     openStoreProfile,
     openTools,
+    ownPresenceState,
     panel,
     pendingMessageCount: pendingMessages.length,
     quickStatusId,
@@ -7890,6 +9037,7 @@ export function AppProvider({ children, authUser = null }) {
     signature,
     statuses,
     stores,
+    subscribeStatusReactions,
     themeId,
     toast,
     toggleActiveUsers,
