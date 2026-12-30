@@ -87,6 +87,7 @@ import {
   yieldToMainThread,
 } from '../utils/mediaGallery'
 import { isAbortError, isBrowserOnline } from '../utils/network'
+import { isStatusActive } from '../utils/status'
 import AudioMessagePlayer from './AudioMessagePlayer'
 import ChatBackgroundArt from './ChatBackgroundArt'
 import ChatMediaPreview from './ChatMediaPreview'
@@ -660,10 +661,16 @@ export default function ChatThread({ conversation, store, onBack }) {
   useLayoutEffect(() => {
     statusesRef.current = statuses
   }, [statuses])
+  // Solo se muestran publicaciones vigentes: las caducadas no deben aparecer
+  // en las barras de progreso ni al deslizar entre los estados del autor.
+  const activeStatuses = useMemo(
+    () => (statuses ?? []).filter((status) => isStatusActive(status)),
+    [statuses],
+  )
   const openedStatus = useMemo(
     () =>
-      (statuses ?? []).find((status) => status.id === openedStatusId) ?? null,
-    [openedStatusId, statuses],
+      activeStatuses.find((status) => status.id === openedStatusId) ?? null,
+    [activeStatuses, openedStatusId],
   )
 
   const dismissStickerPanel = useCallback(() => {
@@ -2149,7 +2156,7 @@ export default function ChatThread({ conversation, store, onBack }) {
       const id = String(statusId ?? '').trim()
       if (!id) return
       const target = (statusesRef.current ?? []).find(
-        (status) => status.id === id,
+        (status) => status.id === id && isStatusActive(status),
       )
       if (!target) {
         showToast('Esta publicación ya no está disponible.')
@@ -3976,7 +3983,7 @@ export default function ChatThread({ conversation, store, onBack }) {
           <StatusQuickView
             key={openedStatus.id}
             status={openedStatus}
-            statuses={statuses}
+            statuses={activeStatuses}
             onClose={() => setOpenedStatusId(null)}
             onOpenChat={(storeOrId) => {
               setOpenedStatusId(null)
