@@ -595,6 +595,16 @@
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
 }
 
+/* Modo inmersivo: al abrir una foto solo se ve la imagen completa.
+   Un toque sobre la foto muestra u oculta todas las opciones. */
+.media-viewer.is-ui-hidden .media-viewer__top,
+.media-viewer.is-ui-hidden .media-viewer__bottom,
+.media-viewer.is-ui-hidden .media-viewer__nav {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* ---------- Panel de detalles ---------- */
 
 .media-viewer__details {

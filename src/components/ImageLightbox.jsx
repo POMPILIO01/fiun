@@ -31,6 +31,7 @@ const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '⚡']
 const MIN_ZOOM = 1
 const MAX_ZOOM = 16
 const DOUBLE_TAP_ZOOM = 2.5
+const DOUBLE_TAP_MS = 320
 
 function clampNumber(value, min, max) {
   return Math.min(max, Math.max(min, value))
@@ -154,6 +155,9 @@ export default function ImageLightbox({
 
   const [menuOpen, setMenuOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
+  // La foto se abre a pantalla completa sin controles; un toque los muestra
+  // u oculta sin afectar al zoom, al deslizamiento ni a las reacciones.
+  const [controlsVisible, setControlsVisible] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [reacting, setReacting] = useState(null)
@@ -187,7 +191,8 @@ export default function ImageLightbox({
   const activeSrcRef = useRef(activeSrc)
   const zoomRef = useRef(zoom)
   const lastTapRef = useRef({ time: 0, x: 0, y: 0 })
-  const lastTouchTimeRef = useRef(0)
+  const tapToggleTimerRef = useRef(0)
+  const controlsVisibleRef = useRef(false)
   const noticeTimerRef = useRef(0)
   const onCloseRef = useRef(onClose)
 
@@ -211,6 +216,17 @@ export default function ImageLightbox({
     setNotice(message)
     window.clearTimeout(noticeTimerRef.current)
     noticeTimerRef.current = window.setTimeout(() => setNotice(''), 2800)
+  }
+
+  function toggleViewerControls() {
+    const next = !controlsVisibleRef.current
+    controlsVisibleRef.current = next
+    setControlsVisible(next)
+    if (!next) {
+      setMenuOpen(false)
+      setDetailsOpen(false)
+      setNotice('')
+    }
   }
 
   const goTo = useCallback(
@@ -241,6 +257,7 @@ export default function ImageLightbox({
     return () => {
       document.body.style.overflow = previousOverflow
       window.clearTimeout(noticeTimerRef.current)
+      window.clearTimeout(tapToggleTimerRef.current)
 
       if (previousFocus && document.contains(previousFocus)) {
         previousFocus.focus({ preventScroll: true })
@@ -516,21 +533,28 @@ export default function ImageLightbox({
   }
 
   function registerTap(event) {
-    if (event.pointerType === 'mouse') return
-    lastTouchTimeRef.current = performance.now()
     const now = performance.now()
     const last = lastTapRef.current
 
     if (
-      now - last.time < 320 &&
+      now - last.time < DOUBLE_TAP_MS &&
       Math.hypot(event.clientX - last.x, event.clientY - last.y) < 28
     ) {
       lastTapRef.current = { time: 0, x: 0, y: 0 }
+      window.clearTimeout(tapToggleTimerRef.current)
+      tapToggleTimerRef.current = 0
       toggleZoomAt(event.clientX, event.clientY)
       return
     }
 
     lastTapRef.current = { time: now, x: event.clientX, y: event.clientY }
+    // Espera breve para distinguir un toque simple de un doble toque de zoom.
+    window.clearTimeout(tapToggleTimerRef.current)
+    tapToggleTimerRef.current = window.setTimeout(() => {
+      tapToggleTimerRef.current = 0
+      lastTapRef.current = { time: 0, x: 0, y: 0 }
+      toggleViewerControls()
+    }, DOUBLE_TAP_MS)
   }
 
   function startSinglePointerDrag(pointerId, clientX, clientY, pointerType) {
@@ -554,6 +578,8 @@ export default function ImageLightbox({
   function handlePointerDown(event) {
     if (isVideo) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
+    window.clearTimeout(tapToggleTimerRef.current)
+    tapToggleTimerRef.current = 0
     if (
       event.target.closest?.(
         'button, a, video, .media-viewer__video-frame, .media-viewer__menu, .media-viewer__details',
@@ -677,20 +703,6 @@ export default function ImageLightbox({
     setDragOffset({ x: drag.dx, y: drag.dy })
   }
 
-  function handleDoubleClick(event) {
-    if (isVideo) return
-    if (performance.now() - lastTouchTimeRef.current < 600) return
-    if (
-      event.target.closest?.(
-        'button, a, video, .media-viewer__video-frame, .media-viewer__menu, .media-viewer__details',
-      )
-    ) {
-      return
-    }
-    event.preventDefault()
-    toggleZoomAt(event.clientX, event.clientY)
-  }
-
   function finishDrag(event) {
     const pointers = pointersRef.current
     if (!pointers.has(event.pointerId)) return
@@ -791,12 +803,14 @@ export default function ImageLightbox({
     transition: dragging ? 'none' : undefined,
   }
 
+  const hideViewerUi = !isVideo && !controlsVisible
+
   const viewer = (
     <div
       ref={rootRef}
       className={`media-viewer ${dragging ? 'is-dragging' : ''} ${
         zoomed ? 'is-zoomed' : ''
-      } ${
+      } ${hideViewerUi ? 'is-ui-hidden' : ''} ${
         canReply || canReact ? 'has-actions' : ''
       }`.trim()}
       role="dialog"
@@ -813,7 +827,6 @@ export default function ImageLightbox({
         onPointerMove={handlePointerMove}
         onPointerUp={finishDrag}
         onPointerCancel={finishDrag}
-        onDoubleClick={handleDoubleClick}
       >
         {isVideo ? (
           <ViewerVideo
