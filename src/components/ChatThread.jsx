@@ -100,6 +100,7 @@ const loadStickerPanel = () => import('./StickerPanel')
 const ChatBackgroundSheet = lazy(() => import('./ChatBackgroundSheet'))
 const ForwardSheet = lazy(() => import('./ForwardSheet'))
 const ImageLightbox = lazy(() => import('./ImageLightbox'))
+const StatusQuickView = lazy(() => import('./StatusQuickView'))
 const StickerPanel = lazy(loadStickerPanel)
 
 // Ventana visible inicial de mensajes: los más antiguos se cargan al pedirlo.
@@ -257,6 +258,7 @@ function ThreadMessageGroups({
   onToggleSelect,
   onOpenActions,
   onOpenMedia,
+  onOpenStatus,
   onJumpToMessage,
   onReply,
   onForward,
@@ -290,6 +292,7 @@ function ThreadMessageGroups({
           onToggleSelect={onToggleSelect}
           onOpenActions={onOpenActions}
           onOpenMedia={onOpenMedia}
+          onOpenStatus={onOpenStatus}
           onJumpToMessage={onJumpToMessage}
           onReply={onReply}
           onForward={onForward}
@@ -309,7 +312,8 @@ function areMessageGroupsEqual(previous, next) {
     previous.messagesById === next.messagesById &&
     previous.highlightedMessageId === next.highlightedMessageId &&
     previous.selectionMode === next.selectionMode &&
-    previous.selectedMessageIds === next.selectedMessageIds
+    previous.selectedMessageIds === next.selectedMessageIds &&
+    previous.onOpenStatus === next.onOpenStatus
   )
 }
 
@@ -566,9 +570,11 @@ export default function ChatThread({ conversation, store, onBack }) {
     followStates,
     markChatRead,
     mutedConversationIds,
+    openChatForStore,
     reactToMessage,
     rejectFollowRequest,
     remoteChatsEnabled,
+    statuses,
     sendAudioMessage,
     sendImageMessage,
     sendMessage,
@@ -581,6 +587,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState(null)
   const [viewerMessageId, setViewerMessageId] = useState(null)
+  const [openedStatusId, setOpenedStatusId] = useState(null)
   const [vetoedOpen, setVetoedOpen] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [stickerOpen, setStickerOpen] = useState(false)
@@ -648,6 +655,15 @@ export default function ChatThread({ conversation, store, onBack }) {
   const resizeObserverRef = useRef(null)
   const [initialMessageIds] = useState(
     () => new Set(conversation.messages.map((message) => message.id)),
+  )
+  const statusesRef = useRef(statuses)
+  useLayoutEffect(() => {
+    statusesRef.current = statuses
+  }, [statuses])
+  const openedStatus = useMemo(
+    () =>
+      (statuses ?? []).find((status) => status.id === openedStatusId) ?? null,
+    [openedStatusId, statuses],
   )
 
   const dismissStickerPanel = useCallback(() => {
@@ -2126,6 +2142,27 @@ export default function ChatThread({ conversation, store, onBack }) {
     setViewerMessageId(message.id)
   }
 
+  // Abre la publicación citada en una reacción o respuesta a un estado sin
+  // salir del chat: el visor se muestra encima y al cerrarlo se vuelve al hilo.
+  const handleOpenStatusFromMessage = useCallback(
+    (statusId) => {
+      const id = String(statusId ?? '').trim()
+      if (!id) return
+      const target = (statusesRef.current ?? []).find(
+        (status) => status.id === id,
+      )
+      if (!target) {
+        showToast('Esta publicación ya no está disponible.')
+        return
+      }
+      setActionsMessage(null)
+      setEmojiOpen(false)
+      setToolsOpen(false)
+      setOpenedStatusId(id)
+    },
+    [showToast],
+  )
+
   function handleViewerIndexChange(nextIndex) {
     const nextItem = mediaItems[nextIndex]
     setViewerMessageId(nextItem ? nextItem.id : null)
@@ -2909,6 +2946,7 @@ export default function ChatThread({ conversation, store, onBack }) {
             onToggleSelect={toggleMessageSelection}
             onOpenActions={openMessageActions}
             onOpenMedia={openMedia}
+            onOpenStatus={handleOpenStatusFromMessage}
             onJumpToMessage={jumpToMessage}
             onReply={startReply}
             onForward={startForward}
@@ -3929,6 +3967,21 @@ export default function ChatThread({ conversation, store, onBack }) {
             onOpenMessage={handleViewerOpenMessage}
             myReaction={viewerReaction}
             backLabel="Volver al chat"
+          />
+        </Suspense>
+      )}
+
+      {openedStatus && (
+        <Suspense fallback={null}>
+          <StatusQuickView
+            key={openedStatus.id}
+            status={openedStatus}
+            statuses={statuses}
+            onClose={() => setOpenedStatusId(null)}
+            onOpenChat={(storeOrId) => {
+              setOpenedStatusId(null)
+              openChatForStore(storeOrId)
+            }}
           />
         </Suspense>
       )}

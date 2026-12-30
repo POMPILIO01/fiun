@@ -318,6 +318,7 @@ function MessageBubble({
   onToggleSelect,
   onOpenActions,
   onOpenMedia,
+  onOpenStatus,
   onJumpToMessage,
   onReply,
   onForward,
@@ -408,6 +409,11 @@ function MessageBubble({
       '',
   )
   const statusReactionQuoteLabel = isOwn ? 'Publicación' : 'Tu publicación'
+  const statusReactionStatusId = String(
+    statusReactionMeta?.statusId ?? '',
+  ).trim()
+  const canOpenStatus = Boolean(onOpenStatus && statusReactionStatusId)
+  const StatusQuoteTag = canOpenStatus ? 'button' : 'div'
   const statusReactionQuoteBody =
     statusReactionPreview ||
     (statusReactionMediaType === 'video'
@@ -923,10 +929,22 @@ function MessageBubble({
 
           {hasStatusContext ? (
             <div className="status-reaction">
-              <div
+              <StatusQuoteTag
+                type={canOpenStatus ? 'button' : undefined}
                 className={`status-reaction__quote ${
                   isStatusReply ? 'status-reaction__quote--reply' : ''
-                }`.trim()}
+                } ${canOpenStatus ? 'is-openable' : ''}`.trim()}
+                onClick={
+                  canOpenStatus
+                    ? () => onOpenStatus(statusReactionStatusId)
+                    : undefined
+                }
+                aria-label={
+                  canOpenStatus
+                    ? `Ver publicación: ${statusReactionQuoteBody}`
+                    : undefined
+                }
+                title={canOpenStatus ? 'Ver publicación' : undefined}
               >
                 <span
                   className="status-reaction__thumb"
@@ -967,7 +985,7 @@ function MessageBubble({
                     {statusReactionMeta.emoji}
                   </span>
                 )}
-              </div>
+              </StatusQuoteTag>
 
               {isStatusReply ? (
                 <p className="status-reaction__reply">{message.text}</p>
@@ -1298,7 +1316,8 @@ function areMessageBubblePropsEqual(previous, next) {
     previous.replyTo === next.replyTo &&
     previous.highlighted === next.highlighted &&
     previous.selectionMode === next.selectionMode &&
-    previous.selected === next.selected
+    previous.selected === next.selected &&
+    previous.onOpenStatus === next.onOpenStatus
   )
 }
 

@@ -7855,11 +7855,37 @@ button.message-reaction:focus-visible {
   display: flex;
   align-items: center;
   gap: 9px;
+  width: 100%;
   min-width: 0;
   padding: 6px 38px 6px 6px;
-  border-radius: 10px;
+  border: 0;
   border-left: 3px solid var(--brand);
+  border-radius: 10px;
   background: rgba(8, 62, 112, 0.06);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.status-reaction__quote.is-openable {
+  cursor: pointer;
+  transition: filter 140ms ease;
+}
+
+.status-reaction__quote.is-openable:hover {
+  filter: brightness(0.97);
+}
+
+.status-reaction__quote.is-openable:active {
+  filter: brightness(0.93);
+}
+
+.message-row.is-own .status-reaction__quote.is-openable:hover {
+  filter: brightness(1.05);
+}
+
+.message-row.is-own .status-reaction__quote.is-openable:active {
+  filter: brightness(1.09);
 }
 
 .message-row.is-own .status-reaction__quote {
