@@ -1107,6 +1107,37 @@ function applyNotificationTarget(
   }
 }
 
+/** Lee la orientación EXIF (1..8) de un segmento APP1 JPEG dentro de la cabecera. */
+function readJpegExifOrientation(bytes, start, end) {
+  if (start + 14 > end) return 0
+  if (
+    bytes[start] !== 0x45 ||
+    bytes[start + 1] !== 0x78 ||
+    bytes[start + 2] !== 0x69 ||
+    bytes[start + 3] !== 0x66
+  ) {
+    return 0
+  }
+  const tiff = start + 6
+  const little = bytes[tiff] === 0x49 && bytes[tiff + 1] === 0x49
+  const big = bytes[tiff] === 0x4d && bytes[tiff + 1] === 0x4d
+  if (!little && !big) return 0
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const ifd = tiff + view.getUint32(tiff + 4, little)
+  if (ifd + 2 > end) return 0
+  const entries = view.getUint16(ifd, little)
+  for (let index = 0; index < entries; index += 1) {
+    const entry = ifd + 2 + index * 12
+    if (entry + 12 > end) break
+    if (view.getUint16(entry, little) === 0x0112) {
+      const value = view.getUint16(entry + 8, little)
+      return value >= 1 && value <= 8 ? value : 0
+    }
+  }
+  return 0
+}
+
 /**
  * Lee las dimensiones reales de la cabecera (JPEG/PNG/WebP/GIF) sin decodificar
  * la imagen completa. Así se puede pedir a `createImageBitmap` una decodificación
@@ -1186,6 +1217,7 @@ async function readImageDimensionsFromBlob(file) {
     // JPEG: recorrer marcadores hasta el bloque SOF.
     if (head[0] === 0xff && head[1] === 0xd8) {
       let offset = 2
+      let orientation = 1
 
       while (offset + 8 < head.length) {
         if (head[offset] !== 0xff) {
@@ -1212,6 +1244,15 @@ async function readImageDimensionsFromBlob(file) {
         const length = (head[offset + 2] << 8) | head[offset + 3]
         if (length < 2) break
 
+        if (marker === 0xe1 && offset + 2 + length <= head.length) {
+          const exif = readJpegExifOrientation(
+            head,
+            offset + 4,
+            offset + 2 + length,
+          )
+          if (exif) orientation = exif
+        }
+
         const isSof =
           marker >= 0xc0 &&
           marker <= 0xcf &&
@@ -1221,8 +1262,13 @@ async function readImageDimensionsFromBlob(file) {
         if (isSof) {
           if (offset + 8 >= head.length) break
           // SOF: FF marker(2), longitud(2), precisión(1), alto(2), ancho(2).
-          const height = (head[offset + 5] << 8) | head[offset + 6]
-          const width = (head[offset + 7] << 8) | head[offset + 8]
+          let height = (head[offset + 5] << 8) | head[offset + 6]
+          let width = (head[offset + 7] << 8) | head[offset + 8]
+          // La foto de cámara suele guardarse girada con orientación EXIF:
+          // las dimensiones visible y de decodificación están intercambiadas.
+          if (orientation >= 5 && orientation <= 8) {
+            ;[width, height] = [height, width]
+          }
           return width > 0 && height > 0 ? { width, height } : null
         }
 
@@ -1296,10 +1342,14 @@ async function reduceChatImageForOptimized(
     if (typeof createImageBitmap === 'function') {
       if (targetWidth > 0 && targetHeight > 0) {
         try {
+          const useWidth = targetWidth >= targetHeight
           bitmap = await createImageBitmap(file, {
-            resizeWidth: targetWidth,
-            resizeHeight: targetHeight,
             resizeQuality: 'low',
+            // Una sola dimensión: el decodificador calcula la otra conservando
+            // la proporción real aunque la foto tenga rotación EXIF.
+            ...(useWidth
+              ? { resizeWidth: targetWidth }
+              : { resizeHeight: targetHeight }),
           })
         } catch {
           bitmap = null
@@ -1383,19 +1433,39 @@ async function reduceChatImageForOptimized(
       }
     }
 
-    if (!targetWidth || !targetHeight) return file
+    // El lienzo toma siempre la proporción real del bitmap ya decodificado
+    // (con su orientación aplicada), nunca dimensiones forzadas de la cabecera.
+    const sourceWidth = bitmap
+      ? bitmap.width || 0
+      : imageElement?.naturalWidth || imageElement?.width || 0
+    const sourceHeight = bitmap
+      ? bitmap.height || 0
+      : imageElement?.naturalHeight || imageElement?.height || 0
+    if (!sourceWidth || !sourceHeight) return file
+    const outputScale = Math.min(
+      1,
+      maxSide / Math.max(sourceWidth, sourceHeight),
+    )
+    const outputWidth = Math.max(1, Math.round(sourceWidth * outputScale))
+    const outputHeight = Math.max(1, Math.round(sourceHeight * outputScale))
 
     canvas = document.createElement('canvas')
-    canvas.width = targetWidth
-    canvas.height = targetHeight
+    canvas.width = outputWidth
+    canvas.height = outputHeight
     context = canvas.getContext('2d')
     if (!context) return file
 
     context.imageSmoothingEnabled = true
     context.imageSmoothingQuality = 'high'
     context.fillStyle = '#ffffff'
-    context.fillRect(0, 0, targetWidth, targetHeight)
-    context.drawImage(bitmap || imageElement, 0, 0, targetWidth, targetHeight)
+    context.fillRect(0, 0, outputWidth, outputHeight)
+    context.drawImage(
+      bitmap || imageElement,
+      0,
+      0,
+      outputWidth,
+      outputHeight,
+    )
 
     // Liberar la fuente decodificada antes de codificar el JPEG.
     releaseSource?.()
