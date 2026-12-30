@@ -18,7 +18,10 @@ prioridad en segundo plano.
 4. `FiunFirebaseMessagingService` recibe el mensaje aunque Fiun esté cerrada y
    muestra el aviso con el sonido, la vibración y el encendido breve de pantalla
    propios de Fiun. Nunca abre la app por encima del bloqueo: solo deja la
-   notificación superior. Al tocarla se abre Fiun con normalidad.
+   notificación superior. Al tocarla se abre Fiun con normalidad. En cuanto
+   entra un mensaje ajeno, el servicio nativo llama a
+   `fiun_mark_delivered_from_device` con el token FCM del dispositivo para
+   marcar «Recibido» aunque la app siga cerrada.
 5. Fiun no mantiene servicios en primer plano ni deja una notificación fija en la
    barra de estado. Con la app abierta, Supabase Realtime y la WebView se
    encargan de la interfaz; con la app cerrada, FCM es la única vía de entrega y

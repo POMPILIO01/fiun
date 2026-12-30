@@ -103,6 +103,12 @@ public class FiunFirebaseMessagingService extends FirebaseMessagingService {
             return;
         }
 
+        // El aviso ya entró al dispositivo: se marca como recibido aunque la
+        // WebView esté cerrada o en segundo plano.
+        if (!conversationId.isEmpty()) {
+            FiunReplySender.markDeliveredFromPush(this, conversationId);
+        }
+
         JSONObject event = buildChatEvent(data, type);
 
         // Siempre se guarda en la cola local: si la WebView está bloqueada, en

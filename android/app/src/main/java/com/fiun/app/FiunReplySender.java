@@ -3,6 +3,8 @@ package com.fiun.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
+import com.google.android.gms.tasks.Tasks;
+import com.google.firebase.messaging.FirebaseMessaging;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -13,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -218,6 +221,46 @@ final class FiunReplySender {
         }
     }
 
+    /**
+     * Marca la conversación como recibida en cuanto el aviso llega al
+     * dispositivo por FCM, aunque Fiun esté cerrada. Usa el token FCM del
+     * teléfono en vez del JWT de la sesión para que el recibo no caduque
+     * mientras la app permanece cerrada.
+     */
+    static void markDeliveredFromPush(Context context, String conversationId) {
+        if (context == null) return;
+        Context appContext = context.getApplicationContext();
+        String conversation = clean(conversationId);
+        if (conversation.isEmpty()) return;
+
+        boolean scheduled = runAsync(() -> {
+            SendResult result = markDeliveredNow(appContext, conversation);
+            if (result.success) {
+                Log.i(
+                    TAG,
+                    "Mensaje marcado como recibido desde la notificación. conversación=" +
+                        conversation
+                );
+                return;
+            }
+
+            Log.w(
+                TAG,
+                "No se pudo marcar como recibido desde la notificación. status=" +
+                    result.status +
+                    " retryable=" +
+                    result.retryable
+            );
+            if (result.retryable) {
+                enqueueMarkDeliveredPending(appContext, conversation);
+            }
+        });
+
+        if (!scheduled) {
+            enqueueMarkDeliveredPending(appContext, conversation);
+        }
+    }
+
     /** Encola una acción de lectura si el receiver no pudo lanzar el hilo. */
     static void queueMarkReadFromNotification(
         Context context,
@@ -358,6 +401,40 @@ final class FiunReplySender {
         }
     }
 
+    private static synchronized void enqueueMarkDeliveredPending(
+        Context context,
+        String conversationId
+    ) {
+        try {
+            String conversation = clean(conversationId);
+            if (conversation.isEmpty()) return;
+
+            JSONArray current = readPending(context);
+            for (int index = 0; index < current.length(); index += 1) {
+                JSONObject existing = current.optJSONObject(index);
+                if (
+                    existing != null &&
+                    "mark_delivered".equals(
+                        clean(existing.optString("action", ""))
+                    ) &&
+                    conversation.equals(
+                        clean(existing.optString("conversationId", ""))
+                    )
+                ) {
+                    return;
+                }
+            }
+
+            JSONObject item = new JSONObject();
+            item.put("action", "mark_delivered");
+            item.put("conversationId", conversation);
+            item.put("createdAt", System.currentTimeMillis());
+            enqueueItem(context, item);
+        } catch (Exception ignored) {
+            // Si no se pudo serializar, no se encola nada.
+        }
+    }
+
     private static void flushPending(Context context) {
         JSONArray pending = readPending(context);
         if (pending.length() == 0) return;
@@ -374,33 +451,44 @@ final class FiunReplySender {
 
             String action = clean(item.optString("action", "reply"));
             boolean markRead = "mark_read".equals(action);
+            boolean markDelivered = "mark_delivered".equals(action);
             String conversation = clean(item.optString("conversationId", ""));
             String body = clean(item.optString("body", ""));
-            if (conversation.isEmpty() || (!markRead && body.isEmpty())) {
+            if (
+                conversation.isEmpty() ||
+                (!markRead && !markDelivered && body.isEmpty())
+            ) {
                 changed = true;
                 continue;
             }
 
-            SendResult result = markRead
-                ? markReadNow(context, conversation)
-                : sendNow(context, conversation, body);
+            SendResult result = markDelivered
+                ? markDeliveredNow(context, conversation)
+                : markRead
+                    ? markReadNow(context, conversation)
+                    : sendNow(context, conversation, body);
 
             if (result.success) {
                 changed = true;
                 Log.i(
                     TAG,
-                    markRead
-                        ? "Marcar como leído pendiente aplicado. conversación=" +
+                    markDelivered
+                        ? "Marcar como recibido pendiente aplicado. conversación=" +
                             conversation
-                        : "Respuesta pendiente enviada. conversación=" +
-                            conversation
+                        : markRead
+                            ? "Marcar como leído pendiente aplicado. conversación=" +
+                                conversation
+                            : "Respuesta pendiente enviada. conversación=" +
+                                conversation
                 );
-                FiunMessageNotifier.dismissReplyNotification(
-                    context,
-                    item.optInt("notificationId", 0),
-                    conversation,
-                    item.optString("senderId", "")
-                );
+                if (!markDelivered) {
+                    FiunMessageNotifier.dismissReplyNotification(
+                        context,
+                        item.optInt("notificationId", 0),
+                        conversation,
+                        item.optString("senderId", "")
+                    );
+                }
                 continue;
             }
 
@@ -414,6 +502,15 @@ final class FiunReplySender {
             }
 
             changed = true;
+            if (markDelivered) {
+                Log.w(
+                    TAG,
+                    "No se pudo marcar como recibida una conversación pendiente. status=" +
+                        result.status
+                );
+                continue;
+            }
+
             if (markRead) {
                 Log.w(
                     TAG,
@@ -470,6 +567,42 @@ final class FiunReplySender {
         }
     }
 
+    private static SendResult markDeliveredNow(
+        Context context,
+        String conversationId
+    ) {
+        try {
+            String deviceToken = clean(
+                Tasks.await(
+                    FirebaseMessaging.getInstance().getToken(),
+                    6,
+                    TimeUnit.SECONDS
+                )
+            );
+            if (deviceToken.isEmpty()) {
+                return new SendResult(false, true, 0);
+            }
+
+            JSONObject payload = new JSONObject();
+            payload.put("p_token", deviceToken);
+            payload.put("p_conversation", conversationId);
+            return postJsonAsDevice(
+                context,
+                "/rest/v1/rpc/fiun_mark_delivered_from_device",
+                payload
+            );
+        } catch (Exception error) {
+            Log.w(
+                TAG,
+                "No se pudo preparar la marca de recibido: " +
+                    (error.getMessage() == null
+                        ? error.getClass().getSimpleName()
+                        : error.getMessage())
+            );
+            return new SendResult(false, true, 0);
+        }
+    }
+
     private static SendResult markReadNow(
         Context context,
         String conversationId
@@ -518,6 +651,44 @@ final class FiunReplySender {
             return new SendResult(false, true, 0);
         }
 
+        return postJsonWithAuth(
+            supabaseUrl,
+            anonKey,
+            accessToken,
+            path,
+            payload
+        );
+    }
+
+    /**
+     * Llamada con la clave anónima y el token FCM del dispositivo. El servidor
+     * valida el token contra user_push_tokens y la pertenencia a la conversación.
+     */
+    private static SendResult postJsonAsDevice(
+        Context context,
+        String path,
+        JSONObject payload
+    ) {
+        SharedPreferences preferences = prefs(context);
+        String supabaseUrl = clean(
+            preferences.getString("watcherSupabaseUrl", "")
+        );
+        String anonKey = clean(preferences.getString("watcherAnonKey", ""));
+
+        if (supabaseUrl.isEmpty() || anonKey.isEmpty()) {
+            return new SendResult(false, true, 0);
+        }
+
+        return postJsonWithAuth(supabaseUrl, anonKey, anonKey, path, payload);
+    }
+
+    private static SendResult postJsonWithAuth(
+        String supabaseUrl,
+        String anonKey,
+        String accessToken,
+        String path,
+        JSONObject payload
+    ) {
         HttpURLConnection connection = null;
         try {
             URL url = new URL(supabaseUrl.replaceAll("/+$", "") + path);
