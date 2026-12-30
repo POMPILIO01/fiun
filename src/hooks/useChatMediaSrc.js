@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   acquireChatMediaUrl,
+  acquireChatMediaUrlSync,
   ensureChatMediaCached,
   isChatMediaCachedSync,
   isRemoteChatMediaUrl,
+  peekChatMediaUrlSync,
   readChatMediaBlob,
 } from '../services/chatMediaCache'
 import { isBrowserOnline } from '../utils/network'
@@ -22,13 +24,21 @@ import { isBrowserOnline } from '../utils/network'
  * - Sin red y sin copia local devuelve cadena vacía para no lanzar peticiones
  *   fallidas; al volver la conexión se reintenta solo.
  */
+function fallbackUrl(src, cacheable) {
+  if (!cacheable) return src
+  return isBrowserOnline() ? src : ''
+}
+
 function initialUrl(src, cacheable) {
   if (!cacheable) return src
-  // Si el índice sincrónico dice que está en el teléfono se espera la lectura
-  // local (unos milisegundos) para no descargarlo de nuevo. Si no, se usa la
-  // URL remota al instante cuando hay red.
-  if (isChatMediaCachedSync(src)) return ''
-  return isBrowserOnline() ? src : ''
+
+  // Si el Blob ya está en memoria se pinta al instante desde su ObjectURL.
+  const localUrl = peekChatMediaUrlSync(src)
+  if (localUrl) return localUrl
+
+  // Aunque exista copia local persistida, con red la URL remota permite pintar
+  // el primer frame sin esperar a IndexedDB; luego se cambia a la copia local.
+  return fallbackUrl(src, cacheable)
 }
 
 export default function useChatMediaSrc(
@@ -37,6 +47,8 @@ export default function useChatMediaSrc(
 ) {
   const src = String(rawSrc ?? '').trim()
   const cacheable = isRemoteChatMediaUrl(src)
+  const acquiredRef = useRef(null)
+  const acquiredSrcRef = useRef('')
   const [state, setState] = useState(() => ({
     src,
     url: initialUrl(src, cacheable),
@@ -46,7 +58,7 @@ export default function useChatMediaSrc(
   const current =
     state.src === src
       ? state
-      : { src, url: initialUrl(src, cacheable) }
+      : { src, url: fallbackUrl(src, cacheable) }
   const resolvedUrl = current.url
 
   // Resuelve la fuente una vez por archivo: caché local primero, red después.
@@ -54,16 +66,54 @@ export default function useChatMediaSrc(
     if (!cacheable) return undefined
 
     let cancelled = false
-    let acquired = null
+    let owned = null
+
+    function adopt(entry) {
+      if (!entry?.url) return false
+      if (cancelled) {
+        entry.release()
+        return false
+      }
+
+      if (owned) owned.release()
+      if (acquiredRef.current && acquiredRef.current !== owned) {
+        acquiredRef.current.release()
+      }
+
+      owned = entry
+      acquiredRef.current = entry
+      acquiredSrcRef.current = src
+      setState((previous) =>
+        previous.src === src && previous.url === entry.url
+          ? previous
+          : { src, url: entry.url },
+      )
+      return true
+    }
 
     async function resolve() {
+      // Deja respirar al primer frame ya pintado con la URL síncrona/remota.
+      await Promise.resolve()
+      if (cancelled) return
+
+      if (acquiredRef.current && acquiredSrcRef.current === src) return
+
+      const sync = acquireChatMediaUrlSync(src)
+      if (sync && adopt(sync)) return
+
       const knownCached = isChatMediaCachedSync(src)
 
       if (!knownCached) {
         // No hay copia local conocida: se usa la URL remota al instante (si
         // hay red) y se guarda una copia en segundo plano.
-        const nextUrl = isBrowserOnline() ? src : ''
-        if (!cancelled) setState({ src, url: nextUrl })
+        const nextUrl = fallbackUrl(src, cacheable)
+        if (!cancelled) {
+          setState((previous) =>
+            previous.src === src && previous.url === nextUrl
+              ? previous
+              : { src, url: nextUrl },
+          )
+        }
         return
       }
 
@@ -71,24 +121,39 @@ export default function useChatMediaSrc(
       if (cancelled) return
 
       if (blob) {
-        acquired = acquireChatMediaUrl(src, blob)
-        if (acquired?.url) {
-          setState({ src, url: acquired.url })
-          return
-        }
+        const entry = acquireChatMediaUrl(src, blob)
+        if (entry?.url && adopt(entry)) return
       }
 
       // El índice estaba desactualizado o la caché se borró: se usa la red.
-      setState({ src, url: isBrowserOnline() ? src : '' })
+      const nextUrl = fallbackUrl(src, cacheable)
+      setState((previous) =>
+        previous.src === src && previous.url === nextUrl
+          ? previous
+          : { src, url: nextUrl },
+      )
     }
 
     resolve().catch(() => {
-      if (!cancelled) setState({ src, url: isBrowserOnline() ? src : '' })
+      if (!cancelled) {
+        const nextUrl = fallbackUrl(src, cacheable)
+        setState((previous) =>
+          previous.src === src && previous.url === nextUrl
+            ? previous
+            : { src, url: nextUrl },
+        )
+      }
     })
 
     return () => {
       cancelled = true
-      acquired?.release()
+      if (owned) {
+        if (acquiredRef.current === owned) {
+          acquiredRef.current = null
+          acquiredSrcRef.current = ''
+        }
+        owned.release()
+      }
     }
   }, [src, cacheable, retryTick])
 

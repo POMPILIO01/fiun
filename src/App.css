@@ -4935,6 +4935,22 @@
   }
 }
 
+/* Gama baja/móvil: sin animaciones decorativas infinitas en reposo. */
+@media (max-width: 900px), (pointer: coarse) {
+  .status-bubbles__bubble,
+  .status-bubble.is-active .status-bubble__aura,
+  .status-bubbles.is-glinting .status-bubble.is-active.has-unseen .status-bubble__glint,
+  .header-update-dot,
+  .offline-banner__dot,
+  .nudge-banner__icon {
+    animation: none !important;
+  }
+
+  .status-bubbles.is-glinting .status-bubble.is-active.has-unseen .status-bubble__glint {
+    will-change: auto;
+  }
+}
+
 /* ---------- Adaptación a pantallas grandes ---------- */
 
 @media (min-width: 900px) {
@@ -5256,3 +5272,494 @@
   box-shadow: 0 1px 3px rgba(3, 22, 43, 0.45);
 }
 
+
+/* ---------- Conversor de divisas ---------- */
+
+.sheet--currency {
+  max-height: min(
+    720px,
+    calc(100dvh - 36px - var(--currency-keyboard-inset, 0px))
+  );
+  margin-bottom: var(--currency-keyboard-inset, 0px);
+}
+
+.currency-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 14px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-top: 12px;
+  scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+  color: var(--text);
+}
+
+@media (max-width: 600px) {
+  .sheet--currency {
+    max-height: min(
+      88dvh,
+      760px,
+      calc(100dvh - var(--currency-keyboard-inset, 0px) - 8px)
+    );
+  }
+}
+
+.currency-panel__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.currency-panel__notice svg {
+  margin-top: 1px;
+}
+
+.currency-panel__notice--offline {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+  color: var(--text-soft);
+}
+
+.currency-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--brand-strong);
+  font-size: 11.5px;
+  font-weight: 750;
+}
+
+.currency-refresh:hover:not(:disabled) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.currency-refresh:disabled {
+  cursor: default;
+  opacity: 0.68;
+}
+
+.currency-refresh svg.is-spinning {
+  animation: currency-spin 800ms linear infinite;
+}
+
+@keyframes currency-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.currency-updated {
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.currency-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-2);
+}
+
+.currency-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.currency-section__head h3 {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 760;
+  letter-spacing: -0.01em;
+}
+
+.currency-select {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.currency-select__trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 7px 10px;
+  border: 1px solid var(--brand-strong);
+  border-radius: 12px;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  text-align: left;
+}
+
+.currency-select__trigger .currency-rate__code {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.currency-select__trigger .currency-rate__name,
+.currency-select__trigger .currency-rate__value {
+  color: var(--brand-strong);
+}
+
+.currency-select__chevron {
+  flex-shrink: 0;
+  color: var(--brand-strong);
+}
+
+.currency-select__chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.currency-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.currency-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+}
+
+.currency-option:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.currency-option.is-active {
+  border-color: var(--brand-strong);
+  background: var(--brand-soft);
+}
+
+.currency-option.is-active .currency-rate__code {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.currency-option.is-active .currency-option__name,
+.currency-option.is-active .currency-rate__value {
+  color: var(--brand-strong);
+}
+
+.currency-rate__code {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.currency-rate__name,
+.currency-option__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.currency-rate__value {
+  flex-shrink: 0;
+  color: var(--brand-strong);
+  font-size: 13.5px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.currency-manual-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.currency-manual-toggle:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+.currency-manual-toggle.is-active {
+  border-color: var(--brand-strong);
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+.currency-calc {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.currency-calc__rate {
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.currency-calc__rate strong {
+  color: var(--brand-strong);
+  font-weight: 800;
+}
+
+.currency-calc__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.currency-field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.currency-field > span {
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.currency-amount-field {
+  scroll-margin-block: 84px;
+}
+
+.currency-field input {
+  width: 100%;
+  height: 46px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  opacity: 1;
+}
+
+.currency-field input::placeholder {
+  color: var(--text-faint);
+  font-weight: 600;
+  opacity: 1;
+}
+
+.currency-field input:focus {
+  border-color: var(--brand);
+  outline: 2px solid var(--brand-soft);
+  outline-offset: 1px;
+}
+
+.currency-manual-field input {
+  height: 42px;
+  background: var(--surface);
+}
+
+.currency-swap {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  transition: transform 120ms ease;
+}
+
+.currency-swap:hover {
+  border-color: var(--brand);
+}
+
+.currency-swap:active {
+  transform: scale(0.96);
+}
+
+.currency-calc__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.currency-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--brand-strong);
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.currency-copy:hover:not(:disabled) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.currency-copy:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+
+.currency-copy.is-copied {
+  border-color: var(--brand-strong);
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+.currency-share {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--brand-strong);
+}
+
+.currency-share:hover:not(:disabled) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.currency-share:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+
+.currency-share-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.currency-share-error svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--danger);
+}
+
+.currency-result-strip {
+  position: sticky;
+  bottom: env(safe-area-inset-bottom, 0px);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--brand-strong);
+  border-radius: 14px;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+.currency-result-strip__label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.78;
+}
+
+.currency-result-strip__value {
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .currency-refresh svg.is-spinning {
+    animation: none;
+  }
+
+  .currency-swap {
+    transition: none;
+  }
+
+  .currency-swap:active {
+    transform: none;
+  }
+}

@@ -85,6 +85,7 @@ export default function ChatBackgroundArt({
           src={fiunLogo}
           alt=""
           draggable="false"
+          decoding="async"
         />
         <span className="chat-bg-art__wordmark">
           <span className="chat-bg-art__name" data-text="Fiun">

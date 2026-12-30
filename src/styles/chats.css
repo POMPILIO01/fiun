@@ -2237,6 +2237,7 @@
   pointer-events: none;
   user-select: none;
   isolation: isolate;
+  contain: layout paint style;
   background:
     radial-gradient(
       120% 100% at 10% -10%,
@@ -2499,6 +2500,16 @@
 
 @media (prefers-reduced-motion: reduce) {
   .chat-bg-art__waves {
+    animation: none;
+  }
+}
+
+/* En móviles y pantallas táctiles se pausan los bucles decorativos para
+   ahorrar GPU y batería en teléfonos de gama baja; la interfaz no cambia. */
+@media (max-width: 900px), (pointer: coarse) {
+  .chat-bg-art__waves,
+  .vetoed-fab__badge,
+  .msn-veto__signal.is-live .msn-veto__signal-dot {
     animation: none;
   }
 }
@@ -2785,7 +2796,8 @@
 
 /* El historial que ya estaba en la conversación se monta sin 40 animaciones
    simultáneas: evita tirones en teléfonos de gama baja. */
-.message-row.no-entry-animation {
+.message-row.no-entry-animation,
+.message-row.media-instant {
   animation: none;
 }
 
@@ -7034,6 +7046,10 @@
     animation: none;
   }
 
+  .message-bubble__media-skeleton {
+    animation: none;
+  }
+
   .message-swipe__content,
   .message-swipe__rail {
     transition: none;
@@ -7349,6 +7365,32 @@
   font-size: 12.5px;
   font-weight: 700;
   line-height: 1.2;
+}
+
+.message-bubble__media-skeleton {
+  display: block;
+  width: min(220px, 60vw);
+  height: 160px;
+  border-radius: 11px;
+  background: linear-gradient(
+    105deg,
+    var(--surface-2) 20%,
+    var(--surface-3) 40%,
+    var(--surface-2) 60%
+  );
+  background-size: 220% 100%;
+  animation: message-media-skeleton 1.2s linear infinite;
+}
+
+.message-bubble__media-skeleton--sticker {
+  width: 120px;
+  height: 120px;
+}
+
+@keyframes message-media-skeleton {
+  to {
+    background-position-x: -220%;
+  }
 }
 
 .message-menu {

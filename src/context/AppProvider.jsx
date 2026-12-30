@@ -86,7 +86,10 @@ import {
   cacheChatMediaFromBlob,
   prefetchChatMedia,
 } from '../services/chatMediaCache'
-import { composeShareBody } from '../services/shareTarget'
+import {
+  composeShareBody,
+  isCurrencyConversionShare,
+} from '../services/shareTarget'
 import { prepareStickerFile } from '../services/stickerStore'
 import { cleanStickerLabel, isStickerFile } from '../utils/stickerImport'
 import {
@@ -1612,7 +1615,7 @@ function cacheSentChatMedia(message, file) {
  * y que el chat se pueda abrir sin conexión. Los vídeos y archivos pesados no
  * se descargan solos para cuidar datos, batería y almacenamiento.
  */
-function chatMediaPrefetchCandidates(conversations, limit = 48) {
+function chatMediaPrefetchCandidates(conversations, limit = 120) {
   if (!Array.isArray(conversations) || conversations.length === 0) return []
 
   const ordered = conversations
@@ -1636,7 +1639,7 @@ function chatMediaPrefetchCandidates(conversations, limit = 48) {
 
     for (
       let index = conversation.messages.length - 1;
-      index >= 0 && perConversation < 12 && candidates.length < limit;
+      index >= 0 && perConversation < 40 && candidates.length < limit;
       index -= 1
     ) {
       const message = conversation.messages[index]
@@ -7713,6 +7716,7 @@ export function AppProvider({ children, authUser = null }) {
       }
 
       const body = composeShareBody(share).trim()
+      const conversionCard = isCurrencyConversionShare(share)
       const files = Array.isArray(share?.files) ? share.files : []
       const imageFiles = files.filter((file) =>
         String(file.type ?? '').toLowerCase().startsWith('image/'),
@@ -7720,6 +7724,7 @@ export function AppProvider({ children, authUser = null }) {
       const videoFiles = files.filter((file) =>
         String(file.type ?? '').toLowerCase().startsWith('video/'),
       )
+      const captionOnImage = conversionCard && imageFiles.length > 0
 
       if (!body && imageFiles.length === 0 && videoFiles.length === 0) {
         return { ok: false, sentCount: 0, failedCount: 0 }
@@ -7775,14 +7780,26 @@ export function AppProvider({ children, authUser = null }) {
           const conversation = await ensureConversation(store.id)
           targetConversationId = conversation.id
 
-          if (body) {
+          if (body && !captionOnImage) {
             const sent = await sendMessage(conversation.id, body)
             if (!sent) targetOk = false
           }
 
+          let pendingCaption = captionOnImage ? body : ''
+
           for (const file of imageFiles) {
             let sent
-            if (isStickerFile(file)) {
+            if (conversionCard) {
+              // La tarjeta del conversor se envía siempre como foto y la
+              // leyenda queda pegada como pie de foto debajo de la imagen.
+              const caption = pendingCaption
+              pendingCaption = ''
+              sent = await sendImageMessage(
+                conversation.id,
+                file,
+                caption ? { caption } : undefined,
+              )
+            } else if (isStickerFile(file)) {
               const label = cleanStickerLabel(file.name, 'Sticker')
               let stickerFile = file
               try {

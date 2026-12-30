@@ -367,6 +367,10 @@ function MessageBubble({
   const isImage =
     message.kind === 'image' &&
     Boolean(message.attachmentUrl || message.attachmentId)
+  const mediaResolving =
+    (isSticker || isImage) &&
+    Boolean(message.attachmentUrl || message.attachmentId) &&
+    !mediaSrc
   const isVideo = isVideoMessage(message)
   const isFile = message.kind === 'file' && !isVideo
   const albumItems = Array.isArray(message.albumItems)
@@ -809,7 +813,9 @@ function MessageBubble({
       id={`message-${message.id}`}
       className={`message-row ${isOwn ? 'is-own' : ''} ${
         disableEntryAnimation ? 'no-entry-animation' : ''
-      } ${isWaiting ? 'is-waiting' : ''} ${
+      } ${message.kind === 'image' ? 'media-instant' : ''} ${
+        isWaiting ? 'is-waiting' : ''
+      } ${
         highlighted ? 'is-highlighted' : ''
       } ${
         selectionMode ? 'is-selection-mode' : ''
@@ -1017,7 +1023,12 @@ function MessageBubble({
             </>
           ) : isSticker ? (
             <>
-              {imageFailed || !mediaSrc ? (
+              {mediaResolving ? (
+                <span
+                  className="message-bubble__media-skeleton message-bubble__media-skeleton--sticker"
+                  aria-hidden="true"
+                />
+              ) : imageFailed || !mediaSrc ? (
                 <span
                   className="message-bubble__sticker-fallback"
                   role="img"
@@ -1068,7 +1079,12 @@ function MessageBubble({
                 aria-label="Abrir la foto a pantalla completa"
                 title="Abrir foto"
               >
-                {imageFailed || !mediaSrc ? (
+                {mediaResolving ? (
+                  <span
+                    className="message-bubble__media-skeleton"
+                    aria-hidden="true"
+                  />
+                ) : imageFailed || !mediaSrc ? (
                   <span className="message-bubble__image-fallback">
                     <ImageIcon size={18} aria-hidden="true" />
                     <span>Foto</span>

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
+  ArrowLeftRight,
   LogIn,
   LogOut,
   MoreVertical,
@@ -21,11 +22,13 @@ import { scheduleIdle } from '../utils/scheduling'
 const AdminPanel = lazy(() => import('./AdminPanel'))
 const ContactActionsSheet = lazy(() => import('./ContactActionsSheet'))
 const ContactPickerPanel = lazy(() => import('./ContactPickerPanel'))
+const CurrencyConverterPanel = lazy(() => import('./CurrencyConverterPanel'))
 const PersonalizationPanel = lazy(() => import('./PersonalizationPanel'))
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 
 function HeaderActions({
   onAdmin,
+  onCurrency,
   onSearch,
   onPersonalize,
   onSettings,
@@ -101,6 +104,11 @@ function HeaderActions({
     onSearch()
   }
 
+  function handleCurrency() {
+    setMenuOpen(false)
+    onCurrency()
+  }
+
   function handlePersonalize() {
     setMenuOpen(false)
     onPersonalize()
@@ -147,6 +155,16 @@ function HeaderActions({
           </span>
         </button>
       )}
+
+      <button
+        type="button"
+        className="header-icon-btn"
+        onClick={handleCurrency}
+        aria-label="Conversor de divisas"
+        title="Conversor de divisas"
+      >
+        <ArrowLeftRight size={19} aria-hidden="true" />
+      </button>
 
       <button
         type="button"
@@ -275,6 +293,7 @@ export default function AppHeader() {
   const [personalizationOpen, setPersonalizationOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [adminOpen, setAdminOpen] = useState(false)
+  const [currencyOpen, setCurrencyOpen] = useState(false)
   const [contactOptions, setContactOptions] = useState(null)
 
   const isMainChat =
@@ -287,19 +306,29 @@ export default function AppHeader() {
   function handleOpenAdmin() {
     setPersonalizationOpen(false)
     setSettingsOpen(false)
+    setCurrencyOpen(false)
     setAdminOpen(true)
   }
 
   function handleOpenPersonalization() {
     setAdminOpen(false)
     setSettingsOpen(false)
+    setCurrencyOpen(false)
     setPersonalizationOpen(true)
   }
 
   function handleOpenSettings() {
     setAdminOpen(false)
     setPersonalizationOpen(false)
+    setCurrencyOpen(false)
     setSettingsOpen(true)
+  }
+
+  function handleOpenCurrency() {
+    setAdminOpen(false)
+    setPersonalizationOpen(false)
+    setSettingsOpen(false)
+    setCurrencyOpen(true)
   }
 
   return (
@@ -322,6 +351,7 @@ export default function AppHeader() {
       {isMainChat && (
         <HeaderActions
           onAdmin={isAdmin ? handleOpenAdmin : null}
+          onCurrency={handleOpenCurrency}
           onSearch={openSearch}
           onPersonalize={handleOpenPersonalization}
           onSettings={handleOpenSettings}
@@ -349,6 +379,12 @@ export default function AppHeader() {
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsPanel onClose={() => setSettingsOpen(false)} />
+        </Suspense>
+      )}
+
+      {currencyOpen && (
+        <Suspense fallback={null}>
+          <CurrencyConverterPanel onClose={() => setCurrencyOpen(false)} />
         </Suspense>
       )}
 

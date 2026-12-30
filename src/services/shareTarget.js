@@ -2,6 +2,11 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 
 const NativeFiunShare = registerPlugin('FiunShare')
 
+/** Comparte una imagen con URI FileProvider generada en Android. */
+export function shareImageWithNativePlugin(payload) {
+  return NativeFiunShare.shareImage(payload)
+}
+
 const WEB_SHARE_CACHE = 'fiun-share-v1'
 const WEB_SHARE_PREFIX = '__fiun_share__/'
 
@@ -81,6 +86,33 @@ export function composeShareBody(share) {
   if (text.includes(url)) return text
 
   return `${text}\n${url}`
+}
+
+const CONVERSION_CARD_NAME = /^fiun-cambio\./i
+const CONVERSION_CARD_VALUE = /(?:→|->)\s*Bs\.\s*[\d.,]+/i
+const CONVERSION_CARD_RATE = /Tasa:\s*1\s+(?:USD|EUR|USDT)\s*=\s*Bs\./i
+
+/**
+ * Detecta la tarjeta PNG del conversor de divisas compartida desde Fiun.
+ * Debe enviarse como imagen con pie de foto, nunca como sticker.
+ */
+export function isCurrencyConversionShare(share) {
+  const files = Array.isArray(share?.files) ? share.files : []
+  if (files.length === 0) return false
+
+  const allImages = files.every((file) =>
+    String(file?.type ?? '').toLowerCase().startsWith('image/'),
+  )
+  if (!allImages) return false
+
+  const hasCardName = files.some((file) =>
+    CONVERSION_CARD_NAME.test(String(file?.name ?? '').trim()),
+  )
+  const body = composeShareBody(share)
+  const hasLegend =
+    CONVERSION_CARD_VALUE.test(body) && CONVERSION_CARD_RATE.test(body)
+
+  return hasCardName || hasLegend
 }
 
 function buildSharePayload({

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
 import { Maximize2 } from 'lucide-react'
+import useCachedImageSrc from '../hooks/useCachedImageSrc'
 import { framingStyle, resolveFraming } from '../utils/framing'
 import { getInitials } from '../utils/format'
 
@@ -16,6 +17,8 @@ export default function ProfileCover({
   const phrase = profile?.phrase?.trim()
   const hasBanner = Boolean(profile?.banner)
   const hasPhoto = Boolean(profile?.photo)
+  const bannerSrc = useCachedImageSrc(profile?.banner)
+  const photoSrc = useCachedImageSrc(profile?.photo)
   const accent = profile?.accent
   const fallbackFace = profile?.avatarEmoji || getInitials(name)
   // La imagen original se muestra con su encuadre guardado y, al tocarla, se
@@ -41,7 +44,7 @@ export default function ProfileCover({
           {hasBanner && (
             <img
               className="profile-cover__banner-img"
-              src={profile.banner}
+              src={bannerSrc || profile.banner}
               alt=""
               aria-hidden="true"
               draggable="false"
@@ -109,7 +112,7 @@ export default function ProfileCover({
                 >
                   <img
                     className="profile-cover__avatar"
-                    src={profile.photo}
+                    src={photoSrc || profile.photo}
                     alt=""
                     draggable="false"
                     loading="lazy"
@@ -120,7 +123,7 @@ export default function ProfileCover({
               ) : (
                 <img
                   className="profile-cover__avatar"
-                  src={profile.photo}
+                  src={photoSrc || profile.photo}
                   alt=""
                   draggable="false"
                   loading="lazy"

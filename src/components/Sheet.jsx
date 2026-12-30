@@ -12,6 +12,7 @@ export default function Sheet({
   children,
   className = '',
   escapeDisabled = false,
+  style,
 }) {
   const titleId = useId()
   const overlayRef = useRef(null)
@@ -46,6 +47,7 @@ export default function Sheet({
     >
       <section
         className={`sheet ${className}`.trim()}
+        style={style}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

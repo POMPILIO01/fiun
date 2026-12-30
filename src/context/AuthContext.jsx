@@ -16,6 +16,7 @@ import {
   setNudgeWatcher,
 } from '../services/nativeAlerts'
 import { clearChatMediaCache } from '../services/chatMediaCache'
+import { clearImageCache } from '../services/imageCache'
 import { markOwnPresenceOffline } from '../services/presence'
 import { clearOfflineCache } from '../services/offlineCache'
 import {
@@ -596,6 +597,7 @@ export function AuthProvider({ children }) {
       await Promise.allSettled([
         clearOfflineCache(offlineUserId),
         clearChatMediaCache(),
+        clearImageCache(),
       ])
     } finally {
       setAuthSessionRemovalAllowed(false)

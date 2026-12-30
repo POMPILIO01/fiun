@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { useVideoMedia } from '../hooks/useVideoPoster'
+import { isCurrencyConversionShare } from '../services/shareTarget'
 import { saveSavedSticker } from '../services/stickerStore'
 import {
   connectionForStore,
@@ -44,6 +45,9 @@ function shareKindLabel(share) {
   )
 
   if (hasImage && hasVideo) return 'Archivos'
+  if (isCurrencyConversionShare(share)) {
+    return files.length > 1 ? 'Fotos' : 'Foto'
+  }
   if (
     stickerFiles.length > 0 &&
     stickerFiles.length === files.length &&
@@ -220,10 +224,18 @@ export default function ShareTargetModal({ share, onClose, onSent }) {
   const body = String(share?.body ?? '').trim()
   const kindLabel = shareKindLabel(share)
   const busy = Boolean(busyId)
+  const conversionCard = useMemo(
+    () => isCurrencyConversionShare(share),
+    [share],
+  )
   const stickerFiles = useMemo(
     () =>
-      (Array.isArray(share?.files) ? share.files : []).filter(isStickerFile),
-    [share],
+      conversionCard
+        ? []
+        : (Array.isArray(share?.files) ? share.files : []).filter(
+            isStickerFile,
+          ),
+    [share, conversionCard],
   )
   const [stickerSave, setStickerSave] = useState(() => ({
     status: stickerFiles.length > 0 ? 'saving' : 'none',

@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.webkit.MimeTypeMap;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -196,6 +197,111 @@ public class FiunSharePlugin extends Plugin {
         payload.put("available", files.length() > 0);
         payload.put("files", files);
         call.resolve(payload);
+    }
+
+    /**
+     * Comparte una imagen de la caché privada usando una URI FileProvider
+     * válida y grant de lectura temporal. El texto viaja como EXTRA_TEXT para
+     * que las apps externas lo usen como pie de foto de la imagen.
+     */
+    @PluginMethod
+    public void shareImage(PluginCall call) {
+        String path = call.getString("path", "");
+        String uriText = call.getString("uri", "");
+        String text = call.getString("text", "");
+        String title = call.getString("title", "");
+        String dialogTitle = call.getString("dialogTitle", "Compartir");
+        String mimeType = normalizeMime(call.getString("mimeType", "image/png"));
+
+        try {
+            Context context = getContext();
+            File cacheRoot = context.getCacheDir().getCanonicalFile();
+            File file = resolveShareImageFile(context, cacheRoot, path, uriText);
+
+            if (file == null || !file.exists() || file.length() <= 0) {
+                call.reject("No se encontró la imagen para compartir.");
+                return;
+            }
+
+            Uri contentUri = FileProvider.getUriForFile(
+                context,
+                context.getPackageName() + ".fileprovider",
+                file
+            );
+
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType(mimeType.isEmpty() ? "image/png" : mimeType);
+            send.putExtra(Intent.EXTRA_STREAM, contentUri);
+            if (text != null && !text.trim().isEmpty()) {
+                send.putExtra(Intent.EXTRA_TEXT, text);
+            }
+            if (title != null && !title.trim().isEmpty()) {
+                send.putExtra(Intent.EXTRA_SUBJECT, title);
+            }
+            send.setClipData(ClipData.newRawUri("", contentUri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+            Intent chooser = Intent.createChooser(send, dialogTitle);
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getActivity().startActivity(chooser);
+
+            JSObject result = new JSObject();
+            result.put("shared", true);
+            call.resolve(result);
+        } catch (Exception error) {
+            Log.w(TAG, "No se pudo compartir la imagen", error);
+            call.reject(
+                error.getMessage() != null
+                    ? error.getMessage()
+                    : "No se pudo compartir la imagen."
+            );
+        }
+    }
+
+    private File resolveShareImageFile(
+        Context context,
+        File cacheRoot,
+        String path,
+        String uriText
+    ) throws Exception {
+        String cleanPath = path == null ? "" : path.trim();
+
+        if (!cleanPath.isEmpty()) {
+            File candidate;
+            if (cleanPath.startsWith("file:")) {
+                Uri parsed = Uri.parse(cleanPath);
+                candidate = parsed.getPath() == null
+                    ? null
+                    : new File(parsed.getPath());
+            } else if (cleanPath.startsWith("content:")) {
+                candidate = null;
+            } else if (new File(cleanPath).isAbsolute()) {
+                candidate = new File(cleanPath);
+            } else {
+                candidate = new File(context.getCacheDir(), cleanPath);
+            }
+
+            File resolved = withinCache(candidate, cacheRoot);
+            if (resolved != null) return resolved;
+        }
+
+        String cleanUri = uriText == null ? "" : uriText.trim();
+        if (cleanUri.startsWith("file:")) {
+            Uri parsed = Uri.parse(cleanUri);
+            if (parsed.getPath() != null) {
+                return withinCache(new File(parsed.getPath()), cacheRoot);
+            }
+        }
+
+        return null;
+    }
+
+    private File withinCache(File candidate, File cacheRoot) throws Exception {
+        if (candidate == null) return null;
+        File canonical = candidate.getCanonicalFile();
+        String prefix = cacheRoot.getPath() + File.separator;
+        if (!canonical.getPath().startsWith(prefix)) return null;
+        return canonical;
     }
 
     private JSObject parseShareIntent(Intent intent) throws Exception {

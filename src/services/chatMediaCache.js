@@ -37,7 +37,7 @@ const RECENT_BLOB_MAX_ENTRIES = 6
 const RECENT_BLOB_MAX_BYTES = 24 * 1024 * 1024
 const SYNC_INDEX_MAX_ENTRIES = 360
 const PREFETCH_CONCURRENCY = 2
-const PREFETCH_QUEUE_LIMIT = 60
+const PREFETCH_QUEUE_LIMIT = 120
 const PREFETCH_IDLE_TIMEOUT_MS = 1400
 const TOUCH_INTERVAL_MS = 60 * 1000
 const PRUNE_DELAY_MS = 900
@@ -654,6 +654,50 @@ export async function hasChatMedia(url) {
     store.getKey(url),
   )
   return Boolean(stored)
+}
+
+function syncBlobForUrl(url) {
+  return (
+    pendingBlobs.get(url) ??
+    recentBlobs.get(url) ??
+    memoryBlobs.get(url)?.blob ??
+    null
+  )
+}
+
+/**
+ * Devuelve (o crea sin retener) un ObjectURL síncrono si el Blob ya está en
+ * memoria. Sirve para pintar el primer frame; el efecto del hook lo adopta
+ * con su conteo de referencias y lo libera al desmontar.
+ */
+export function peekChatMediaUrlSync(url) {
+  if (!isRemoteChatMediaUrl(url)) return ''
+  const live = liveObjectUrls.get(url)
+  if (live) return live.url
+
+  const blob = syncBlobForUrl(url)
+  if (!(blob instanceof Blob)) return ''
+
+  try {
+    const entry = { url: URL.createObjectURL(blob), refs: 0 }
+    liveObjectUrls.set(url, entry)
+    return entry.url
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Adquiere un ObjectURL de forma síncrona si el Blob ya está en memoria
+ * (pendiente de escritura, recién leído o conservado como respaldo). Permite
+ * pintar la imagen en el primer frame sin esperar a IndexedDB.
+ */
+export function acquireChatMediaUrlSync(url) {
+  if (!isRemoteChatMediaUrl(url)) return null
+
+  const blob = syncBlobForUrl(url)
+  if (!(blob instanceof Blob)) return null
+  return acquireChatMediaUrl(url, blob)
 }
 
 /**
