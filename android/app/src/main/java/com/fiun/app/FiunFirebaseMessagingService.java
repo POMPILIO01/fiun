@@ -26,6 +26,14 @@ import org.json.JSONObject;
 public class FiunFirebaseMessagingService extends FirebaseMessagingService {
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        // El proceso puede arrancar solo por un push con la app cerrada:
+        // instala aquí el capturador para no perder crashes de este proceso.
+        FiunErrorReporter.install(this);
+    }
+
+    @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
         super.onMessageReceived(remoteMessage);
 
@@ -64,6 +72,22 @@ public class FiunFirebaseMessagingService extends FirebaseMessagingService {
         );
 
         if (eventId.isEmpty()) return;
+
+        // Aviso de error de la app para el administrador: se muestra siempre,
+        // sin pasar por los filtros de mensajes de chat.
+        if ("app_error".equals(type)) {
+            FiunMessageNotifier.show(
+                this,
+                "Error en Fiun",
+                body,
+                eventId,
+                conversationId,
+                senderId,
+                "app_error",
+                false
+            );
+            return;
+        }
 
         // Un aviso solo es válido si pertenece a otra persona y el servidor lo
         // generó hace muy poco. Los FCM viejos en cola al reconectar se
@@ -212,6 +236,10 @@ public class FiunFirebaseMessagingService extends FirebaseMessagingService {
     @Override
     public void onNewToken(@NonNull String token) {
         super.onNewToken(token);
+
+        // Guarda el token también en preferencias nativas para marcar
+        // "Recibido" sin volver a pedirlo en cada push.
+        FiunReplySender.cacheDeviceToken(this, token);
 
         // Mantiene actualizado el token del cliente cuando Firebase lo rota
         // mientras la app está abierta; el JS lo vuelve a guardar en Supabase.

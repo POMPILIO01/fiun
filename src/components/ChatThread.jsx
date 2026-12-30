@@ -4,6 +4,7 @@ import {
   memo,
   Suspense,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -28,10 +29,14 @@ import {
   BellRing,
   BookmarkPlus,
   Camera,
+  Copy,
   EllipsisVertical,
+  ExternalLink,
   FileAudio,
+  FileText,
   Forward,
   Images,
+  Link2,
   ListChecks,
   Loader2,
   MapPin,
@@ -76,10 +81,12 @@ import {
   groupMessagesByDay,
   isVideoMessage,
   messagePreview,
+  normalizeChatMessage,
   resolvePresence,
 } from '../utils/chat'
 import { framingStyle, resolveFraming } from '../utils/framing'
 import { formatTime, normalizeText } from '../utils/format'
+import { copyToClipboard } from '../utils/media'
 import { presenceStateLongLabel } from '../utils/presence'
 import { normalizeMediaQuality } from '../utils/chatMediaQuality'
 import {
@@ -95,6 +102,7 @@ import ChatMediaTile from './ChatMediaTile'
 import ContactAvatar from './ContactAvatar'
 import MessageBubble from './MessageBubble'
 import MessagePreview from './MessagePreview'
+import MessageReactionPicker from './MessageReactionPicker'
 import Sheet from './Sheet'
 
 const loadStickerPanel = () => import('./StickerPanel')
@@ -173,6 +181,97 @@ function vetoedBody(message) {
 }
 
 /** Texto legible de un mensaje para la búsqueda y los resultados. */
+function mediaCaptionText(message) {
+  const text = String(message?.text ?? '').trim()
+  if (!text || text === 'Foto' || text === 'Vídeo' || text === 'Video') {
+    return ''
+  }
+  return text
+}
+
+/**
+ * Texto que se copia de un mensaje. Las notas de voz, zumbidos y stickers no
+ * tienen texto; en fotos, vídeos, archivos y álbumes se copia su pie.
+ */
+function messageCopyText(rawMessage) {
+  if (!rawMessage) return ''
+
+  const message = normalizeChatMessage(rawMessage)
+  const kind = message.kind ?? 'text'
+  const rawText = String(message.text ?? '').trim()
+
+  if (kind === 'audio' || kind === 'nudge') return ''
+
+  if (Array.isArray(message.albumItems) && message.albumItems.length > 1) {
+    return message.albumItems
+      .filter(
+        (item) =>
+          !(item.kind === 'image' && item.statusMeta?.mediaType === 'sticker'),
+      )
+      .map((item) => mediaCaptionText(item))
+      .filter(Boolean)
+      .join('\n')
+  }
+
+  if (isStickerMessage(message)) return ''
+
+  if (kind === 'image' || isVideoMessage(message) || kind === 'file') {
+    return mediaCaptionText(message)
+  }
+
+  if (!rawText) return ''
+
+  return rawText
+}
+
+const MEDIA_TAB_OPTIONS = [
+  { id: 'multimedia', label: 'Multimedia', Icon: Images },
+  { id: 'archivos', label: 'Archivos', Icon: FileText },
+  { id: 'enlaces', label: 'Enlaces', Icon: Link2 },
+]
+
+const MESSAGE_LINK_PATTERN = /https?:\/\/[^\s<>"']+/gi
+
+function trimLinkPunctuation(value) {
+  let url = String(value ?? '').trim()
+  while (/[.,;:!?]$/.test(url)) url = url.slice(0, -1)
+  while (
+    url.endsWith(')') &&
+    (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)
+  ) {
+    url = url.slice(0, -1)
+  }
+  return url
+}
+
+function extractMessageLinks(text) {
+  const value = String(text ?? '')
+  if (!value) return []
+
+  const links = []
+  const seen = new Set()
+  for (const match of value.matchAll(MESSAGE_LINK_PATTERN)) {
+    const url = trimLinkPunctuation(match[0])
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    links.push(url)
+  }
+  return links
+}
+
+function fileKindLabel(fileName, mimeType) {
+  const name = String(fileName ?? '').trim()
+  const ext = name.includes('.') ? name.split('.').pop().trim().toUpperCase() : ''
+  if (ext && ext.length <= 6) return ext
+  const subtype = String(mimeType ?? '')
+    .split('/')
+    .pop()
+    ?.split(';')[0]
+    ?.trim()
+    .toUpperCase()
+  return subtype || 'ARCHIVO'
+}
+
 function searchMessageText(message) {
   if (message.kind === 'audio') return 'Nota de voz'
   if (isStickerMessage(message)) return `Sticker ${message.statusMeta?.stickerLabel ?? ''}`
@@ -188,79 +287,185 @@ function searchableMessageText(message, ...extra) {
   )
 }
 
-const QUICK_EMOJIS = [
-  '😀',
-  '😄',
-  '😁',
-  '😊',
-  '😉',
-  '😜',
-  '😝',
-  '🤪',
-  '🥳',
-  '😍',
-  '😘',
-  '🤗',
-  '😎',
-  '🤩',
-  '😂',
-  '🤭',
-  '😇',
-  '🙃',
-  '🫶',
-  '👋',
-  '👍',
-  '👏',
-  '🙌',
-  '💪',
-  '🎉',
-  '❤️',
-  '💙',
-  '🔥',
-  '⭐',
-  '🌟',
-  '🍀',
-  '🌙',
+const EMOJI_CATEGORIES = [
+  { id: 'all', label: 'Todos', icon: '✨' },
+  { id: 0, label: 'Caritas y emociones', icon: '😀' },
+  { id: 1, label: 'Personas y cuerpo', icon: '👋' },
+  { id: 3, label: 'Animales y naturaleza', icon: '🐶' },
+  { id: 4, label: 'Comida y bebida', icon: '🍔' },
+  { id: 5, label: 'Viajes y lugares', icon: '✈️' },
+  { id: 6, label: 'Actividades', icon: '⚽' },
+  { id: 7, label: 'Objetos', icon: '💡' },
+  { id: 8, label: 'Símbolos', icon: '❤️' },
+  { id: 9, label: 'Banderas', icon: '🏳️' },
 ]
 
+let emojiCatalogPromise = null
+
+/** Carga el catálogo completo de emojis Unicode en español, una sola vez. */
+function loadEmojiCatalog() {
+  if (!emojiCatalogPromise) {
+    emojiCatalogPromise = import('emojibase-data/es/data.json')
+      .then((module) => {
+        const rows = Array.isArray(module.default) ? module.default : []
+        return rows
+          .filter(
+            (item) =>
+              item?.emoji &&
+              Number.isFinite(item.group) &&
+              item.group !== 2 &&
+              Number.isFinite(item.version) &&
+              item.version <= 16,
+          )
+          .map((item) => ({
+            id: item.hexcode || item.emoji,
+            emoji: item.emoji,
+            group: item.group,
+            order: Number.isFinite(item.order) ? item.order : 0,
+            label: item.label || item.emoji,
+            search: normalizeText(
+              `${item.label || ''} ${
+                Array.isArray(item.tags) ? item.tags.join(' ') : ''
+              }`,
+            ),
+          }))
+          .sort(
+            (first, second) =>
+              first.group - second.group || first.order - second.order,
+          )
+      })
+      .catch((error) => {
+        emojiCatalogPromise = null
+        throw error
+      })
+  }
+
+  return emojiCatalogPromise
+}
+
 /**
- * Panel de guiños aislado en su propio componente memorizado: insertar emojis
- * solo actualiza el borrador y no vuelve a reconciliar la cuadrícula.
+ * Selector completo de emojis, aislado en un componente memorizado: insertar
+ * emojis solo actualiza el borrador y no vuelve a reconciliar la cuadrícula.
  */
 const QuickEmojiPanel = memo(function QuickEmojiPanel({
   panelRef,
   onPick,
   onClose,
 }) {
+  const [catalog, setCatalog] = useState(null)
+  const [loadError, setLoadError] = useState(false)
+  const [activeCategory, setActiveCategory] = useState('all')
+  const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
+  const normalizedQuery = normalizeText(deferredQuery)
+  const searching = normalizedQuery.length > 0
+
+  useEffect(() => {
+    let active = true
+
+    loadEmojiCatalog()
+      .then((items) => {
+        if (!active) return
+        setCatalog(items)
+      })
+      .catch(() => {
+        if (!active) return
+        setLoadError(true)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const visibleEmojis = useMemo(() => {
+    if (!catalog) return []
+    if (normalizedQuery) {
+      return catalog.filter((item) => item.search.includes(normalizedQuery))
+    }
+    if (activeCategory === 'all') return catalog
+    return catalog.filter((item) => item.group === activeCategory)
+  }, [activeCategory, catalog, normalizedQuery])
+
   return (
     <div
       ref={panelRef}
       id="chat-emojis"
       className="composer__emoji-pop"
       role="dialog"
-      aria-label="Guiños y emojis"
+      aria-label="Selector de emojis"
     >
       <div className="composer__emoji-head">
-        <span>Guiños rápidos</span>
+        <span>Emojis</span>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Cerrar guiños y emojis"
+          aria-label="Cerrar selector de emojis"
         >
           <X size={14} aria-hidden="true" />
         </button>
       </div>
-      <div className="composer__emoji-grid">
-        {QUICK_EMOJIS.map((emoji) => (
+      <div className="composer__emoji-search">
+        <Search size={14} aria-hidden="true" />
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Buscar emoji…"
+          aria-label="Buscar emojis"
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </div>
+      <div
+        className="composer__emoji-tabs"
+        role="tablist"
+        aria-label="Categorías de emojis"
+      >
+        {EMOJI_CATEGORIES.map((category) => (
           <button
-            key={emoji}
+            key={category.id}
             type="button"
-            onClick={() => onPick(emoji)}
-            aria-label={`Insertar ${emoji}`}
+            role="tab"
+            aria-selected={!searching && activeCategory === category.id}
+            className={`composer__emoji-tab ${
+              !searching && activeCategory === category.id ? 'is-active' : ''
+            }`.trim()}
+            onClick={() => {
+              setQuery('')
+              setActiveCategory(category.id)
+            }}
+            aria-label={category.label}
+            title={category.label}
           >
-            {emoji}
+            {category.icon}
           </button>
         ))}
+      </div>
+      <div className="composer__emoji-scroll">
+        {visibleEmojis.length > 0 ? (
+          <div className="composer__emoji-grid">
+            {visibleEmojis.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onPick(item.emoji)}
+                aria-label={`Insertar ${item.label}`}
+                title={item.label}
+              >
+                {item.emoji}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="composer__emoji-state">
+            {loadError
+              ? 'No se pudieron cargar los emojis.'
+              : catalog
+                ? 'No hay emojis con esa búsqueda.'
+                : 'Cargando emojis…'}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -279,6 +484,7 @@ function ThreadMessageGroups({
   highlightedMessageId,
   selectionMode,
   selectedMessageIds,
+  onStartSelection,
   onToggleSelect,
   onOpenActions,
   onOpenMedia,
@@ -313,6 +519,7 @@ function ThreadMessageGroups({
           highlighted={highlightedMessageId === message.id}
           selectionMode={selectionMode}
           selected={selectedMessageIds.has(message.id)}
+          onStartSelection={onStartSelection}
           onToggleSelect={onToggleSelect}
           onOpenActions={onOpenActions}
           onOpenMedia={onOpenMedia}
@@ -632,6 +839,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [selectedMessageIds, setSelectedMessageIds] = useState(
     () => new Set(),
   )
+  const [selectionReaction, setSelectionReaction] = useState(null)
   const [deletingSelected, setDeletingSelected] = useState(false)
   const [forwardTarget, setForwardTarget] = useState(null)
   const [highlightedMessageId, setHighlightedMessageId] = useState(null)
@@ -639,6 +847,7 @@ export default function ChatThread({ conversation, store, onBack }) {
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [mediaOpen, setMediaOpen] = useState(false)
+  const [mediaTab, setMediaTab] = useState('multimedia')
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [confirmAction, setConfirmAction] = useState(null)
   const [newIncomingCount, setNewIncomingCount] = useState(0)
@@ -777,6 +986,7 @@ export default function ChatThread({ conversation, store, onBack }) {
       if (selectionMode) {
         setSelectionMode(false)
         setSelectedMessageIds(new Set())
+        setSelectionReaction(null)
       }
     },
     {
@@ -890,6 +1100,14 @@ export default function ChatThread({ conversation, store, onBack }) {
       ),
     [selectedMessageIds, visibleMessages],
   )
+  const selectedCopyText = useMemo(
+    () =>
+      selectedMessages
+        .map((message) => messageCopyText(message))
+        .filter(Boolean)
+        .join('\n'),
+    [selectedMessages],
+  )
   const selectedOwnCount = selectedMessages.filter(
     (message) =>
       message.senderId === currentUser.id &&
@@ -950,6 +1168,62 @@ export default function ChatThread({ conversation, store, onBack }) {
       ),
     [visibleMessages],
   )
+  const fileMessages = useMemo(
+    () =>
+      visibleMessages.filter(
+        (message) =>
+          message.kind === 'file' &&
+          !isVideoMessage(message) &&
+          (message.attachmentUrl ||
+            message.statusMeta?.fileName ||
+            message.text),
+      ),
+    [visibleMessages],
+  )
+  const linkItems = useMemo(() => {
+    const items = []
+
+    for (const message of visibleMessages) {
+      if (!message || message.kind === 'audio' || message.kind === 'nudge') {
+        continue
+      }
+      const text = String(message.text ?? '')
+      const links = extractMessageLinks(text)
+      if (links.length === 0) continue
+
+      links.forEach((url, index) => {
+        let host = url
+        try {
+          host = new URL(url).hostname.replace(/^www\./i, '') || url
+        } catch {
+          // Si la URL no se puede analizar, se muestra completa.
+        }
+        const snippet =
+          links.length === 1
+            ? text
+                .replace(url, ' ')
+                .replace(/\s+([.,;:!?])/g, '$1')
+                .replace(/\s+/g, ' ')
+                .trim()
+            : text.replace(/\s+/g, ' ').trim()
+        items.push({
+          id: `${message.id}:${index}`,
+          url,
+          host,
+          snippet,
+          message,
+        })
+      })
+    }
+
+    return items
+  }, [visibleMessages])
+  const multimediaCount = mediaItems.length + voiceMessages.length
+  const mediaTabCounts = {
+    multimedia: multimediaCount,
+    archivos: fileMessages.length,
+    enlaces: linkItems.length,
+  }
   const searchResults = useMemo(() => {
     const query = normalizeText(searchQuery)
     if (!query) return []
@@ -976,6 +1250,26 @@ export default function ChatThread({ conversation, store, onBack }) {
     actionsMessage?.reactions?.find(
       (reaction) => reaction.userId === currentUser.id,
     )?.emoji ?? null
+  const selectionReactionMessage = selectionReaction?.messageId
+    ? (visibleMessages.find(
+        (message) => message.id === selectionReaction.messageId,
+      ) ?? null)
+    : null
+  const selectionReactionEmoji =
+    selectionReactionMessage?.reactions?.find(
+      (reaction) => reaction.userId === currentUser.id,
+    )?.emoji ?? null
+  // Las reacciones solo acompañan cuando hay exactamente un mensaje
+  // seleccionado; al sumar un segundo mensaje desaparecen de la pantalla.
+  const selectionReactionAnchor =
+    selectionMode &&
+    !confirmAction &&
+    !actionsMessage &&
+    selectedCount === 1 &&
+    selectionReactionMessage &&
+    selectedMessageIds.has(selectionReactionMessage.id)
+      ? selectionReaction.anchor
+      : null
 
   const lockText =
     connection === 'pending_out'
@@ -2121,6 +2415,42 @@ export default function ChatThread({ conversation, store, onBack }) {
     )
   }
 
+  function startSelectionFromMessage(message, anchor) {
+    if (!message?.id) return
+    setMenuOpen(false)
+    setEmojiOpen(false)
+    setToolsOpen(false)
+    setCameraMenuOpen(false)
+    setSearchOpen(false)
+    setSearchQuery('')
+    setPreview(null)
+    setViewerMessageId(null)
+    setForwardTarget(null)
+    setActionsMessage(null)
+    setReplyTarget(null)
+    setSelectionMode(true)
+    setSelectedMessageIds(new Set([message.id]))
+    setSelectionReaction({ messageId: message.id, anchor })
+  }
+
+  async function handleCopySelectedMessages() {
+    if (!selectedCopyText) {
+      showToast('Los mensajes seleccionados no tienen texto para copiar.')
+      return
+    }
+
+    const copied = await copyToClipboard(selectedCopyText)
+    if (!copied) {
+      showToast('No se pudo copiar el texto de los mensajes.')
+      return
+    }
+
+    showToast(
+      selectedCount === 1 ? 'Mensaje copiado' : 'Mensajes copiados',
+    )
+    exitSelectionMode()
+  }
+
   function openMessageActions(message) {
     if (!message) return
     setEmojiOpen(false)
@@ -2392,7 +2722,32 @@ export default function ChatThread({ conversation, store, onBack }) {
 
   function handleOpenMedia() {
     setMenuOpen(false)
+    setMediaTab('multimedia')
     setMediaOpen(true)
+  }
+
+  function handleMediaTabKeyDown(event, index) {
+    let nextIndex = index
+
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % MEDIA_TAB_OPTIONS.length
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex =
+        (index - 1 + MEDIA_TAB_OPTIONS.length) % MEDIA_TAB_OPTIONS.length
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = MEDIA_TAB_OPTIONS.length - 1
+    } else {
+      return
+    }
+
+    event.preventDefault()
+    const nextTab = MEDIA_TAB_OPTIONS[nextIndex]
+    setMediaTab(nextTab.id)
+    window.requestAnimationFrame(() => {
+      document.getElementById(`chat-media-tab-${nextTab.id}`)?.focus()
+    })
   }
 
   function handleOpenCustomize() {
@@ -2430,25 +2785,17 @@ export default function ChatThread({ conversation, store, onBack }) {
     clearConversationMessages(conversation.id)
   }
 
-  function enterSelectionMode() {
-    setMenuOpen(false)
-    setEmojiOpen(false)
-    setToolsOpen(false)
-    setCameraMenuOpen(false)
-    setSearchOpen(false)
-    setSearchQuery('')
-    setPreview(null)
-    setViewerMessageId(null)
-    setForwardTarget(null)
-    setActionsMessage(null)
-    setReplyTarget(null)
-    setSelectedMessageIds(new Set())
-    setSelectionMode(true)
-  }
-
   function exitSelectionMode() {
     setSelectionMode(false)
     setSelectedMessageIds(new Set())
+    setSelectionReaction(null)
+  }
+
+  function handleSelectionReactionPick(emoji) {
+    const target = selectionReactionMessage
+    setSelectionReaction(null)
+    exitSelectionMode()
+    if (target && emoji) handleMessageReact(target, emoji)
   }
 
   function toggleMessageSelection(messageId) {
@@ -2689,7 +3036,7 @@ export default function ChatThread({ conversation, store, onBack }) {
             </strong>
             <span className="thread-select-bar__hint">
               {selectedCount === 0
-                ? 'Toca las burbujas que quieras eliminar'
+                ? 'Toca los mensajes que quieras copiar o eliminar'
                 : 'Toca otro mensaje para sumarlo o quitarlo'}
             </span>
           </span>
@@ -2703,6 +3050,25 @@ export default function ChatThread({ conversation, store, onBack }) {
           </button>
           <button
             type="button"
+            className="thread-select-bar__copy"
+            onClick={handleCopySelectedMessages}
+            disabled={selectedCount === 0 || !selectedCopyText}
+            aria-label="Copiar mensajes seleccionados"
+            title={
+              selectedCount === 0
+                ? 'Selecciona mensajes para copiar'
+                : !selectedCopyText
+                  ? 'Los mensajes seleccionados no tienen texto para copiar'
+                  : selectedCount === 1
+                    ? 'Copiar mensaje'
+                    : `Copiar ${selectedCount} mensajes`
+            }
+          >
+            <Copy size={16} aria-hidden="true" />
+            <span className="thread-select-bar__action-label">Copiar</span>
+          </button>
+          <button
+            type="button"
             className="thread-select-bar__delete"
             onClick={() => setConfirmAction('delete-selected')}
             disabled={selectedCount === 0}
@@ -2711,7 +3077,7 @@ export default function ChatThread({ conversation, store, onBack }) {
             title="Eliminar mensajes seleccionados"
           >
             <Trash2 size={16} aria-hidden="true" />
-            <span>Eliminar</span>
+            <span className="thread-select-bar__action-label">Eliminar</span>
           </button>
         </div>
       )}
@@ -2724,21 +3090,6 @@ export default function ChatThread({ conversation, store, onBack }) {
           role="menu"
           aria-label={`Opciones de la conversación con ${store.name}`}
         >
-          <button
-            type="button"
-            className="thread-menu__item"
-            role="menuitem"
-            onClick={enterSelectionMode}
-            disabled={visibleMessages.length === 0}
-            title={
-              visibleMessages.length === 0
-                ? 'No hay mensajes para seleccionar'
-                : 'Elegir varios mensajes para eliminar'
-            }
-          >
-            <ListChecks size={18} aria-hidden="true" />
-            <span>Seleccionar mensajes</span>
-          </button>
           <button
             type="button"
             className="thread-menu__item"
@@ -2985,6 +3336,7 @@ export default function ChatThread({ conversation, store, onBack }) {
             highlightedMessageId={highlightedMessageId}
             selectionMode={selectionMode}
             selectedMessageIds={selectedMessageIds}
+            onStartSelection={startSelectionFromMessage}
             onToggleSelect={toggleMessageSelection}
             onOpenActions={openMessageActions}
             onOpenMedia={openMedia}
@@ -3633,82 +3985,277 @@ export default function ChatThread({ conversation, store, onBack }) {
           onClose={() => setMediaOpen(false)}
           className="sheet--chat-media"
         >
-          <div className="sheet__body chat-media">
-            <section className="chat-media__section">
-              <h3 className="chat-media__title">
-                <Images size={16} aria-hidden="true" />
-                <span>Fotos y videos</span>
-                <span className="chat-media__count">{mediaItems.length}</span>
-              </h3>
-              {mediaItems.length === 0 ? (
-                <p className="chat-media__empty">
-                  Todavía no hay fotos ni videos en este chat.
-                </p>
-              ) : (
-                <div className="chat-media__grid">
-                  {mediaItems.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="chat-media__tile"
-                      onClick={() => openGalleryItem(item.id)}
-                      aria-label={`Abrir ${item.alt}`}
-                      title={`${item.alt} · ${item.subtitle}`}
-                    >
-                      <ChatMediaTile item={item} />
-                      {item.kind !== 'video' && (
-                        <span className="chat-media__stamp">
-                          {item.subtitle}
-                        </span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
+          <div
+            className="chat-media__tabs"
+            role="tablist"
+            aria-label="Contenido compartido en el chat"
+          >
+            {MEDIA_TAB_OPTIONS.map((tab, index) => {
+              const active = mediaTab === tab.id
+              const Icon = tab.Icon
 
-            <section className="chat-media__section">
-              <h3 className="chat-media__title">
-                <FileAudio size={16} aria-hidden="true" />
-                <span>Notas de voz</span>
-                <span className="chat-media__count">
-                  {voiceMessages.length}
-                </span>
-              </h3>
-              {voiceMessages.length === 0 ? (
-                <p className="chat-media__empty">
-                  No hay notas de voz guardadas en este chat.
-                </p>
-              ) : (
-                <ul className="chat-media__voices">
-                  {voiceMessages.map((message) => (
-                    <li key={message.id} className="chat-media__voice">
-                      <div className="chat-media__voice-meta">
-                        <strong>
-                          {message.senderId === currentUser.id
-                            ? 'Tú'
-                            : store.name}
-                        </strong>
-                        <time dateTime={message.sentAt}>
-                          {formatTime(message.sentAt)}
-                        </time>
-                      </div>
-                      <Suspense
-                        fallback={
-                          <div className="audio-player" aria-hidden="true" />
-                        }
-                      >
-                        <AudioMessagePlayer
-                          src={message.attachmentUrl}
-                          durationMs={message.audioDurationMs}
-                          isOwn={message.senderId === currentUser.id}
-                        />
-                      </Suspense>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+              return (
+                <button
+                  key={tab.id}
+                  id={`chat-media-tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  className={`chat-media__tab ${active ? 'is-active' : ''}`.trim()}
+                  aria-selected={active}
+                  aria-controls={`chat-media-panel-${tab.id}`}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => setMediaTab(tab.id)}
+                  onKeyDown={(event) => handleMediaTabKeyDown(event, index)}
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  <span>{tab.label}</span>
+                  <span className="chat-media__tab-count">
+                    {mediaTabCounts[tab.id]}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div
+            id={`chat-media-panel-${mediaTab}`}
+            className="sheet__body chat-media"
+            role="tabpanel"
+            aria-labelledby={`chat-media-tab-${mediaTab}`}
+          >
+            {mediaTab === 'multimedia' && (
+              <>
+                <section className="chat-media__section">
+                  <h3 className="chat-media__title">
+                    <Images size={16} aria-hidden="true" />
+                    <span>Fotos y videos</span>
+                    <span className="chat-media__count">
+                      {mediaItems.length}
+                    </span>
+                  </h3>
+                  {mediaItems.length === 0 ? (
+                    <p className="chat-media__empty">
+                      Todavía no hay fotos ni videos en este chat.
+                    </p>
+                  ) : (
+                    <div className="chat-media__grid">
+                      {mediaItems.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className="chat-media__tile"
+                          onClick={() => openGalleryItem(item.id)}
+                          aria-label={`Abrir ${item.alt}`}
+                          title={`${item.alt} · ${item.subtitle}`}
+                        >
+                          <ChatMediaTile item={item} />
+                          {item.kind !== 'video' && (
+                            <span className="chat-media__stamp">
+                              {item.subtitle}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <section className="chat-media__section">
+                  <h3 className="chat-media__title">
+                    <FileAudio size={16} aria-hidden="true" />
+                    <span>Notas de voz</span>
+                    <span className="chat-media__count">
+                      {voiceMessages.length}
+                    </span>
+                  </h3>
+                  {voiceMessages.length === 0 ? (
+                    <p className="chat-media__empty">
+                      No hay notas de voz guardadas en este chat.
+                    </p>
+                  ) : (
+                    <ul className="chat-media__voices">
+                      {voiceMessages.map((message) => (
+                        <li key={message.id} className="chat-media__voice">
+                          <div className="chat-media__voice-meta">
+                            <strong>
+                              {message.senderId === currentUser.id
+                                ? 'Tú'
+                                : store.name}
+                            </strong>
+                            <time dateTime={message.sentAt}>
+                              {formatTime(message.sentAt)}
+                            </time>
+                          </div>
+                          <Suspense
+                            fallback={
+                              <div
+                                className="audio-player"
+                                aria-hidden="true"
+                              />
+                            }
+                          >
+                            <AudioMessagePlayer
+                              src={message.attachmentUrl}
+                              durationMs={message.audioDurationMs}
+                              isOwn={message.senderId === currentUser.id}
+                            />
+                          </Suspense>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </>
+            )}
+
+            {mediaTab === 'archivos' && (
+              <section className="chat-media__section">
+                <h3 className="chat-media__title">
+                  <FileText size={16} aria-hidden="true" />
+                  <span>Archivos</span>
+                  <span className="chat-media__count">
+                    {fileMessages.length}
+                  </span>
+                </h3>
+                {fileMessages.length === 0 ? (
+                  <p className="chat-media__empty">
+                    No hay archivos compartidos en este chat.
+                  </p>
+                ) : (
+                  <ul className="chat-media__list">
+                    {fileMessages.map((message) => {
+                      const fileName =
+                        String(
+                          message.statusMeta?.fileName ||
+                            message.text ||
+                            'Archivo',
+                        ).trim() || 'Archivo'
+                      const mimeType = String(
+                        message.statusMeta?.mimeType ?? '',
+                      ).trim()
+                      const kind = fileKindLabel(fileName, mimeType)
+                      const own = message.senderId === currentUser.id
+                      const url = String(message.attachmentUrl ?? '').trim()
+                      const content = (
+                        <>
+                          <span
+                            className="chat-media__item-icon"
+                            aria-hidden="true"
+                          >
+                            <FileText size={18} />
+                          </span>
+                          <span className="chat-media__item-body">
+                            <strong>{fileName}</strong>
+                            <span className="chat-media__item-meta">
+                              {own ? 'Tú' : store.name} ·{' '}
+                              {formatTime(message.sentAt)} · {kind}
+                            </span>
+                          </span>
+                          {url && (
+                            <span
+                              className="chat-media__item-action"
+                              aria-hidden="true"
+                            >
+                              <ExternalLink size={15} />
+                            </span>
+                          )}
+                        </>
+                      )
+
+                      return (
+                        <li key={message.id}>
+                          {url ? (
+                            <a
+                              className="chat-media__item chat-media__item--file"
+                              href={url}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              download={fileName}
+                              title={`Abrir ${fileName}`}
+                              onClick={() => {
+                                ensureChatMediaCached(url, {
+                                  kind: 'file',
+                                  mode: 'force',
+                                  fileName,
+                                }).catch(() => {})
+                              }}
+                            >
+                              {content}
+                            </a>
+                          ) : (
+                            <div
+                              className="chat-media__item chat-media__item--file"
+                              title={fileName}
+                            >
+                              {content}
+                            </div>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {mediaTab === 'enlaces' && (
+              <section className="chat-media__section">
+                <h3 className="chat-media__title">
+                  <Link2 size={16} aria-hidden="true" />
+                  <span>Enlaces</span>
+                  <span className="chat-media__count">
+                    {linkItems.length}
+                  </span>
+                </h3>
+                {linkItems.length === 0 ? (
+                  <p className="chat-media__empty">
+                    No hay enlaces compartidos en este chat.
+                  </p>
+                ) : (
+                  <ul className="chat-media__list">
+                    {linkItems.map((item) => {
+                      const own = item.message.senderId === currentUser.id
+
+                      return (
+                        <li key={item.id}>
+                          <a
+                            className="chat-media__item chat-media__item--link"
+                            href={item.url}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            title={`Abrir ${item.url}`}
+                          >
+                            <span
+                              className="chat-media__item-icon"
+                              aria-hidden="true"
+                            >
+                              <Link2 size={18} />
+                            </span>
+                            <span className="chat-media__item-body">
+                              <strong>{item.host}</strong>
+                              <span className="chat-media__item-url">
+                                {item.url}
+                              </span>
+                              <span className="chat-media__item-meta">
+                                {own ? 'Tú' : store.name} ·{' '}
+                                {formatTime(item.message.sentAt)}
+                                {item.snippet ? ` · ${item.snippet}` : ''}
+                              </span>
+                            </span>
+                            <span
+                              className="chat-media__item-action"
+                              aria-hidden="true"
+                            >
+                              <ExternalLink size={15} />
+                            </span>
+                          </a>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
           </div>
         </Sheet>
       )}
@@ -3958,6 +4505,18 @@ export default function ChatThread({ conversation, store, onBack }) {
             </button>
           </div>
         </Sheet>
+      )}
+
+      {selectionReactionAnchor && selectionReactionMessage && (
+        <MessageReactionPicker
+          anchor={selectionReactionAnchor}
+          isOwn={selectionReactionMessage.senderId === currentUser.id}
+          activeEmoji={selectionReactionEmoji}
+          nonModal
+          topInset={72}
+          onPick={handleSelectionReactionPick}
+          onClose={() => setSelectionReaction(null)}
+        />
       )}
 
       {forwardTarget && (

@@ -33,7 +33,6 @@ import {
 } from '../utils/status'
 import AudioMessagePlayer from './AudioMessagePlayer'
 import MessagePreview from './MessagePreview'
-import MessageReactionPicker from './MessageReactionPicker'
 
 const ImageLightbox = lazy(() => import('./ImageLightbox'))
 
@@ -315,6 +314,7 @@ function MessageBubble({
   highlighted = false,
   selectionMode = false,
   selected = false,
+  onStartSelection,
   onToggleSelect,
   onOpenActions,
   onOpenMedia,
@@ -327,7 +327,6 @@ function MessageBubble({
   const message = normalizeChatMessage(rawMessage)
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const [imageFailedSrc, setImageFailedSrc] = useState('')
-  const [reactionAnchor, setReactionAnchor] = useState(null)
   const [isPressing, setIsPressing] = useState(false)
   const [isSeekingAudio, setIsSeekingAudio] = useState(false)
   const [swipe, setSwipe] = useState({
@@ -422,11 +421,9 @@ function MessageBubble({
         ? 'Foto'
         : 'Publicación')
   const reactionGroups = []
-  let myReaction = null
   for (const reaction of Array.isArray(message.reactions)
     ? message.reactions
     : []) {
-    if (reaction.userId === currentUserId) myReaction = reaction.emoji
     const group = reactionGroups.find((item) => item.emoji === reaction.emoji)
     if (group) group.users.push(reaction.userId)
     else reactionGroups.push({ emoji: reaction.emoji, users: [reaction.userId] })
@@ -510,11 +507,9 @@ function MessageBubble({
     updateSwipe({ offset: 0, side: null, ready: false, dragging: false })
   }
 
-  function openReactionPicker(pressY) {
-    if (!onReact) return
-
+  function openLongPressTarget(pressY) {
     const bubble = bubbleRef.current
-    if (!bubble) return
+    if (!bubble || !onStartSelection) return
 
     const rect = bubble.getBoundingClientRect()
     const bandHeight = Math.min(rect.height, 46)
@@ -534,7 +529,8 @@ function MessageBubble({
     // de montar la barra de reacciones.
     clearNativeSelection()
     window.requestAnimationFrame(clearNativeSelection)
-    setReactionAnchor({
+
+    onStartSelection(message, {
       top: bandTop,
       bottom: bandTop + bandHeight,
       left: rect.left,
@@ -542,24 +538,6 @@ function MessageBubble({
       width: rect.width,
       height: bandHeight,
     })
-  }
-
-  function handleReactionPick(emoji) {
-    clearNativeSelection()
-    setReactionAnchor(null)
-    setIsPressing(false)
-    if (emoji) onReact?.(message, emoji)
-  }
-
-  function openLongPressTarget(pressY) {
-    // En stickers recibidos, tocar o mantener presionado abre las opciones del
-    // mensaje (donde está «Guardar sticker» y también las reacciones).
-    if (isSticker && !isOwn && onOpenActions) {
-      setReactionAnchor(null)
-      onOpenActions(message)
-      return
-    }
-    openReactionPicker(pressY)
   }
 
   function handlePointerDown(event) {
@@ -599,7 +577,7 @@ function MessageBubble({
     readyRef.current = false
     clearLongPressTimer()
 
-    if (!onReact && !(isSticker && !isOwn && onOpenActions)) return
+    if (!onStartSelection) return
 
     const pointerId = event.pointerId
     longPressTimerRef.current = window.setTimeout(() => {
@@ -776,7 +754,7 @@ function MessageBubble({
     }
 
     // En Android mantener presionado abre el menú contextual del sistema;
-    // lo sustituimos por la barra de reacciones.
+    // lo sustituimos por la selección del mensaje y la barra de reacciones.
     event.preventDefault()
     clearLongPressTimer()
     clearNativeSelection()
@@ -801,16 +779,18 @@ function MessageBubble({
       return
     }
 
+    // El clic sintetizado después de mantener presionado no debe deseleccionar
+    // el mensaje que acaba de entrar en modo de selección.
+    if (Date.now() < suppressClickUntilRef.current) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+
     if (selectionMode) {
       event.preventDefault()
       event.stopPropagation()
       onToggleSelect?.(message.id)
-      return
-    }
-
-    if (Date.now() < suppressClickUntilRef.current) {
-      event.preventDefault()
-      event.stopPropagation()
     }
   }
 
@@ -827,11 +807,11 @@ function MessageBubble({
         selectionMode ? 'is-selection-mode' : ''
       } ${selectionMode && selected ? 'is-selected' : ''} ${
         isPressing ? 'is-pressing' : ''
-      } ${reactionAnchor ? 'is-react-selected' : ''} ${
-        swipe.dragging ? 'is-swiping' : ''
-      } ${swipe.side ? `is-swiping-${swipe.side}` : ''} ${
-        swipe.ready ? 'is-swipe-ready' : ''
-      } ${isSeekingAudio ? 'is-seeking-audio' : ''}`.trim()}
+      } ${swipe.dragging ? 'is-swiping' : ''} ${
+        swipe.side ? `is-swiping-${swipe.side}` : ''
+      } ${swipe.ready ? 'is-swipe-ready' : ''} ${
+        isSeekingAudio ? 'is-seeking-audio' : ''
+      }`.trim()}
       style={{ '--swipe-progress': swipeProgress.toFixed(2) }}
       onClickCapture={handleClickCapture}
       aria-selected={selectionMode ? selected : undefined}
@@ -882,6 +862,13 @@ function MessageBubble({
             isAlbum ? 'message-bubble--album' : ''
           } ${
             isImage && !isAlbum && !isSticker ? 'message-bubble--image' : ''
+          } ${
+            isImage &&
+            !isAlbum &&
+            !isSticker &&
+            attachmentCaption(message)
+              ? 'message-bubble--image-caption'
+              : ''
           } ${isSticker ? 'message-bubble--sticker' : ''} ${
             isVideo && !isAlbum ? 'message-bubble--video' : ''
           } ${hasStatusContext ? 'message-bubble--status-reaction' : ''}`.trim()}
@@ -1288,16 +1275,6 @@ function MessageBubble({
           </div>
         )}
       </div>
-
-      {reactionAnchor && (
-        <MessageReactionPicker
-          anchor={reactionAnchor}
-          isOwn={isOwn}
-          activeEmoji={myReaction}
-          onPick={handleReactionPick}
-          onClose={() => setReactionAnchor(null)}
-        />
-      )}
     </div>
   )
 }

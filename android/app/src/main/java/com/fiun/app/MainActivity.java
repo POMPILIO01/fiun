@@ -22,6 +22,11 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         webReady = false;
 
+        // Instala el capturador de crashes antes de cualquier otra inicialización
+        // y envía los reportes que hayan quedado pendientes de sesiones previas.
+        FiunErrorReporter.install(this);
+        FiunErrorReporter.flushPendingAsync(this);
+
         // Si Fiun se abrió al pulsar una notificación, guardamos el chat de
         // destino antes de cargar la WebView para pintarlo desde la caché.
         FiunNotificationRouter.captureIntent(this, getIntent());

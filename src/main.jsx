@@ -5,14 +5,17 @@ import './styles/auth.css'
 import './styles/app-lock.css'
 import './styles/dark.css'
 import Root from './Root'
+import AppErrorBoundary from './components/AppErrorBoundary'
 import { AuthProvider } from './context/AuthContext'
 import { applyColorMode, getStoredDarkMode } from './config/themes'
+import { installErrorReporting } from './services/errorReporting'
 import { peekBootNotificationTargetSync } from './services/notificationRouting'
 import { preloadChatThread } from './utils/chatThreadLoader'
 
 // El modo se aplica antes del primer render para que el login, el bloqueo y
 // la app respeten la preferencia guardada desde el primer frame.
 applyColorMode(getStoredDarkMode())
+installErrorReporting()
 
 // En la web de producción el service worker guarda la cáscara de la app para
 // que una recarga sin conexión siga abriendo Fiun. En Android los archivos ya
@@ -37,9 +40,11 @@ const bootNotification = peekBootNotificationTargetSync()
 
 function renderApp() {
   root.render(
-    <AuthProvider>
-      <Root />
-    </AuthProvider>,
+    <AppErrorBoundary>
+      <AuthProvider>
+        <Root />
+      </AuthProvider>
+    </AppErrorBoundary>,
   )
 }
 

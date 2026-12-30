@@ -31,11 +31,17 @@ final class FiunReplySender {
     private static final String TAG = "FiunReply";
     private static final String PREFS = "fiun_native";
     private static final String KEY_PENDING = "pendingReplies";
+    private static final String KEY_FCM_TOKEN = "fcmToken";
     private static final int MAX_PENDING = 20;
-    private static final int CONNECT_TIMEOUT_MS = 8_000;
-    private static final int READ_TIMEOUT_MS = 8_000;
+    private static final int CONNECT_TIMEOUT_MS = 6_000;
+    private static final int READ_TIMEOUT_MS = 6_000;
+    private static final long TOKEN_WAIT_SECONDS = 4L;
 
     private static final ExecutorService EXECUTOR =
+        Executors.newSingleThreadExecutor();
+    // La cola de pendientes y marcas de recibido vive en un hilo aparte para
+    // que un reintento lento nunca bloquee Respuestas/Leído de notificaciones.
+    private static final ExecutorService FLUSH_EXECUTOR =
         Executors.newSingleThreadExecutor();
 
     private FiunReplySender() {}
@@ -53,14 +59,79 @@ final class FiunReplySender {
         }
     }
 
-    static boolean runAsync(Runnable task) {
+    static boolean runAsync(Context context, Runnable task) {
+        return executeSafely(EXECUTOR, context, task);
+    }
+
+    private static boolean runOnFlush(Context context, Runnable task) {
+        return executeSafely(FLUSH_EXECUTOR, context, task);
+    }
+
+    private static boolean executeSafely(
+        ExecutorService executor,
+        Context context,
+        Runnable task
+    ) {
         if (task == null) return false;
+
+        final Context appContext = context == null
+            ? null
+            : context.getApplicationContext();
+
         try {
-            EXECUTOR.execute(task);
+            executor.execute(() -> {
+                try {
+                    task.run();
+                } catch (Throwable error) {
+                    // Un Error en un hilo de fondo también tumba el proceso si
+                    // no se captura; se registra y se envía al administrador.
+                    Log.e(
+                        TAG,
+                        "Error en tarea en segundo plano: " + error,
+                        error
+                    );
+                    FiunErrorReporter.reportNonFatal(
+                        appContext,
+                        "native_background",
+                        buildErrorMessage(error),
+                        Log.getStackTraceString(error),
+                        "FiunReplySender"
+                    );
+                }
+            });
             return true;
         } catch (RejectedExecutionException error) {
             return false;
+        } catch (Throwable error) {
+            Log.e(TAG, "No se pudo iniciar la tarea en segundo plano: " + error);
+            return false;
         }
+    }
+
+    private static String buildErrorMessage(Throwable error) {
+        if (error == null) return "Error desconocido";
+        String message = error.getMessage();
+        String base = error.getClass().getName();
+        return message == null || message.trim().isEmpty()
+            ? base
+            : base + ": " + message.trim();
+    }
+
+    static void cacheDeviceToken(Context context, String token) {
+        if (context == null) return;
+        String value = clean(token);
+        if (value.isEmpty()) return;
+        prefs(context)
+            .edit()
+            .putString(KEY_FCM_TOKEN, value)
+            .apply();
+    }
+
+    private static String cachedDeviceToken(Context context) {
+        if (context == null) return "";
+        return clean(
+            prefs(context).getString(KEY_FCM_TOKEN, "")
+        );
     }
 
     static void sendReplyFromNotification(
@@ -233,31 +304,92 @@ final class FiunReplySender {
         String conversation = clean(conversationId);
         if (conversation.isEmpty()) return;
 
-        boolean scheduled = runAsync(() -> {
-            SendResult result = markDeliveredNow(appContext, conversation);
-            if (result.success) {
-                Log.i(
-                    TAG,
-                    "Mensaje marcado como recibido desde la notificación. conversación=" +
-                        conversation
-                );
-                return;
-            }
-
-            Log.w(
-                TAG,
-                "No se pudo marcar como recibido desde la notificación. status=" +
-                    result.status +
-                    " retryable=" +
-                    result.retryable
-            );
-            if (result.retryable) {
-                enqueueMarkDeliveredPending(appContext, conversation);
-            }
-        });
+        boolean scheduled = runOnFlush(
+            appContext,
+            () -> deliverFromPush(appContext, conversation)
+        );
 
         if (!scheduled) {
             enqueueMarkDeliveredPending(appContext, conversation);
+        }
+    }
+
+    /**
+     * Usa el token FCM cacheado (sin bloquear) o lo pide de forma asíncrona.
+     * El listener se ejecuta en FLUSH_EXECUTOR, nunca en el hilo principal.
+     */
+    private static void deliverFromPush(
+        Context context,
+        String conversation
+    ) {
+        String cached = cachedDeviceToken(context);
+        if (!cached.isEmpty()) {
+            completeMarkDelivered(context, conversation, cached);
+            return;
+        }
+
+        try {
+            FirebaseMessaging.getInstance()
+                .getToken()
+                .addOnSuccessListener(FLUSH_EXECUTOR, token -> {
+                    String value = clean(token);
+                    if (value.isEmpty()) {
+                        Log.w(
+                            TAG,
+                            "Firebase no devolvió token para marcar recibido."
+                        );
+                        enqueueMarkDeliveredPending(context, conversation);
+                        return;
+                    }
+                    cacheDeviceToken(context, value);
+                    completeMarkDelivered(context, conversation, value);
+                })
+                .addOnFailureListener(FLUSH_EXECUTOR, error -> {
+                    Log.w(
+                        TAG,
+                        "No se pudo obtener el token FCM: " + error
+                    );
+                    enqueueMarkDeliveredPending(context, conversation);
+                });
+        } catch (Throwable error) {
+            Log.w(
+                TAG,
+                "No se pudo iniciar la marca de recibido: " + error
+            );
+            enqueueMarkDeliveredPending(context, conversation);
+        }
+    }
+
+    private static void completeMarkDelivered(
+        Context context,
+        String conversation,
+        String deviceToken
+    ) {
+        SendResult result = postMarkDeliveredWithToken(
+            context,
+            conversation,
+            deviceToken
+        );
+
+        if (result.success) {
+            Log.i(
+                TAG,
+                "Mensaje marcado como recibido desde la notificación. conversación=" +
+                    conversation
+            );
+            return;
+        }
+
+        Log.w(
+            TAG,
+            "No se pudo marcar como recibido desde la notificación. status=" +
+                result.status +
+                " retryable=" +
+                result.retryable
+        );
+
+        if (result.retryable) {
+            enqueueMarkDeliveredPending(context, conversation);
         }
     }
 
@@ -290,7 +422,7 @@ final class FiunReplySender {
     static void flushPendingAsync(Context context) {
         if (context == null) return;
         final Context appContext = context.getApplicationContext();
-        runAsync(() -> flushPending(appContext));
+        runOnFlush(appContext, () -> flushPending(appContext));
     }
 
     static synchronized void clearPending(Context context) {
@@ -562,7 +694,7 @@ final class FiunReplySender {
             payload.put("kind", "text");
 
             return postJson(context, "/rest/v1/messages", payload);
-        } catch (Exception error) {
+        } catch (Throwable error) {
             return new SendResult(false, true, 0);
         }
     }
@@ -572,26 +704,56 @@ final class FiunReplySender {
         String conversationId
     ) {
         try {
-            String deviceToken = clean(
-                Tasks.await(
-                    FirebaseMessaging.getInstance().getToken(),
-                    6,
-                    TimeUnit.SECONDS
-                )
-            );
+            String deviceToken = cachedDeviceToken(context);
             if (deviceToken.isEmpty()) {
+                deviceToken = clean(
+                    Tasks.await(
+                        FirebaseMessaging.getInstance().getToken(),
+                        TOKEN_WAIT_SECONDS,
+                        TimeUnit.SECONDS
+                    )
+                );
+                if (!deviceToken.isEmpty()) {
+                    cacheDeviceToken(context, deviceToken);
+                }
+            }
+            return postMarkDeliveredWithToken(
+                context,
+                conversationId,
+                deviceToken
+            );
+        } catch (Throwable error) {
+            Log.w(
+                TAG,
+                "No se pudo preparar la marca de recibido: " +
+                    (error.getMessage() == null
+                        ? error.getClass().getSimpleName()
+                        : error.getMessage())
+            );
+            return new SendResult(false, true, 0);
+        }
+    }
+
+    private static SendResult postMarkDeliveredWithToken(
+        Context context,
+        String conversationId,
+        String deviceToken
+    ) {
+        try {
+            String token = clean(deviceToken);
+            if (token.isEmpty()) {
                 return new SendResult(false, true, 0);
             }
 
             JSONObject payload = new JSONObject();
-            payload.put("p_token", deviceToken);
+            payload.put("p_token", token);
             payload.put("p_conversation", conversationId);
             return postJsonAsDevice(
                 context,
                 "/rest/v1/rpc/fiun_mark_delivered_from_device",
                 payload
             );
-        } catch (Exception error) {
+        } catch (Throwable error) {
             Log.w(
                 TAG,
                 "No se pudo preparar la marca de recibido: " +
@@ -615,7 +777,7 @@ final class FiunReplySender {
                 "/rest/v1/rpc/mark_conversation_read",
                 payload
             );
-        } catch (Exception error) {
+        } catch (Throwable error) {
             Log.w(
                 TAG,
                 "No se pudo preparar la petición de lectura: " +
@@ -673,7 +835,13 @@ final class FiunReplySender {
         String supabaseUrl = clean(
             preferences.getString("watcherSupabaseUrl", "")
         );
+        if (supabaseUrl.isEmpty()) {
+            supabaseUrl = clean(preferences.getString("errorReportUrl", ""));
+        }
         String anonKey = clean(preferences.getString("watcherAnonKey", ""));
+        if (anonKey.isEmpty()) {
+            anonKey = clean(preferences.getString("errorReportAnonKey", ""));
+        }
 
         if (supabaseUrl.isEmpty() || anonKey.isEmpty()) {
             return new SendResult(false, true, 0);
@@ -747,7 +915,7 @@ final class FiunReplySender {
                     status == 429 ||
                     status >= 500);
             return new SendResult(success, retryable, status);
-        } catch (Exception error) {
+        } catch (Throwable error) {
             Log.w(
                 TAG,
                 "Fallo de red al contactar con Supabase: " +

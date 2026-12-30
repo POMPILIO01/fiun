@@ -14,6 +14,8 @@ export default function MessageReactionPicker({
   anchor,
   isOwn = false,
   activeEmoji = null,
+  nonModal = false,
+  topInset = VIEWPORT_MARGIN,
   onPick,
   onClose,
 }) {
@@ -43,18 +45,19 @@ export default function MessageReactionPicker({
     )
     const preferredLeft = isOwn ? anchor.right - width : anchor.left
     const left = Math.min(Math.max(VIEWPORT_MARGIN, preferredLeft), maxLeft)
+    const safeTop = Math.max(VIEWPORT_MARGIN, Number(topInset) || 0)
 
     const above = anchor.top - height - ANCHOR_GAP
     const below = anchor.bottom + ANCHOR_GAP
     let placement = 'above'
     let top = above
 
-    if (above < VIEWPORT_MARGIN) {
+    if (above < safeTop) {
       placement = 'below'
       top = below
       if (top + height > viewportHeight - VIEWPORT_MARGIN) {
         top = Math.max(
-          VIEWPORT_MARGIN,
+          safeTop,
           viewportHeight - height - VIEWPORT_MARGIN,
         )
       }
@@ -67,7 +70,7 @@ export default function MessageReactionPicker({
     )
 
     setLayout({ left, top, arrowLeft, placement })
-  }, [anchor, isOwn])
+  }, [anchor, isOwn, topInset])
 
   useEffect(() => {
     function handleKeyDown(event) {
@@ -79,18 +82,33 @@ export default function MessageReactionPicker({
     }
 
     window.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('resize', handleDismiss)
-    window.addEventListener('scroll', handleDismiss, true)
+
+    // Al entrar en modo selección cambian los márgenes de las burbujas y el
+    // navegador puede ajustar el scroll del hilo en el mismo instante. En modo
+    // no modal esperamos a que se asiente ese ajuste antes de cerrar por scroll.
+    let settleTimer = 0
+    function bindDismissListeners() {
+      window.addEventListener('resize', handleDismiss)
+      window.addEventListener('scroll', handleDismiss, true)
+    }
+
+    if (nonModal) {
+      settleTimer = window.setTimeout(bindDismissListeners, 240)
+    } else {
+      bindDismissListeners()
+    }
 
     return () => {
+      window.clearTimeout(settleTimer)
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('resize', handleDismiss)
       window.removeEventListener('scroll', handleDismiss, true)
     }
-  }, [onClose])
+  }, [nonModal, onClose])
 
   function handleBackdropPointerDown(event) {
     event.stopPropagation()
+    if (nonModal) return
     if (event.target === event.currentTarget) onClose?.()
   }
 
@@ -110,7 +128,9 @@ export default function MessageReactionPicker({
   return createPortal(
     <div
       ref={rootRef}
-      className="message-reaction-picker"
+      className={`message-reaction-picker ${
+        nonModal ? 'is-non-modal' : ''
+      }`.trim()}
       onPointerDown={handleBackdropPointerDown}
       onPointerMove={stopPortalPointer}
       onPointerUp={stopPortalPointer}

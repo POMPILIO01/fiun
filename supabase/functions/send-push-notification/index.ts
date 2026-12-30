@@ -31,6 +31,11 @@ type TokenRow = {
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') ?? '').replace(/\/$/, '')
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 const FIREBASE_PROJECT_ID = (Deno.env.get('FIREBASE_PROJECT_ID') ?? '').trim()
+const ADMIN_EMAIL = (
+  Deno.env.get('FIUN_ADMIN_EMAIL') ?? 'frankeliezers@gmail.com'
+)
+  .trim()
+  .toLowerCase()
 
 function normalizePem(value: string) {
   let key = (value ?? '').trim()
@@ -224,6 +229,16 @@ async function recipientsFor(
   table: string,
   record: Record<string, unknown>,
 ) {
+  if (table === 'app_error_reports') {
+    const admins = await serviceJson<Array<{ id: string }>>(
+      `/rest/v1/profiles?select=id&email=eq.${encodeURIComponent(
+        ADMIN_EMAIL,
+      )}&limit=1`,
+    )
+
+    return admins.map((row) => row.id).filter(Boolean)
+  }
+
   if (table === 'activity_notifications') {
     const recipientId = String(record.recipient_id ?? '')
     const actorId = String(record.actor_id ?? '')
@@ -507,7 +522,8 @@ Deno.serve(async (request) => {
   if (
     table !== 'messages' &&
     table !== 'nudges' &&
-    table !== 'activity_notifications'
+    table !== 'activity_notifications' &&
+    table !== 'app_error_reports'
   ) {
     return json({ ok: true, skipped: 'unsupported_table' })
   }
@@ -525,6 +541,7 @@ Deno.serve(async (request) => {
 
   try {
     const isActivity = table === 'activity_notifications'
+    const isErrorReport = table === 'app_error_reports'
     const isFollowRequest =
       isActivity && String(record.kind ?? '') === 'follow_request'
     const senderId = String(
@@ -556,21 +573,36 @@ Deno.serve(async (request) => {
       typeof record.status_meta === 'object'
         ? (record.status_meta as Record<string, unknown>)
         : null
-    const notificationType = isNudge
-      ? 'nudge'
-      : isActivity
-        ? isFollowRequest
-          ? 'follow_request'
-          : 'status_activity'
-        : 'message'
-    const title = senderName
-    const body = isNudge
-      ? 'Te ha enviado un zumbido'
-      : isActivity
-        ? isFollowRequest
-          ? 'Te envió una solicitud de seguimiento'
-          : statusActivityPreview(record.kind, record.body)
-        : messagePreview(record.kind, record.body, statusMeta)
+    const notificationType = isErrorReport
+      ? 'app_error'
+      : isNudge
+        ? 'nudge'
+        : isActivity
+          ? isFollowRequest
+            ? 'follow_request'
+            : 'status_activity'
+          : 'message'
+    const title = isErrorReport ? 'Error en Fiun' : senderName
+    const errorMessage = String(record.message ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const errorPlatform = String(record.platform ?? 'app').trim() || 'app'
+    const errorSource = String(record.source ?? '').trim()
+    const errorVersion = String(record.app_version ?? '').trim()
+    const errorPreview = `${errorPlatform}${errorSource ? `/${errorSource}` : ''}${
+      errorVersion ? ` v${errorVersion}` : ''
+    }: ${errorMessage}`
+    const body = isErrorReport
+      ? errorPreview.length > 170
+        ? `${errorPreview.slice(0, 167)}…`
+        : errorPreview
+      : isNudge
+        ? 'Te ha enviado un zumbido'
+        : isActivity
+          ? isFollowRequest
+            ? 'Te envió una solicitud de seguimiento'
+            : statusActivityPreview(record.kind, record.body)
+          : messagePreview(record.kind, record.body, statusMeta)
 
     const reactionKey =
       !isActivity && record.kind === 'status_reaction'
@@ -612,6 +644,11 @@ Deno.serve(async (request) => {
       activity_id: isActivity ? recordId : '',
       activity_kind: isActivity ? String(record.kind ?? '') : '',
       follow_request_id: isFollowRequest ? recordId : '',
+      error_id: isErrorReport ? recordId : '',
+      error_message: isErrorReport ? errorMessage.slice(0, 300) : '',
+      error_source: isErrorReport ? errorSource : '',
+      error_platform: isErrorReport ? errorPlatform : '',
+      error_app_version: isErrorReport ? errorVersion : '',
       body,
       sent_at: String(record.created_at ?? new Date().toISOString()),
     }

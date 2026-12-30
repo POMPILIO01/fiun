@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Ban,
   Check,
+  ChevronDown,
+  ChevronRight,
   Crown,
   Eye,
   EyeOff,
@@ -18,7 +20,9 @@ import { PASSWORD_MASK } from '../config/admin'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/auth'
 import {
+  deleteAdminErrorReport,
   deleteAdminUser,
+  fetchAdminErrorReports,
   fetchAdminUsers,
   updateAdminUser,
 } from '../services/admin'
@@ -54,6 +58,35 @@ function formatDate(value) {
   }
 }
 
+function formatDateTime(value) {
+  if (!value) return 'Sin fecha'
+
+  try {
+    return new Intl.DateTimeFormat('es', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(value))
+  } catch {
+    return 'Sin fecha'
+  }
+}
+
+const ERROR_SOURCE_LABELS = {
+  native_crash: 'Crash nativo',
+  native_background: 'Fondo nativo',
+  native: 'Nativo',
+  javascript: 'JavaScript',
+  promise: 'Promesa',
+  react: 'React',
+}
+
+function errorSourceLabel(source) {
+  const key = String(source || '').trim().toLowerCase()
+  return ERROR_SOURCE_LABELS[key] || String(source || 'Error')
+}
+
 function displayName(user) {
   return user?.full_name?.trim() || user?.username || user?.email || 'Usuario'
 }
@@ -73,6 +106,12 @@ export default function AdminPanel({ onClose }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
+  const [errorReports, setErrorReports] = useState([])
+  const [errorsLoading, setErrorsLoading] = useState(true)
+  const [errorsError, setErrorsError] = useState('')
+  const [expandedErrorId, setExpandedErrorId] = useState(null)
+  const [confirmErrorId, setConfirmErrorId] = useState(null)
+  const [deletingErrorId, setDeletingErrorId] = useState(null)
 
   const loadUsers = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true)
@@ -85,6 +124,22 @@ export default function AdminPanel({ onClose }) {
       setError(loadError?.message || 'No se pudo cargar la lista de usuarios.')
     } finally {
       if (!silent) setLoading(false)
+    }
+  }, [])
+
+  const loadErrors = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setErrorsLoading(true)
+    setErrorsError('')
+
+    try {
+      const rows = await fetchAdminErrorReports()
+      setErrorReports(rows)
+    } catch (loadError) {
+      setErrorsError(
+        loadError?.message || 'No se pudieron cargar los errores de la app.',
+      )
+    } finally {
+      if (!silent) setErrorsLoading(false)
     }
   }, [])
 
@@ -102,6 +157,29 @@ export default function AdminPanel({ onClose }) {
       })
       .finally(() => {
         if (active) setLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+
+    fetchAdminErrorReports()
+      .then((rows) => {
+        if (active) setErrorReports(rows)
+      })
+      .catch((loadError) => {
+        if (active) {
+          setErrorsError(
+            loadError?.message || 'No se pudieron cargar los errores de la app.',
+          )
+        }
+      })
+      .finally(() => {
+        if (active) setErrorsLoading(false)
       })
 
     return () => {
@@ -137,6 +215,42 @@ export default function AdminPanel({ onClose }) {
         .includes(term),
     )
   }, [orderedUsers, query])
+
+  function openErrors() {
+    setView('errors')
+    setExpandedErrorId(null)
+    setConfirmErrorId(null)
+    loadErrors({ silent: errorReports.length > 0 })
+  }
+
+  function closeErrors() {
+    if (deletingErrorId) return
+    setView('list')
+    setExpandedErrorId(null)
+    setConfirmErrorId(null)
+  }
+
+  async function handleDeleteError(errorId) {
+    if (!errorId || deletingErrorId) return
+
+    setDeletingErrorId(errorId)
+
+    try {
+      await deleteAdminErrorReport(errorId)
+      setErrorReports((current) =>
+        current.filter((report) => report.id !== errorId),
+      )
+      setConfirmErrorId(null)
+      setExpandedErrorId((current) => (current === errorId ? null : current))
+      showToast('Error eliminado.')
+    } catch (deleteError) {
+      showToast(
+        deleteError?.message || 'No se pudo eliminar el error.',
+      )
+    } finally {
+      setDeletingErrorId(null)
+    }
+  }
 
   function openUser(user) {
     setSelectedId(user.id)
@@ -270,20 +384,35 @@ export default function AdminPanel({ onClose }) {
     }
   }
 
-  const title = view === 'edit' ? 'Editar usuario' : 'Administración'
+  const title =
+    view === 'edit'
+      ? 'Editar usuario'
+      : view === 'errors'
+        ? 'Errores de la app'
+        : 'Administración'
   const subtitle =
     view === 'edit'
       ? 'Modifica los datos de esta cuenta'
-      : 'Usuarios registrados en Fiun'
+      : view === 'errors'
+        ? 'Reportes automáticos de los dispositivos'
+        : 'Usuarios registrados en Fiun'
 
   function handleSheetBack() {
-    if (saving || deleting) return
+    if (saving || deleting || deletingErrorId) return
     if (confirmDelete) {
       setConfirmDelete(false)
       return
     }
+    if (confirmErrorId) {
+      setConfirmErrorId(null)
+      return
+    }
     if (view === 'edit') {
       closeEditor()
+      return
+    }
+    if (view === 'errors') {
+      closeErrors()
       return
     }
     onClose()
@@ -294,9 +423,15 @@ export default function AdminPanel({ onClose }) {
       title={title}
       subtitle={subtitle}
       onClose={onClose}
-      onBack={view === 'edit' ? closeEditor : undefined}
+      onBack={
+        view === 'edit'
+          ? closeEditor
+          : view === 'errors'
+            ? closeErrors
+            : undefined
+      }
       backHandler={handleSheetBack}
-      canBack={() => !saving && !deleting}
+      canBack={() => !saving && !deleting && !deletingErrorId}
       className="sheet--admin"
     >
       <div className="sheet__body admin-panel">
@@ -325,6 +460,38 @@ export default function AdminPanel({ onClose }) {
                 />
               </button>
             </div>
+
+            <button
+              type="button"
+              className="admin-errors-entry"
+              onClick={openErrors}
+            >
+              <span className="admin-errors-entry__icon" aria-hidden="true">
+                <AlertTriangle size={18} />
+              </span>
+              <span className="admin-errors-entry__copy">
+                <strong>Errores de la app</strong>
+                <span>
+                  {errorsLoading
+                    ? 'Cargando reportes…'
+                    : errorsError
+                      ? 'No se pudieron cargar los reportes.'
+                      : errorReports.length === 0
+                        ? 'Sin errores registrados.'
+                        : `${errorReports.length} ${
+                            errorReports.length === 1
+                              ? 'error registrado'
+                              : 'errores registrados'
+                          } · revisa y elimina los ya solucionados.`}
+                </span>
+              </span>
+              {!errorsLoading && !errorsError && errorReports.length > 0 && (
+                <span className="admin-errors-entry__count">
+                  {errorReports.length}
+                </span>
+              )}
+              <ChevronRight size={17} aria-hidden="true" />
+            </button>
 
             <label className="admin-search">
               <Search size={17} aria-hidden="true" />
@@ -431,6 +598,215 @@ export default function AdminPanel({ onClose }) {
             <p className="admin-note">
               Supabase cifra las contraseñas y no permite leerlas. Desde la ficha
               de cada usuario puedes asignar una nueva.
+            </p>
+          </>
+        ) : view === 'errors' ? (
+          <>
+            <div className="admin-summary admin-summary--errors">
+              <span className="admin-summary__icon admin-summary__icon--danger" aria-hidden="true">
+                <AlertTriangle size={19} />
+              </span>
+              <div className="admin-summary__copy">
+                <strong>
+                  {errorReports.length}{' '}
+                  {errorReports.length === 1
+                    ? 'error registrado'
+                    : 'errores registrados'}
+                </strong>
+                <span>
+                  Toca un error para ver el detalle completo y eliminarlo cuando
+                  ya esté solucionado.
+                </span>
+              </div>
+              <button
+                type="button"
+                className="admin-icon-btn"
+                onClick={() => loadErrors()}
+                disabled={errorsLoading}
+                aria-label="Actualizar errores"
+                title="Actualizar"
+              >
+                <RefreshCw
+                  size={17}
+                  aria-hidden="true"
+                  className={errorsLoading ? 'is-spinning' : undefined}
+                />
+              </button>
+            </div>
+
+            {errorsLoading ? (
+              <div className="admin-state" role="status">
+                <LoaderCircle
+                  size={22}
+                  className="is-spinning"
+                  aria-hidden="true"
+                />
+                <span>Cargando errores…</span>
+              </div>
+            ) : errorsError ? (
+              <div className="admin-state admin-state--error" role="alert">
+                <AlertTriangle size={22} aria-hidden="true" />
+                <p>{errorsError}</p>
+                <button
+                  type="button"
+                  className="admin-link"
+                  onClick={() => loadErrors()}
+                >
+                  Reintentar
+                </button>
+              </div>
+            ) : errorReports.length === 0 ? (
+              <div className="admin-state">
+                <ShieldCheck size={22} aria-hidden="true" />
+                <p>No hay errores registrados en este momento.</p>
+              </div>
+            ) : (
+              <ul className="admin-error-list">
+                {errorReports.map((report) => {
+                  const expanded = expandedErrorId === report.id
+                  const confirming = confirmErrorId === report.id
+                  const removing = deletingErrorId === report.id
+                  const platformLabel =
+                    report.platform === 'android'
+                      ? 'Android'
+                      : report.platform === 'web'
+                        ? 'Web'
+                        : report.platform || 'App'
+
+                  return (
+                    <li
+                      key={report.id}
+                      className={`admin-error-card ${
+                        expanded ? 'is-open' : ''
+                      }`.trim()}
+                    >
+                      <button
+                        type="button"
+                        className="admin-error-card__toggle"
+                        onClick={() => {
+                          setExpandedErrorId(expanded ? null : report.id)
+                          setConfirmErrorId(null)
+                        }}
+                        aria-expanded={expanded}
+                      >
+                        <span
+                          className="admin-error-card__icon"
+                          aria-hidden="true"
+                        >
+                          <AlertTriangle size={16} />
+                        </span>
+                        <span className="admin-error-card__body">
+                          <strong className="admin-error-card__message">
+                            {report.message || 'Error desconocido'}
+                          </strong>
+                          <span className="admin-error-card__meta">
+                            <span className="admin-error-card__badge">
+                              {errorSourceLabel(report.source)}
+                            </span>
+                            <span>{platformLabel}</span>
+                            <span>v{report.app_version || '—'}</span>
+                            <span>{formatDateTime(report.created_at)}</span>
+                          </span>
+                          <span className="admin-error-card__device">
+                            {report.device || 'Dispositivo desconocido'}
+                          </span>
+                        </span>
+                        <ChevronDown
+                          size={18}
+                          aria-hidden="true"
+                          className="admin-error-card__chevron"
+                        />
+                      </button>
+
+                      {expanded && (
+                        <div className="admin-error-card__details">
+                          <dl className="admin-error-details">
+                            <div>
+                              <dt>Usuario</dt>
+                              <dd>
+                                {report.username
+                                  ? `@${report.username}`
+                                  : report.user_id || 'Sin sesión'}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>Contexto</dt>
+                              <dd>{report.context || '—'}</dd>
+                            </div>
+                            <div>
+                              <dt>Dispositivo</dt>
+                              <dd>{report.device || '—'}</dd>
+                            </div>
+                            <div>
+                              <dt>Versión</dt>
+                              <dd>{report.app_version || '—'}</dd>
+                            </div>
+                          </dl>
+
+                          {report.stack ? (
+                            <pre className="admin-error-stack">
+                              {report.stack}
+                            </pre>
+                          ) : (
+                            <p className="admin-error-empty-stack">
+                              Sin stack trace registrado.
+                            </p>
+                          )}
+
+                          {confirming ? (
+                            <div className="admin-error-confirm">
+                              <p>
+                                ¿Eliminar este error? Esta acción no se puede
+                                deshacer.
+                              </p>
+                              <div>
+                                <button
+                                  type="button"
+                                  className="admin-danger__delete"
+                                  onClick={() => handleDeleteError(report.id)}
+                                  disabled={removing}
+                                >
+                                  {removing && (
+                                    <LoaderCircle
+                                      size={15}
+                                      className="is-spinning"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  {removing ? 'Eliminando…' : 'Sí, eliminar'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="admin-secondary"
+                                  onClick={() => setConfirmErrorId(null)}
+                                  disabled={removing}
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="admin-error-delete"
+                              onClick={() => setConfirmErrorId(report.id)}
+                              disabled={removing}
+                            >
+                              <Trash2 size={15} aria-hidden="true" />
+                              Eliminar error
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+
+            <p className="admin-note">
+              Los errores llegan automáticamente desde los dispositivos y se
+              guardan en Supabase. Elimínalos cuando ya estén corregidos.
             </p>
           </>
         ) : selectedUser && draft ? (

@@ -24,6 +24,7 @@ public class FiunReplyReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null) return;
+        FiunErrorReporter.install(context);
 
         String action = intent.getAction();
         boolean isReply = ACTION_REPLY.equals(action);
@@ -71,7 +72,7 @@ public class FiunReplyReceiver extends BroadcastReceiver {
             );
 
             final PendingResult pendingResult = goAsync();
-            boolean scheduled = FiunReplySender.runAsync(() -> {
+            boolean scheduled = FiunReplySender.runAsync(appContext, () -> {
                 try {
                     FiunReplySender.markReadFromNotification(
                         appContext,
@@ -122,7 +123,7 @@ public class FiunReplyReceiver extends BroadcastReceiver {
         );
 
         final PendingResult pendingResult = goAsync();
-        boolean scheduled = FiunReplySender.runAsync(() -> {
+        boolean scheduled = FiunReplySender.runAsync(appContext, () -> {
             try {
                 FiunReplySender.sendReplyFromNotification(
                     appContext,

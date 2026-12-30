@@ -180,6 +180,55 @@ function previewDelete(userId) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Errores de la app                                                           */
+/* -------------------------------------------------------------------------- */
+
+let previewErrorReports = [
+  {
+    id: 'preview-error-1',
+    created_at: '2026-12-30T06:29:55.000Z',
+    platform: 'android',
+    source: 'native_crash',
+    app_version: '1.14.152',
+    device: 'Infinix X6525B · Android 13 (API 33)',
+    user_id: 'preview-user-1',
+    username: 'maria',
+    message: 'java.lang.NullPointerException: Attempt to invoke virtual method on a null object reference',
+    stack:
+      'java.lang.NullPointerException: Attempt to invoke virtual method on a null object reference\n\tat com.fiun.app.FiunMessageNotifier.show(FiunMessageNotifier.java:140)\n\tat com.fiun.app.FiunFirebaseMessagingService.onMessageReceived(FiunFirebaseMessagingService.java:120)',
+    context: 'Crash en hilo main',
+    resolved: false,
+  },
+  {
+    id: 'preview-error-2',
+    created_at: '2026-12-30T05:42:10.000Z',
+    platform: 'web',
+    source: 'javascript',
+    app_version: '1.14.152',
+    device: 'SM-G998B · Android 15 (API 35)',
+    user_id: null,
+    username: null,
+    message: 'TypeError: Cannot read properties of undefined (reading "id")',
+    stack:
+      'TypeError: Cannot read properties of undefined (reading "id")\n\tat ConversationListItem (ConversationListItem.jsx:42:18)',
+    context: '/ · visible',
+    resolved: false,
+  },
+]
+
+function previewErrorList() {
+  return previewErrorReports.map((report) => ({ ...report }))
+}
+
+function previewDeleteError(errorId) {
+  const exists = previewErrorReports.some((report) => report.id === errorId)
+  previewErrorReports = previewErrorReports.filter(
+    (report) => report.id !== errorId,
+  )
+  return { deleted: exists }
+}
+
+/* -------------------------------------------------------------------------- */
 /* API pública                                                                 */
 /* -------------------------------------------------------------------------- */
 
@@ -219,4 +268,48 @@ export async function deleteAdminUser(userId) {
     { action: 'delete', userId },
     'No se pudo eliminar el usuario.',
   )
+}
+
+export async function fetchAdminErrorReports(limit = 80) {
+  if (ADMIN_PREVIEW) return previewErrorList()
+
+  const client = await getSupabase()
+  if (!client) throw new Error('Supabase no está configurado.')
+
+  const { data, error } = await client.rpc('fiun_admin_error_reports', {
+    p_limit: limit,
+  })
+
+  if (error) {
+    const detail = String(error.message || '').trim()
+    if (/no autorizado|permission|42501/i.test(detail)) {
+      throw new Error('Esta cuenta no tiene permisos de administrador.')
+    }
+    throw new Error(detail || 'No se pudieron cargar los errores.')
+  }
+
+  return Array.isArray(data) ? data : []
+}
+
+export async function deleteAdminErrorReport(errorId) {
+  if (!errorId) throw new Error('Falta el error que quieres eliminar.')
+  if (ADMIN_PREVIEW) return previewDeleteError(errorId)
+
+  const client = await getSupabase()
+  if (!client) throw new Error('Supabase no está configurado.')
+
+  const { data, error } = await client.rpc(
+    'fiun_admin_delete_error_report',
+    { p_id: errorId },
+  )
+
+  if (error) {
+    const detail = String(error.message || '').trim()
+    if (/no autorizado|permission|42501/i.test(detail)) {
+      throw new Error('Esta cuenta no tiene permisos de administrador.')
+    }
+    throw new Error(detail || 'No se pudo eliminar el error.')
+  }
+
+  return Boolean(data)
 }

@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { PushNotifications } from '@capacitor/push-notifications'
 import { getSupabase, SUPABASE_CONFIGURED } from '../config/supabase'
-import { isNativePushAvailable } from './nativeAlerts'
+import { isNativePushAvailable, storeNativePushToken } from './nativeAlerts'
 
 /**
  * Registro del token FCM del dispositivo en Supabase.
@@ -115,6 +115,7 @@ async function startNative(userId) {
 
       activeToken = value
       activePlatform = tokenPlatform
+      storeNativePushToken(value)
 
       saveToken(userId, value, tokenPlatform).catch((error) => {
         warnOnce('No se pudo guardar el token push.', error?.message)

@@ -85,6 +85,70 @@ public class FiunAlertsPlugin extends Plugin {
         MainActivity.webReady = true;
         FiunNudgePlayer.preload(getContext());
         FiunReplySender.flushPendingAsync(getContext());
+        FiunErrorReporter.flushPendingAsync(getContext());
+        call.resolve();
+    }
+
+    /** Configura el envío automático de errores a Supabase. */
+    @PluginMethod
+    public void configureErrorReporting(PluginCall call) {
+        FiunErrorReporter.configure(
+            getContext(),
+            call.getString("supabaseUrl", ""),
+            call.getString("anonKey", ""),
+            call.getString("appVersion", ""),
+            call.getString("userId", "")
+        );
+        call.resolve();
+    }
+
+    /** Guarda el token FCM actual para reutilizarlo sin bloquear. */
+    @PluginMethod
+    public void setPushToken(PluginCall call) {
+        FiunReplySender.cacheDeviceToken(
+            getContext(),
+            call.getString("token", "")
+        );
+        call.resolve();
+    }
+
+    /** Devuelve modelo y versión de Android para los reportes de error. */
+    @PluginMethod
+    public void getDeviceInfo(PluginCall call) {
+        String manufacturer = Build.MANUFACTURER == null
+            ? ""
+            : Build.MANUFACTURER.trim();
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+        String brand = manufacturer.isEmpty() ? "" : manufacturer + " ";
+        String label = (
+            brand +
+            model +
+            " · Android " +
+            Build.VERSION.RELEASE +
+            " (API " +
+            Build.VERSION.SDK_INT +
+            ")"
+        ).trim();
+
+        JSObject result = new JSObject();
+        result.put("label", label);
+        result.put("manufacturer", manufacturer);
+        result.put("model", model);
+        result.put("androidVersion", Build.VERSION.RELEASE);
+        result.put("sdkInt", Build.VERSION.SDK_INT);
+        call.resolve(result);
+    }
+
+    /** Permite a la WebView reportar un error controlado por el puente nativo. */
+    @PluginMethod
+    public void reportNativeError(PluginCall call) {
+        FiunErrorReporter.reportNonFatal(
+            getContext(),
+            call.getString("source", "native"),
+            call.getString("message", ""),
+            call.getString("stack", ""),
+            call.getString("context", "")
+        );
         call.resolve();
     }
 

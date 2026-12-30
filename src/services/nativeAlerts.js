@@ -22,6 +22,33 @@ export function notifyNativeBootReady() {
   return callNative(NativeFiunAlerts, 'appReady')
 }
 
+/** Configura el reporte nativo de errores hacia Supabase. */
+export function configureNativeErrorReporting({
+  supabaseUrl,
+  anonKey,
+  appVersion,
+  userId,
+}) {
+  return callNative(NativeFiunAlerts, 'configureErrorReporting', {
+    supabaseUrl: supabaseUrl || '',
+    anonKey: anonKey || '',
+    appVersion: appVersion || '',
+    userId: userId || '',
+  })
+}
+
+/** Guarda el token FCM en preferencias nativas para no bloquear en cada push. */
+export function storeNativePushToken(token) {
+  return callNative(NativeFiunAlerts, 'setPushToken', {
+    token: token || '',
+  })
+}
+
+/** Devuelve modelo/versión de Android para adjuntarlo a los reportes. */
+export function getNativeDeviceInfo() {
+  return callNative(NativeFiunAlerts, 'getDeviceInfo')
+}
+
 /**
  * Muestra el aviso nativo de un mensaje aunque la WebView no esté visible.
  * Comparte el deduplicado con FCM para no duplicar avisos ni sonidos.
