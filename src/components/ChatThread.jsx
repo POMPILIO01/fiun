@@ -107,6 +107,29 @@ const StickerPanel = lazy(loadStickerPanel)
 // Ventana visible inicial de mensajes: los más antiguos se cargan al pedirlo.
 const MESSAGE_PAGE_SIZE = 40
 
+// Caja de texto adaptativa estilo WhatsApp: una línea como mínimo y hasta
+// cinco líneas visibles; a partir de ahí se desplaza por dentro.
+const COMPOSER_MIN_HEIGHT = 46
+const COMPOSER_MAX_HEIGHT = 134
+
+function fitComposerInput(input) {
+  if (!input) return
+
+  input.style.height = 'auto'
+  const minHeight =
+    Number.parseFloat(window.getComputedStyle(input).minHeight) ||
+    COMPOSER_MIN_HEIGHT
+  const borderHeight = Math.max(0, input.offsetHeight - input.clientHeight)
+  const contentHeight = input.scrollHeight + borderHeight
+  const nextHeight = Math.min(
+    Math.max(contentHeight, minHeight),
+    COMPOSER_MAX_HEIGHT,
+  )
+
+  input.style.height = `${nextHeight}px`
+  input.style.overflowY = contentHeight > COMPOSER_MAX_HEIGHT ? 'auto' : 'hidden'
+}
+
 // Zonas de lectura al final del hilo para decidir si un mensaje entrante debe
 // arrastrar el scroll o quedarse como indicador de mensajes nuevos.
 const BOTTOM_ZONE_PX = 24
@@ -1365,6 +1388,7 @@ export default function ChatThread({ conversation, store, onBack }) {
     let timer = 0
 
     function pinToBottom() {
+      fitComposerInput(inputRef.current)
       const inputFocused = document.activeElement === inputRef.current
       if (!pinnedToBottomRef.current && !inputFocused) return
 
@@ -1401,6 +1425,10 @@ export default function ChatThread({ conversation, store, onBack }) {
     inputRef.current?.setSelectionRange(pending, pending)
   }, [draft])
 
+  useLayoutEffect(() => {
+    fitComposerInput(inputRef.current)
+  }, [draft, voiceActive])
+
   function handleSubmit(event) {
     event.preventDefault()
 
@@ -1425,6 +1453,14 @@ export default function ChatThread({ conversation, store, onBack }) {
     draftRef.current = value
     cursorRef.current = { start: selectionStart, end: selectionEnd }
     setDraft(value)
+  }
+
+  function handleDraftKeyDown(event) {
+    if (event.key !== 'Enter' || event.shiftKey) return
+    if (event.nativeEvent?.isComposing) return
+    event.preventDefault()
+    if (!draftRef.current.trim()) return
+    event.currentTarget.form?.requestSubmit()
   }
 
   function handleDraftSelect(event) {
@@ -2599,19 +2635,18 @@ export default function ChatThread({ conversation, store, onBack }) {
                 role="status"
                 aria-live="polite"
               >
-                <span
-                  className="thread-head__activity-waves"
-                  aria-hidden="true"
-                >
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                </span>
                 <span className="thread-head__activity-text">
                   {remoteActivity === 'recording'
-                    ? 'grabando nota de voz...'
-                    : 'escribiendo...'}
+                    ? 'grabando audio'
+                    : 'escribiendo'}
+                </span>
+                <span
+                  className="thread-head__activity-dots"
+                  aria-hidden="true"
+                >
+                  <span>.</span>
+                  <span>.</span>
+                  <span>.</span>
                 </span>
               </p>
             ) : (
@@ -3118,12 +3153,14 @@ export default function ChatThread({ conversation, store, onBack }) {
                 >
                   <Plus size={19} aria-hidden="true" />
                 </button>
-                <input
+                <textarea
                   ref={inputRef}
                   id="chat-message"
-                  type="text"
+                  className="composer__input"
+                  rows={1}
                   value={draft}
                   onChange={handleDraftChange}
+                  onKeyDown={handleDraftKeyDown}
                   onSelect={handleDraftSelect}
                   onBlur={handleDraftBlur}
                   onPaste={handleComposerPaste}

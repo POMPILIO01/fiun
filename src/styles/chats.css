@@ -1163,61 +1163,21 @@
   -webkit-line-clamp: 2;
 }
 
-/* Indicador efímero de escritura / nota de voz: solo anima transform. */
+/* Aviso efímero de escritura / audio, en la línea de estado como WhatsApp. */
 .thread-head__activity {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   align-self: flex-start;
-  gap: 7px;
+  gap: 0;
   max-width: 100%;
   margin: 0;
-  padding: 4px 10px 4px 8px;
+  padding: 0;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  border-radius: 999px;
-  background: hsla(calc(var(--ui-h, 210) + 4), 62%, 15%, 0.46);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  line-height: 1.2;
-  text-shadow: 0 1px 2px rgba(1, 12, 28, 0.65);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
-}
-
-.thread-head__activity-waves {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 2px;
-  height: 12px;
-}
-
-.thread-head__activity-waves span {
-  display: block;
-  width: 2.5px;
-  height: 11px;
-  border-radius: 999px;
-  background: #bfe9ff;
-  transform: scaleY(0.35);
-  transform-origin: center;
-  animation: fiun-activity-wave 820ms ease-in-out infinite;
-}
-
-.thread-head__activity-waves span:nth-child(1) {
-  animation-delay: -640ms;
-}
-
-.thread-head__activity-waves span:nth-child(2) {
-  animation-delay: -480ms;
-}
-
-.thread-head__activity-waves span:nth-child(3) {
-  animation-delay: -320ms;
-}
-
-.thread-head__activity-waves span:nth-child(4) {
-  animation-delay: -160ms;
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.32;
+  text-shadow: 0 1px 3px rgba(1, 12, 28, 0.68);
 }
 
 .thread-head__activity-text {
@@ -1227,34 +1187,46 @@
   white-space: nowrap;
 }
 
-.thread-head__activity.is-recording {
-  border-color: rgba(255, 184, 184, 0.58);
+.thread-head__activity-dots {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: baseline;
 }
 
-.thread-head__activity.is-recording .thread-head__activity-waves span {
-  background: #ff9d9d;
-  animation-duration: 700ms;
+.thread-head__activity-dots span {
+  display: inline-block;
+  opacity: 0.3;
+  animation: fiun-activity-dot 1.1s ease-in-out infinite;
 }
 
-@keyframes fiun-activity-wave {
+.thread-head__activity-dots span:nth-child(2) {
+  animation-delay: 180ms;
+}
+
+.thread-head__activity-dots span:nth-child(3) {
+  animation-delay: 360ms;
+}
+
+.thread-head__activity.is-recording .thread-head__activity-dots span {
+  animation-duration: 850ms;
+}
+
+@keyframes fiun-activity-dot {
   0%,
+  60%,
   100% {
-    transform: scaleY(0.35);
+    opacity: 0.3;
   }
 
-  35% {
-    transform: scaleY(1);
-  }
-
-  65% {
-    transform: scaleY(0.55);
+  30% {
+    opacity: 1;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .thread-head__activity-waves span {
+  .thread-head__activity-dots span {
     animation: none;
-    transform: scaleY(0.7);
+    opacity: 0.8;
   }
 }
 
@@ -3325,7 +3297,7 @@
 /* Menú cristalino de opciones dentro de la cápsula de escritura. */
 .composer__menu-toggle {
   position: absolute;
-  top: 50%;
+  bottom: 5px;
   left: 4px;
   z-index: 3;
   display: grid;
@@ -3341,7 +3313,6 @@
   box-shadow:
     inset 0 1px 0 #ffffff,
     0 1px 3px hsla(calc(var(--ui-h, 210) + 1), 60%, 25%, 0.14);
-  transform: translateY(-50%);
   transition:
     background 150ms ease,
     color 150ms ease,
@@ -3361,7 +3332,7 @@
 }
 
 .composer__menu-toggle:active {
-  transform: translateY(-50%) scale(0.93);
+  transform: scale(0.93);
 }
 
 .composer__menu-toggle.is-active {
@@ -3395,7 +3366,7 @@
 /* Botón de emojis dentro de la cápsula de escritura. */
 .composer__emoji-toggle {
   position: absolute;
-  top: 50%;
+  bottom: 5px;
   right: 5px;
   z-index: 3;
   display: grid;
@@ -3411,7 +3382,6 @@
   box-shadow:
     inset 0 1px 0 #ffffff,
     0 1px 3px hsla(calc(var(--ui-h, 210) + 1), 60%, 25%, 0.14);
-  transform: translateY(-50%);
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
@@ -3746,7 +3716,7 @@
 
 .composer {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   flex-shrink: 0;
   gap: 7px;
   padding: 6px 9px 9px;
@@ -3760,7 +3730,7 @@
 .composer__field {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   flex: 1;
   min-width: 0;
 }
@@ -3794,27 +3764,34 @@
   background: hsl(calc(var(--ui-h, 210) - 8), 84%, 90%);
 }
 
-.composer input {
+.composer__input {
+  display: block;
   flex: 1;
   min-width: 0;
   width: 100%;
   height: 46px;
-  padding: 0 46px 0 44px;
+  min-height: 46px;
+  max-height: 134px;
+  padding: 11px 46px 11px 44px;
+  overflow-y: hidden;
   border: 1px solid hsl(calc(var(--ui-h, 210) - 3.6), 66.3%, 82.5%);
-  border-radius: 999px;
+  border-radius: 23px;
   outline: none;
   background: #ffffff;
   color: hsl(calc(var(--ui-h, 210) - 0.4), 79.4%, 19%);
+  font-family: inherit;
   font-size: 16px;
+  line-height: 22px;
+  resize: none;
   box-shadow: inset 0 1px 2px hsla(var(--ui-h, 210), 92.3%, 20.4%, 0.06);
   transition: border-color 180ms ease, box-shadow 180ms ease;
 }
 
-.composer input::placeholder {
+.composer__input::placeholder {
   color: hsl(calc(var(--ui-h, 210) - 1.2), 23.9%, 57.3%);
 }
 
-.composer input:focus {
+.composer__input:focus {
   border-color: hsl(calc(var(--ui-h, 210) - 0.3), 90%, 43.1%);
   box-shadow:
     inset 0 1px 2px hsla(var(--ui-h, 210), 92.3%, 20.4%, 0.06),
@@ -4639,8 +4616,11 @@
     padding: 6px 14px 12px;
   }
 
-  .composer input {
+  .composer__input {
     height: 48px;
+    min-height: 48px;
+    padding-top: 12px;
+    padding-bottom: 12px;
   }
 
   .composer__nudge,
@@ -4671,8 +4651,7 @@
   }
 
   .thread-head__activity {
-    padding: 3px 8px 3px 7px;
-    font-size: 10.5px;
+    font-size: 11.5px;
   }
 
   .composer__rec-hint {

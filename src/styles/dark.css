@@ -351,9 +351,8 @@
 
 
 [data-mode=dark] .thread-head__activity {
-  border-color:#ffffff47;
-  background:#050e18a3;
-  color:#ffffff
+  color:#ffffff;
+  text-shadow:0 1px 3px #000000b3
 }
 
 
@@ -805,19 +804,19 @@
 }
 
 
-[data-mode=dark] .composer input {
+[data-mode=dark] .composer__input {
   border-color:var(--border);
   background:var(--surface-2);
   color:var(--text)
 }
 
 
-[data-mode=dark] .composer input::placeholder {
+[data-mode=dark] .composer__input::placeholder {
   color:var(--text-faint)
 }
 
 
-[data-mode=dark] .composer input:focus {
+[data-mode=dark] .composer__input:focus {
   border-color:var(--brand);
   background:var(--surface-3);
   box-shadow:0 0 0 3px var(--brand-glow)
